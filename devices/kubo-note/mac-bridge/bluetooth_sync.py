@@ -212,11 +212,13 @@ class BleLink:
 
 
 async def _enroll_bluetooth(device, job, client_type, broker, enroll, transfer_lock):
+    from note_web import SettingsMessage
+
     from note_bluetooth_pair import windows_numeric_pair
     from note_settings import SettingsError, decode_response, encode_request
 
     if transfer_lock is not None and not transfer_lock.acquire(blocking=False):
-        job.finish("The current Note transfer is busy. Try pairing again shortly.")
+        job.finish(SettingsMessage.ErrPairTransferBusy)
         return
     try:
         await asyncio.wait_for(windows_numeric_pair(device, job), max(.1, job.deadline - time.monotonic()))
@@ -230,19 +232,19 @@ async def _enroll_bluetooth(device, job, client_type, broker, enroll, transfer_l
             def exchange(data):
                 packet = encode_request(data)
                 if len(packet) > MAX_PACKET:
-                    raise SettingsError("The Bluetooth pairing request is too large.")
+                    raise SettingsError(SettingsMessage.ErrBluetoothRequestTooLarge)
                 request = asyncio.run_coroutine_threadsafe(link._request(packet), loop)
                 try:
                     return decode_response(request.result(timeout=6))
                 except FutureTimeout:
                     request.cancel()
-                    raise SettingsError("The Note did not answer the Bluetooth pairing request.")
+                    raise SettingsError(SettingsMessage.ErrBluetoothPairNoReply)
 
             await asyncio.to_thread(broker.run, job, lambda pending: enroll(pending, exchange))
     except SettingsError as error:
         job.finish(str(error))
     except Exception:
-        job.finish("Bluetooth Numeric Comparison or enrollment could not finish. Try again or use USB.")
+        job.finish(SettingsMessage.ErrBluetoothEnrollmentFailed)
     finally:
         if transfer_lock is not None:
             transfer_lock.release()

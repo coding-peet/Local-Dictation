@@ -13,7 +13,9 @@ import stage2_bench as bench
 from stage3_quiet_voice import words
 from recording_parts import PART_BYTES, pack_wav
 
-BUILD = "2.0.0-stage3-trial1"
+BUILD = "2.0.0-stage3-trial2"
+LEGACY_BUILD = "2.0.0-stage3-trial1"
+EVIDENCE_BUILDS = (BUILD, LEGACY_BUILD)
 PHRASE = "Na námestí stojí modrý bicykel."
 INTERRUPT_PHRASE = "Modrý bicykel stojí pri bráne."
 PATTERNS = {
@@ -159,28 +161,48 @@ def pcm_bytes(path):
         return pcm
 
 
-def verify(args):
-    rows = [json.loads(line) for line in args.trace.read_text(encoding="ascii").splitlines()]
-    case = rows[0][1]
-    require(rows[0] == ["trial", case, bench.DEV, BUILD] and case in ("long", "short", "interrupt", "during-delete"), "Wrong trace.")
+def read_trace(path):
+    rows = [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
+    require(rows and isinstance(rows[0], list) and len(rows[0]) == 4, "Missing trial trace header.")
+    tag, case, device, build = rows[0]
+    require(tag == "trial" and case in ("long", "short", "interrupt", "during-delete") and
+            device == bench.DEV and build in EVIDENCE_BUILDS, "Wrong trace.")
     result = timing(rows, case)
     require(rows[-1] == ["finished", result], "Trace did not finish.")
+    return case, build, result
+
+
+def checked_recording(wav, build, case):
+    first = pcm_bytes(wav)
+    base = wav.name
+    manifest = wav.with_name(base + ".parts")
+    extras = sorted(p.name for p in wav.parent.glob(base + ".p*") if p != manifest)
+    if case == "long":
+        require(len(first) == PART_BYTES and extras == [base + ".p1"], "Expected exactly two five-minute-format parts.")
+        parts = (first, pcm_bytes(wav.with_name(base + ".p1")))
+    else:
+        require(not extras and 0 < len(first) <= PART_BYTES, "Expected exactly one short WAV.")
+        if build == LEGACY_BUILD:
+            require(not manifest.exists(), "Unexpected part manifest on the trial1 short recording.")
+            return first
+        parts = (first,)
+
+    rows = [(i, len(part), zlib.crc32(part)) for i, part in enumerate(parts)]
+    rows.append((len(parts), 0, 0))
+    expected = b"".join(struct.pack("<4I", i, size, crc, 0x50415254 ^ i ^ size ^ crc)
+                        for i, size, crc in rows)
+    require(manifest.is_file() and manifest.stat().st_size == len(expected) and manifest.read_bytes() == expected,
+            "Missing or different sealed part manifest.")
+    return b"".join(parts)
+
+
+def verify(args):
+    case, build, result = read_trace(args.trace)
     base = f"note_{result['note']}.wav"
     paths = list((args.card / "recordings").glob("*/" + base))
     require(len(paths) == 1, "Expected one archived base WAV for this note.")
     wav = paths[0]
-    pcm = pcm_bytes(wav)
-    extras = sorted(p.name for p in wav.parent.glob(base + ".p*") if p.name != base + ".parts")
-    if case == "long":
-        require(len(pcm) == PART_BYTES and extras == [base + ".p1"], "Expected exactly two five-minute-format parts.")
-        last = pcm_bytes(wav.with_name(base + ".p1"))
-        records = [(i, len(part), zlib.crc32(part)) for i, part in enumerate((pcm, last))]
-        records.append((2, 0, 0))
-        manifest = b"".join(struct.pack("<4I", i, size, crc, 0x50415254 ^ i ^ size ^ crc) for i, size, crc in records)
-        require(wav.with_name(base + ".parts").read_bytes() == manifest, "Missing or different sealed part manifest.")
-        pcm += last
-    else:
-        require(not extras and not wav.with_name(base + ".parts").exists(), "Unexpected extra part.")
+    pcm = checked_recording(wav, build, case)
     require(len(pcm) == result["frames"] * 2 and f"{zlib.crc32(pcm):08x}" == result["crc32"],
             "Card PCM differs from microphone.")
     if case == "long":

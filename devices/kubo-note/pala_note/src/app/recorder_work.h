@@ -20,6 +20,33 @@ inline std::string storedPath(const std::string& path, note_transcript::Stored s
   return state == note_transcript::Stored::Backup ? path + ".bak" : path;
 }
 
+constexpr std::string_view noSpeechLog = "No speech recognized. Original recording retained.\n";
+
+enum class SilenceLog { Missing, Confirmed, Conflict, Error };
+
+inline SilenceLog readNoSpeechLog(const std::string& path) {
+  auto* file = std::fopen(path.c_str(), "rb");
+  if (!file && errno == ENOENT) file = std::fopen((path + ".bak").c_str(), "rb");
+  if (!file) return errno == ENOENT ? SilenceLog::Missing : SilenceLog::Error;
+  char bytes[noSpeechLog.size() + 1];
+  const auto size = std::fread(bytes, 1, sizeof(bytes), file);
+  const bool error = std::ferror(file) != 0;
+  if (std::fclose(file) != 0 || error) return SilenceLog::Error;
+  return std::string_view(bytes, size) == noSpeechLog ? SilenceLog::Confirmed : SilenceLog::Conflict;
+}
+
+inline bool archivedNoSpeech(const std::string& path) {
+  return readNoSpeechLog(path) == SilenceLog::Confirmed;
+}
+
+// The read-back archive marker survives deletion of every active job file.
+// After a reset the same marker authorizes replay of the remaining cleanup.
+template<class Retire>
+bool finishNoSpeech(const std::string& path, Retire retire) {
+  return note_transcript::storeOnce(path.c_str(), noSpeechLog) &&
+         archivedNoSpeech(path) && retire();
+}
+
 // Only the single foreground storage owner calls this. A reboot or lost
 // reply turns a previous grant into read-only reconciliation on every peer.
 inline Claim claim(const std::string& path, std::string_view digest) {

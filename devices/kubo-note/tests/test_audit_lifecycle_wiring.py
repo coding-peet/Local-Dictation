@@ -19,7 +19,10 @@ class AuditLifecycleWiring(unittest.TestCase):
         self.assertLess(prompt.index("armed = armReleasedPrompt()"), prompt.index("answerNoteRestart(shown, !input.upper)"))
         ui = (APP / "ui.cpp").read_text(encoding="utf-8")
         restart_screen = ui.split("void showNoteRestartPrompt(bool audit) {", 1)[1].split("void showNoteRestartExpired()", 1)[0]
-        self.assertIn('drawSideButtonChoices(sk ? "NIE" : "NO", sk ? "ANO" : "YES")', restart_screen)
+        self.assertIn("drawSideButtonChoices(caption(TextId::No), caption(TextId::Yes))", restart_screen)
+        catalog = (APP / "ui_locale.h").read_text(encoding="utf-8")
+        self.assertIn('X(No, "Nie", "NIE", "No")', catalog)
+        self.assertIn('X(Yes, "Áno", "ANO", "Yes")', catalog)
         maintenance = (APP / "restart_maintenance.cpp").read_text(encoding="utf-8")
         claim = maintenance.split("bool claimNoteStorageAuditForBoot() {", 1)[1].split("bool runRequested", 1)[0]
         self.assertLess(claim.index("auditCookie = 0;"), claim.index("claimAuditBoot("))

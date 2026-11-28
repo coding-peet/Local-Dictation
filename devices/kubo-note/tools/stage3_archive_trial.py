@@ -9,7 +9,7 @@ import subprocess
 import zlib
 import stage2_bench as bench
 from stage3_card_fixture import check, fingerprint
-from stage3_capture_trial import BUILD, pcm_bytes, require, timing
+from stage3_capture_trial import BUILD, EVIDENCE_BUILDS, checked_recording, read_trace, require
 
 SETTINGS = ("sdTotalMiB", "sdUsedMiB", "pendingAudio", "pendingDelivery")
 
@@ -68,7 +68,7 @@ format=$volume.FileSystem;free=[int64]$volume.FreeSpace;total=[int64]$volume.Siz
 
 def snapshot(manifest, card, phase, stats, disk, baseline=None, confirmation=None, survivor=None):
     target = manifest["target_month"]
-    require(stats["build"] == BUILD and stats["device"] == bench.DEV, "Unexpected Settings source.")
+    require(stats["build"] in EVIDENCE_BUILDS and stats["device"] == bench.DEV, "Unexpected Settings source.")
     issues = check(manifest, card, phase, allow_other_files=True)
     require(not any(issues.values()), f"Card manifest mismatch: {issues}")
     index = {p.relative_to(card).as_posix(): fingerprint(p) for folder in ("recordings", ".pala-work")
@@ -80,7 +80,7 @@ def snapshot(manifest, card, phase, stats, disk, baseline=None, confirmation=Non
         note = survivor["note"]
         matches = list((card / "recordings").glob(f"*/note_{note}.wav"))
         require(len(matches) == 1, "The recording made during deletion must survive once.")
-        audio = pcm_bytes(matches[0])
+        audio = checked_recording(matches[0], stats["build"], "during-delete")
         require(len(audio) == survivor["frames"] * 2 and f"{zlib.crc32(audio):08x}" == survivor["crc32"],
                 "Surviving capture differs from microphone.")
         require((card / ".pala-work" / f"{note}.job").is_file(), "Missing pending work for surviving REC.")
@@ -92,12 +92,19 @@ def snapshot(manifest, card, phase, stats, disk, baseline=None, confirmation=Non
         require(stats["pendingAudio"] == pending["audio"] and stats["pendingDelivery"] == pending["delivery"],
                 "Displayed device queue differs from the fixture.")
         html = confirmation or ""
-        for field in (f"Delete {target[:4]}-{target[4:]}?", f"Pending audio: {pending['audio']}</p>",
-                      f"Pending delivery: {pending['delivery']}</p>", f"name='month' value='{target}'",
-                      "name='legacy' value='0'"):
-            require(field in html, "Wrong or incomplete confirmation page.")
+        month = f"{target[:4]}-{target[4:]}"
+        captions = (("Delete ", "Pending audio: ", "Pending delivery: "),
+                    ("Odstrániť ", "Čaká na prepis: ", "Čaká na doručenie: "))
+        require(any(f"<h1>{question}{month}?</h1>" in html and
+                    f"<p>{audio}{pending['audio']}</p>" in html and
+                    f"<p>{delivery}{pending['delivery']}</p>" in html
+                    for question, audio, delivery in captions), "Wrong or incomplete confirmation page.")
+        require(f"name='month' value='{target}'" in html and "name='legacy' value='0'" in html,
+                "Wrong or incomplete confirmation page.")
     else:
         require(baseline and baseline["phase"] == "before" and baseline["target"] == target, "Wrong baseline.")
+        require(baseline["settings"]["build"] == stats["build"] and baseline["settings"]["device"] == stats["device"],
+                "Baseline and current Settings come from a different build or Note.")
         require(baseline["disk"]["serial"] == disk["serial"] and baseline["disk"]["total"] == disk["total"],
                 "FAT32 volume identity changed.")
         require(stats["pendingAudio"] == int(survivor is not None) and stats["pendingDelivery"] == 0,
@@ -138,13 +145,12 @@ def main():
     if baseline:
         require(baseline["manifest_sha256"] == digest, "Different fixture.")
     html = args.confirmation.read_text(encoding="utf8") if args.command == "before" else None
+    settings = read_json(args.settings)
     survivor = None
     if getattr(args, "survivor_trace", None):
-        rows = [json.loads(line) for line in args.survivor_trace.read_text(encoding="ascii").splitlines()]
-        require(rows[0] == ["trial", "during-delete", bench.DEV, BUILD], "Wrong survivor trace.")
-        survivor = timing(rows, "during-delete")
-        require(rows[-1] == ["finished", survivor], "Incomplete survivor trace.")
-    result = snapshot(manifest, args.card, args.command, read_json(args.settings), volume(args.card), baseline, html, survivor)
+        case, build, survivor = read_trace(args.survivor_trace)
+        require(case == "during-delete" and build == settings["build"], "Wrong survivor trace or build.")
+    result = snapshot(manifest, args.card, args.command, settings, volume(args.card), baseline, html, survivor)
     result["manifest_sha256"] = digest
     save(args.output, result)
     print(json.dumps({k: v for k, v in result.items() if k not in ("index", "disk")}, indent=2))

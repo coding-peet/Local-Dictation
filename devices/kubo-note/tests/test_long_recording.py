@@ -21,6 +21,73 @@ def wav(pcm):
     return out.getvalue()
 
 class LongRecordingTest(unittest.TestCase):
+    def test_handoff_survives_reopening_and_reuses_each_accepted_part(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            first = b"\x01\x02" * 4_800_000
+            second = b"\x03\x04" * 16_000
+            intake = SegmentedTranscription(state)
+            for index, pcm in enumerate((first, second)):
+                key = ("dev", 42, index, 2, zlib.crc32(pcm))
+                receipt = {"pending": True, "part": index, "count": 2, "crc": key[-1]}
+                self.assertEqual(intake.enqueue(*key, wav(pcm)), receipt)
+                self.assertEqual(intake.enqueue(*key, wav(pcm)), receipt)
+
+            reopened = SegmentedTranscription(state)
+            key = ("DEV", 42, 0, 2, zlib.crc32(first))
+            self.assertTrue(reopened.status(*key)["pending"])
+            self.assertIsNone(reopened.status("other", *key[1:]))
+            with self.assertRaises(ValueError):
+                reopened.status(*key[:-1], key[-1] ^ 1)
+            calls = []
+            def recognize(audio):
+                calls.append(audio)
+                return {"text": f"part {len(calls)}"}
+
+            self.assertTrue(reopened.process_next(recognize))
+            self.assertEqual(reopened.status(*key)["piece"], "part 1")
+            self.assertTrue(reopened.process_next(recognize))
+            self.assertFalse(reopened.process_next(recognize))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(reopened.status("dev", 42, 1, 2, zlib.crc32(second))["text"],
+                             "part 1 part 2")
+
+    def test_restarted_bridge_processes_durable_audio_while_next_part_arrives(self):
+        import threading
+        from unittest.mock import patch
+        from bridge import Bridge
+
+        recognized = threading.Event()
+        resume = threading.Event()
+        calls = []
+
+        def asr(audio, *, timeout):
+            calls.append(timeout)
+            recognized.set()
+            self.assertTrue(resume.wait(10))
+            return {"text": f"piece {len(calls)}"}
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            first = b"\x01\x02" * 4_800_000
+            second = b"\x03\x04" * 16_000
+            key = ("dev", 42, 0, 2, zlib.crc32(first))
+            last = ("dev", 42, 1, 2, zlib.crc32(second))
+            SegmentedTranscription(state).enqueue(*key, wav(first))
+            with patch.object(Bridge, "_recognize_upload", side_effect=asr):
+                bridge = Bridge(state, {})
+                worker = bridge._recording_worker
+                try:
+                    self.assertTrue(recognized.wait(10))
+                    self.assertTrue(bridge.segment_status(*key)["pending"])
+                    self.assertTrue(bridge.intake_segment(*last, wav(second))["pending"])
+                finally:
+                    resume.set()
+                    worker.join(12)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(calls, [1860, 1860])
+                self.assertEqual(bridge.segment_status(*last)["text"], "piece 1 piece 2")
+
     def test_one_hour_retry_and_second_bridge(self):
         self.assertIsNotNone(SegmentedTranscription, "segmented Bridge receiver is missing")
         import hashlib

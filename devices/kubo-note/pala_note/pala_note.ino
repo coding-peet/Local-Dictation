@@ -60,6 +60,7 @@ extern "C" {
 #include "src/app/home_bridge_status.h"
 #if PALA_STAGE3
 #include "src/app/archive_month.h"
+#include "src/app/recorder_store.h"
 #endif
 #if PALA_WORKSPACE_CALENDAR
 #include "src/app/workspace_calendar.h"
@@ -129,6 +130,11 @@ uint32_t backlogRequestedAt = 0;
 bool backlogRequested = false;
 bool afterRecordingSyncPending = false;
 RecordingSyncSchedule recordingSync;
+#if PALA_STAGE3
+// Accepted audio remains in the durable queue until its transcript is saved.
+// Visit each accepted note at most once per authorized synchronization.
+std::vector<int> wifiHandoffs;
+#endif
 struct BacklogScreen {
   BacklogLink link = BacklogLink::Deferred;
   int completed = 0;
@@ -646,9 +652,18 @@ void requestManualHomeRefresh() {
   homeRefreshTriedWifi = false;
 }
 
+#if PALA_STAGE3
+bool awaitingNextWifiSync(int note) {
+  return std::binary_search(wifiHandoffs.begin(), wifiHandoffs.end(), note);
+}
+#endif
+
 void beginRecordingSync(SyncTiming event) {
   if (PALA_RECORDER_FIRST && event == SyncTiming::Manual && !waitingManualSync) requestManualHomeRefresh();
   if (!recordingSync.begin(palaSyncTiming(), event, lastActivityMs)) return;
+#if PALA_STAGE3
+  wifiHandoffs.clear();
+#endif
   const auto queue = syncQueueCounts();
   if (!noteCatalogReady() || !syncQueueReady() || queue.audio || queue.organization) {
     requestBacklogSync();
@@ -1680,6 +1695,9 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   static int queueCursor = 0;
   if (indexingNote < 0) {
     const auto select = [&](const SyncQueueEntry& entry) {
+#if PALA_STAGE3
+      if (awaitingNextWifiSync(entry.note)) return false;
+#endif
       if (entry.kind == SyncQueueKind::Embedding || !noteQueueRetryDue(entry.note)) return false;
       visibleNote = entry.note;
       visiblePhase = entry.kind == SyncQueueKind::Audio ? "DECODING" : "UNDERSTANDING";
@@ -1759,7 +1777,17 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
 #if PALA_WIFI_TRIAL
       wifi_trial::association(associated, static_cast<uint32_t>(WiFi.localIP()));
 #endif
-      if (associated && !sleepDue() && !::recordingRequestedDuringSync()) wifi = pairedWifiBacklog();
+      if (associated && !sleepDue() && !::recordingRequestedDuringSync()) {
+        bool allowIntake = false;
+#if PALA_STAGE3
+        if (visibleNote > 0 && syncQueueKindFor(visibleNote) == SyncQueueKind::Audio) {
+          char manifest[80];
+          monthly_recordings::path(manifest, sizeof(manifest), NOTES_DIR, visibleNote, "wav.parts");
+          allowIntake = SD_MMC.exists(manifest);
+        }
+#endif
+        wifi = pairedWifiBacklog(false, allowIntake);
+      }
     }
   }
   if (recordBeforeResumingSync()) return;
@@ -1801,13 +1829,18 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
       return;
     }
     indexingNote = -1;
-    visibleNote = -1;
     visiblePhase = "DECODING";
-    visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
-      if (entry.kind != SyncQueueKind::Audio || !noteQueueRetryDue(entry.note)) return true;
-      if (visibleNote < 0 || entry.note == resumeSyncNote) visibleNote = entry.note;
-      return entry.note != resumeSyncNote;
-    });
+    if (visibleNote < 0 || syncQueueKindFor(visibleNote) != SyncQueueKind::Audio) {
+      visibleNote = -1;
+      visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
+#if PALA_STAGE3
+        if (awaitingNextWifiSync(entry.note)) return true;
+#endif
+        if (entry.kind != SyncQueueKind::Audio || !noteQueueRetryDue(entry.note)) return true;
+        if (visibleNote < 0 || entry.note == resumeSyncNote) visibleNote = entry.note;
+        return entry.note != resumeSyncNote;
+      });
+    }
     backlogSyncTotal = max(backlogSyncTotal, pendingBefore);
     completedBefore = max(0, backlogSyncTotal - pendingBefore);
   }
@@ -1830,6 +1863,35 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     interruptedSync.stageCommitted(visibleNote, syncQueueKindFor(visibleNote));
   }
   activeSyncNote = -1;
+#if PALA_STAGE3
+  if (processed == kWifiProcessingHandoff) {
+    const auto where = std::lower_bound(wifiHandoffs.begin(), wifiHandoffs.end(), visibleNote);
+    if (where == wifiHandoffs.end() || *where != visibleNote) wifiHandoffs.insert(where, visibleNote);
+    interruptedSync = {};
+  }
+  if (!wifiHandoffs.empty()) {
+    bool more = false;
+    visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
+      more = entry.kind != SyncQueueKind::Embedding && (!transcribeOnly || entry.kind == SyncQueueKind::Audio) &&
+             !awaitingNextWifiSync(entry.note) && noteQueueRetryDue(entry.note);
+      return !more;
+    });
+    if (!more) {
+      recordingSync.finish();
+      backlogRequested = false;
+      backlogSyncActive = false;
+      backlogSyncTotal = 0;
+      stopWifi();
+      returnFromBackgroundSync();
+      return;
+    }
+    if (processed == kWifiProcessingHandoff) {
+      backlogRequested = true;
+      nextBackgroundAttemptAt = 0;
+      return;
+    }
+  }
+#endif
   // Leaving the runnable queue is not proof of success: permanent errors are
   // blocked too. Do not count such a transition as a completed memory.
   if (visibleNote >= 0 && indexingNote < 0 && noteQueueState(visibleNote) == "blocked" &&
@@ -2268,7 +2330,11 @@ void finishDrainedRecordingSync() {
   if (!recordingSync.running() || !noteCatalogReady() || !syncQueueReady() ||
       recordingRequestedDuringSync()) return;
   const auto queue = syncQueueCounts();
+#if PALA_STAGE3
+  if (queue.audio && recorderHasUnsubmittedAudio()) return;
+#else
   if (queue.audio || (queue.organization && !PALA_RECORDER_FIRST)) return;
+#endif
   recordingSync.finish();
   backlogRequested = false;
   backlogSyncActive = false;

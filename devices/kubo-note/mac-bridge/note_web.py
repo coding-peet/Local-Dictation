@@ -1,5 +1,6 @@
 """Loopback-only settings for the Local Dictation-owned Note watcher."""
 import contextlib
+from enum import Enum
 import hmac
 import json
 import os
@@ -13,6 +14,149 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from holidays import DEFAULT_HOLIDAY_COUNTRY, HOLIDAY_COUNTRIES
 from weather import _location_parts
+
+
+class SettingsMessage(str, Enum):
+    # Keep the typed cause when existing transport queues forward str(error).
+    def __str__(self):
+        return self
+
+    # BEGIN generated settings error codes
+    ErrPairTransferBusy = "The current Note transfer is busy. Try pairing again shortly."
+    ErrBluetoothEnrollmentFailed = "Bluetooth Numeric Comparison or enrollment could not finish. Try again or use USB."
+    ErrBluetoothRequestTooLarge = "The Bluetooth pairing request is too large."
+    ErrBluetoothPairNoReply = "The Note did not answer the Bluetooth pairing request."
+    ErrWindowsDeviceUnknown = "Windows could not identify the Bluetooth Note."
+    ErrWindowsDeviceUnavailable = "Windows could not open the Bluetooth Note."
+    ErrWindowsPairingNeedsReset = "Remove this exact Note in Windows Bluetooth settings and retry, or pair over USB."
+    ErrWindowsPairStartFailed = "Windows could not start pairing with this Note."
+    ErrPairCodeUnconfirmed = "Bluetooth Numeric Comparison was not confirmed on both devices."
+    ErrUnsupportedSetting = "The requested Note setting is invalid or unsupported."
+    ErrInvalidTrashReply = "The Note returned an invalid Trash reply."
+    ErrPairCancelledOrExpired = "Pairing cancelled or expired."
+    ErrInvalidField = "A Note settings field has an invalid value."
+    ErrPasswordFormat = "Use 8 to 48 printable ASCII characters for the password."
+    ErrSettingsRejected = "The Note rejected the settings request."
+    ErrInvalidSettingsReply = "The Note returned an invalid settings reply."
+    ErrPasswordRepeat = "Enter the new password twice."
+    ErrInvalidSession = "The Note returned an invalid sign-in session."
+    ErrRestartPromptMissing = "The Note did not open a restart confirmation."
+    ErrInvalidAuditReport = "The Note returned an invalid storage check report."
+    ErrInvalidPairingFile = "The local Bridge pairing file is invalid."
+    ErrInvalidPairReceipt = "The Note returned an invalid pairing receipt."
+    ErrPairRejected = "The Note rejected pairing. Open its pairing menu and try again."
+    ErrInvalidPairTicket = "The Note returned an invalid pairing ticket."
+    ErrInvalidDisplayPages = "Invalid display page settings."
+    ErrInvalidCodexLimit = "Invalid Codex limit selection."
+    ErrPasswordRequired = "Enter the Note password."
+    ErrSetupPasswordUsb = "Set the Note password over USB."
+    ErrIncorrectPassword = "Incorrect password."
+    ErrLoginBackoff = "Wait before trying again."
+    ErrPasswordSaveFailed = "Could not save the Note password."
+    ErrInvalidIdentityFile = "The local Bridge identity file is invalid."
+    ErrPairWindowExpired = "Pairing timed out. Open pairing on the Note again."
+    ErrPairIncomplete = "Pairing could not finish. Reopen pairing on the Note and try again."
+    ErrAuthenticationOrConnectionFailed = "The paired Note could not be reached or authenticated."
+    ErrChoosePairTransport = "Choose USB or Bluetooth for pairing."
+    ErrBluetoothRuntimeMissing = "Bluetooth pairing requires the Windows Bridge Bluetooth runtime."
+    ErrPairAlreadyActive = "Finish the current Note pairing before starting another."
+    ErrPairRequestExpired = "This pairing request has expired."
+    ErrWindowsPairSaveFailed = "Windows could not save the pairing. Remove this Bridge on the Note and retry."
+    ErrCertificateRejected = "The Note rejected the Bridge HTTPS certificate."
+    ErrPairNotFinished = "The Note did not finish pairing."
+    ErrCodexLoginRequired = "Codex CLI is unavailable or signed out. Run codex login, then check again."
+    ErrWaitForPairCode = "Wait for the Bluetooth code before confirming its match."
+    ErrConfirmPairCode = "Confirm or cancel the code."
+    ErrRefreshDeviceIdentity = "Refresh Note settings before changing this device."
+    ErrWatcherStopping = "The local Note watcher is stopping."
+    ErrBluetoothUnavailable = "Connect the paired Note by USB. Bluetooth Bridge is unavailable."
+    ErrPairedDeviceRequired = "Pair a Note first or connect the paired Note by USB."
+    ErrRequestTimeout = "The Note did not finish in time. Refresh its settings before retrying."
+    ErrTransferBusy = "The current Note transfer is busy. Try again shortly."
+    ErrSettingsBusy = "The current Note settings request is busy."
+    ErrBluetoothTransferFailed = "Bluetooth settings transfer failed. Wake the Note and try again."
+    ErrUsbAttachmentChanged = "The USB connection changed. Reconnect the Note and refresh its settings."
+    ErrWakePairedNote = "Wake the paired Note and retry, or connect it by USB."
+    ErrInvalidLocalSettings = "Expected a local settings object."
+    ErrInvalidProcessingMode = "Invalid Bridge processing mode."
+    ErrChooseProcessingMode = "Select a Bridge processing mode."
+    ErrBridgeNameMissing = "Enter a Bridge name."
+    ErrBridgeNameTooLong = "Enter a Bridge name of up to 24 bytes."
+    ErrInvalidHolidayCountry = "Select a supported holiday country."
+    ErrTaskListNameRequired = "Enter the exact name of an existing Google Tasks list."
+    ErrCalendarIdRequired = "Enter a calendar ID or use primary for your personal calendar."
+    ErrRefreshPage = "Refresh the Note settings page."
+    ErrOpenFromLocalDictation = "Open Note settings from Local Dictation."
+    ErrUnknownOperation = "Unknown settings operation."
+    ErrInvalidRequest = "Invalid settings request."
+    ErrSettingsUnavailable = "Note settings are temporarily unavailable."
+    ErrConnectTasksList = "Connect Google Tasks and enter one existing list name."
+    ErrUnknownPage = "Unknown settings page."
+    ErrFirmwareNoReply = "The Note did not answer. Check that its firmware supports browser settings."
+    ErrRequestSendFailed = "The Note settings request could not be sent."
+    ErrPasswordChangeUnconfirmed = "The Note did not confirm the password change. Keep the Note awake and try again."
+    ErrReplyTooLarge = "The Note settings reply exceeded its size limit."
+    ErrInvalidPageList = "The Note settings page list is invalid."
+    ErrSettingsListTooLarge = "The Note settings list is too large."
+    ErrMultipleUsbNotes = "Connect only one Note by USB for settings."
+    ErrUsbPairMenuRequired = "Connect the Note by USB and open its pairing menu."
+    ErrSettingsListReadFailed = "The Note settings list could not be read."
+    ErrInvalidBridgeCertificate = "The paired Bridge HTTPS certificate is invalid."
+    ErrPairPending = "A pairing request is already pending."
+    ErrBridgePortRequired = "A valid Bridge port is required."
+    ErrAuthenticateFirst = "Authenticate the Note connection first."
+    ErrRemoveBridgeFailed = "Bridge was not removed."
+    ErrCertificateNeedsPem = "Certificate must use PEM text."
+    ErrCertificateUploadUnavailable = "Certificate upload is unavailable."
+    ErrInvalidRestartMode = "Choose a supported restart."
+    ErrInvalidSyncMode = "Choose a supported sync timing."
+    ErrInvalidPasswordPolicy = "Choose whether a password is required."
+    ErrUsbRequiredForPassword = "Connect the Note by USB to change its password."
+    ErrUsbRequiredForPolicy = "Connect the paired Note by USB to change password protection."
+    ErrCreateTicketFailed = "Could not create a pairing ticket."
+    ErrEmptyTrashFailed = "Could not empty Trash. Refresh to see what remains."
+    ErrPasswordStorageUnavailable = "Could not open Note password storage."
+    ErrSessionCreateFailed = "Could not open a sign-in session."
+    ErrReadTrashFailed = "Could not read the Note's Trash."
+    ErrRetentionSaveFailed = "Could not save Trash retention. Choose 1 to 3650 days."
+    ErrPolicySaveFailed = "Could not save password protection."
+    ErrDeviceSaveFailed = "Could not save the Note settings."
+    ErrPageSaveFailed = "Could not save the display pages."
+    ErrRadioSaveFailed = "Could not save the radio settings."
+    ErrSleepSaveFailed = "Could not save the sleep timeout."
+    ErrSyncSaveFailed = "Could not save the sync timing."
+    ErrWifiSaveFailed = "Could not save this Wi-Fi profile."
+    ErrPrioritySaveFailed = "Could not save wireless sync priority."
+    ErrCertificateWriteFailed = "Could not store certificate chunk."
+    ErrEnrollmentNeedsApproval = "Enrollment requires the current physical USB or approved Bluetooth connection."
+    ErrInvalidPrivateAddress = "Enter a private IPv4 address with an optional port, or leave the field empty."
+    ErrInvalidSleepTimeout = "Enter a timeout from 1 to 99 minutes or use Default."
+    ErrDeviceBusy = "Finish the current activity or confirmation first."
+    ErrInvalidBridgeOrder = "Invalid Bridge order."
+    ErrInvalidDeviceRequest = "Invalid Note settings request."
+    ErrInvalidTrashIndex = "Invalid Trash entry index."
+    ErrInvalidCertificateChunk = "Invalid certificate chunk."
+    ErrInvalidCertificateEnding = "Invalid certificate ending."
+    ErrBridgeOrderSaveFailed = "Invalid or unsaved Bridge order."
+    ErrInvalidPageIndex = "Invalid page index."
+    ErrInvalidPeer = "Invalid peer id, name or Bridge address."
+    ErrInvalidPage = "Invalid settings page."
+    ErrDeviceTicketExpired = "Pairing request expired."
+    ErrPeerSlotsUnavailable = "Peer id already exists or all five slots are in use."
+    ErrSetupPasswordPairedUsb = "Set the Note password from a paired USB connection."
+    ErrWirelessLoginOnly = "Sign-in is available on a wireless connection."
+    ErrRestoreFailed = "The recording could not be restored."
+    ErrTrashEntryChanged = "This Trash entry has changed. Refresh Trash."
+    ErrConfirmEmptyTrash = "Type EMPTY TRASH to permanently delete trashed recordings."
+    ErrPeerSaveFailed = "Unable to save the peer or its Bridge certificate."
+    ErrCertificateOffset = "Unexpected certificate offset."
+    ErrUnsupportedDeviceOp = "Unsupported Note settings operation."
+    ErrUnsupportedTrashOp = "Unsupported Trash operation."
+    ErrRemoveWifiFailed = "Wi-Fi profile was not removed."
+    ErrMissingRequestHeader = "Missing settings request header."
+    ErrInvalidRequestSignature = "Invalid settings request signature."
+    ErrOpenNoteAddress = "Open the address shown on the Note."
+    # END generated settings error codes
 
 
 PAGE = Path(__file__).resolve().parents[1] / "pala_note" / "src" / "app" / "note_settings_page.inc"
@@ -35,7 +179,7 @@ def read_object(path):
     except FileNotFoundError:
         return {}
     if not isinstance(result, dict):
-        raise ValueError("Expected a local settings object.")
+        raise ValueError(SettingsMessage.ErrInvalidLocalSettings)
     return result
 
 
@@ -58,7 +202,7 @@ def processing_config(state, config):
     legacy_mode = "kubo" if config.get("destination") in ("google", "apple") or config.get("google_routes") else "transcribe"
     mode = settings.get("mode", config.get("processing_mode", legacy_mode))
     if mode not in ("transcribe", "kubo"):
-        raise ValueError("Invalid Bridge processing mode.")
+        raise ValueError(SettingsMessage.ErrInvalidProcessingMode)
     bindings = dict(config.get("google_routes", {}))
     if "general" in settings:
         general = settings["general"]
@@ -84,14 +228,14 @@ def processing_preferences(state):
 
 def save_processing_preferences(state, mode, task_list, calendar_id):
     if mode not in ("transcribe", "kubo"):
-        raise ValueError("Select a Bridge processing mode.")
+        raise ValueError(SettingsMessage.ErrChooseProcessingMode)
     path = state / PROCESSING
     settings = read_object(path)
     if mode == "kubo":
         if not isinstance(task_list, str) or len(task_list.strip()) > 120 or any(not c.isprintable() for c in task_list):
-            raise ValueError("Enter the exact name of an existing Google Tasks list.")
+            raise ValueError(SettingsMessage.ErrTaskListNameRequired)
         if not isinstance(calendar_id, str) or re.fullmatch(r"[^\s\x00-\x1f]{0,240}", calendar_id.strip()) is None:
-            raise ValueError("Enter a calendar ID or use primary for your personal calendar.")
+            raise ValueError(SettingsMessage.ErrCalendarIdRequired)
         before = processing_config(state, read_object(state / "config.json"))
         target = before["google_routes"].get("general")
         task_list = task_list.strip()
@@ -101,7 +245,7 @@ def save_processing_preferences(state, mode, task_list, calendar_id):
             try:
                 target = bound_task_list(state, task_list)
             except RuntimeError as error:
-                raise ValueError("Connect Google Tasks and enter one existing list name.") from error
+                raise ValueError(SettingsMessage.ErrConnectTasksList) from error
         settings.update(general=target if task_list else None, calendar=calendar_id.strip())
     settings["mode"] = mode
     atomic_write(path, settings)
@@ -117,16 +261,16 @@ def bridge_preferences(state, legacy):
 
 def save_bridge_preferences(state, name, weather_location, holiday_country=None):
     if not isinstance(name, str):
-        raise ValueError("Enter a Bridge name.")
+        raise ValueError(SettingsMessage.ErrBridgeNameMissing)
     name = name.strip()
     if not name or len(name.encode("utf-8")) > 24 or any(not char.isprintable() for char in name):
-        raise ValueError("Enter a Bridge name of up to 24 bytes.")
+        raise ValueError(SettingsMessage.ErrBridgeNameTooLong)
     town, country = _location_parts(weather_location)
     location = f"{town}, {country}" if country else town
     if holiday_country is None:
         holiday_country = bridge_preferences(state, {})["holidayCountry"]
     if holiday_country not in HOLIDAY_COUNTRIES:
-        raise ValueError("Select a supported holiday country.")
+        raise ValueError(SettingsMessage.ErrInvalidHolidayCountry)
     value = {"name": name, "weatherLocation": location, "holidayCountry": holiday_country}
     atomic_write(state / PREFERENCES, value)
     return value
@@ -211,6 +355,9 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
     def _json(self, status, result):
+        cause = result.get("error")
+        if isinstance(cause, SettingsMessage):
+            result = {**result, "errorCode": cause.name}
         self._send(status, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _error(self, status, message):
@@ -218,16 +365,16 @@ class SettingsHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._same_site():
-            self._error(403, "Open Note settings from Local Dictation.")
+            self._error(403, SettingsMessage.ErrOpenFromLocalDictation)
         elif self.path in ("/settings", "/note-settings"):
             self._send(200, self.server.page, "text/html; charset=utf-8")
         elif self.path == API:
             if self._header("X-Pala-Settings", "1"):
                 self._dispatch(self._note_session({"op": "get"}), include_csrf=True)
             else:
-                self._error(403, "Open Note settings from Local Dictation.")
+                self._error(403, SettingsMessage.ErrOpenFromLocalDictation)
         else:
-            self._error(404, "Unknown settings page.")
+            self._error(404, SettingsMessage.ErrUnknownPage)
 
     def _reject_post(self):
         # Closing a Windows TCP socket with unread request bytes can reset the reply.
@@ -236,7 +383,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 and int(sizes[0]) <= MAX_BODY and not self.headers.get_all("Transfer-Encoding")):
             with contextlib.suppress(OSError):
                 self.rfile.read(int(sizes[0]))
-        self._error(403, "Refresh the Note settings page.")
+        self._error(403, SettingsMessage.ErrRefreshPage)
 
     def do_POST(self):
         csrf = self.headers.get_all("X-Pala-CSRF", [])
@@ -250,14 +397,14 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._reject_post()
             return
         if self.path != API:
-            self._error(404, "Unknown settings operation.")
+            self._error(404, SettingsMessage.ErrUnknownOperation)
             return
         sizes = self.headers.get_all("Content-Length", [])
         types = self.headers.get_all("Content-Type", [])
         if (len(sizes) != 1 or re.fullmatch(r"[1-9][0-9]{0,3}", sizes[0]) is None
                 or int(sizes[0]) > MAX_BODY or self.headers.get_all("Transfer-Encoding")
                 or len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json"):
-            self._error(400, "Invalid settings request.")
+            self._error(400, SettingsMessage.ErrInvalidRequest)
             return
         try:
             raw = self.rfile.read(int(sizes[0]))
@@ -267,7 +414,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
             if not isinstance(data, dict) or not isinstance(data.get("op"), str):
                 raise ValueError
         except (ValueError, UnicodeError, OSError, RecursionError):
-            self._error(400, "Invalid settings request.")
+            self._error(400, SettingsMessage.ErrInvalidRequest)
             return
         data["_target"] = device
         self._dispatch(self._note_session(data))
@@ -278,7 +425,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
         except SettingsError as error:
             result = {"ok": False, "error": str(error)}
         except (OSError, ValueError, RuntimeError):
-            result = {"ok": False, "error": "Note settings are temporarily unavailable."}
+            result = {"ok": False, "error": SettingsMessage.ErrSettingsUnavailable}
         public = dict(result)
         device = public.pop("_selectedDevice", None)
         if include_csrf:

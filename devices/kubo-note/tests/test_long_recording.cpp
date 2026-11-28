@@ -1,3 +1,4 @@
+#include "../pala_note/src/app/ui_locale.h"
 
 #include "../pala_note/src/app/battery.h"
 #include "../pala_note/src/app/recording_lock.h"
@@ -33,6 +34,46 @@ static bool header(FILE* f, uint32_t bytes) {
   return std::fseek(f, 0, SEEK_SET) == 0 && std::fwrite(h, 1, 44, f) == 44 && sync(f) &&
          std::fseek(f, 0, SEEK_END) == 0;
 }
+static void firstPartRecovery(const std::string& wav) {
+  auto noRotation = [](unsigned) -> FILE* { assert(false); return nullptr; };
+  const uint8_t pcm[]{1, 2, 3, 4, 5, 6};
+  FILE* f = std::fopen(wav.c_str(), "wb");
+  assert(f && header(f, 0));
+  Writer writer(f, wav, true, noRotation, header, checksum);
+  assert(writer.write(pcm, sizeof(pcm)));
+  // Loss after the first PCM write, before either a WAV checkpoint or publish.
+  assert(std::fclose(f) == 0);
+  std::vector<Entry> rows;
+  assert(read(wav, rows) == State::Open && rows.empty());
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    assert(recover(wav, checksum));
+    assert(read(wav, rows) == State::Interrupted && rows.size() == 1);
+    assert(rows[0].bytes == sizeof(pcm) && rows[0].crc == checksum(0, pcm, sizeof(pcm)));
+  }
+
+  // A leftover journal must never be overwritten by a colliding capture.
+  const auto collision = wav + ".collision";
+  assert(append(collision, 0, {4, 123}) && seal(collision, 1, false));
+  f = std::fopen(collision.c_str(), "wb");
+  assert(f && header(f, 0));
+  Writer other(f, collision, true, noRotation, header, checksum);
+  assert(!other.write(pcm, sizeof(pcm)) && std::fclose(f) == 0);
+  assert(std::filesystem::file_size(collision) == 44);
+  assert(read(collision, rows) == State::Complete && rows.size() == 1 && rows[0].crc == 123);
+
+  // Unjournalled pre-Stage-3 WAVs retain the old transport at either size.
+  const auto plain = wav + ".legacy";
+  f = std::fopen(plain.c_str(), "wb");
+  assert(f && header(f, 0));
+  Writer legacy(f, plain, false, noRotation, header, checksum);
+  assert(legacy.write(pcm, sizeof(pcm)) && header(f, sizeof(pcm)) && std::fclose(f) == 0);
+  assert(legacy.publish(false) && recover(plain, checksum) && read(plain, rows) == State::Single);
+  std::filesystem::resize_file(plain, 44 + partBytes + 2);
+  f = std::fopen(plain.c_str(), "r+b");
+  assert(f && header(f, partBytes + 2) && std::fclose(f) == 0);
+  assert(recover(plain, checksum) && read(plain, rows) == State::Single);
+}
+
 static void hour(const std::string& wav) {
   using Ring = pcm_capture::RecorderBuffer;
   auto storage = std::make_unique<Ring::Storage>();
@@ -117,6 +158,7 @@ std::array<std::array<int,W>,H> pixels{};
 std::vector<std::string> labels;
 std::vector<std::pair<int,int>> centered;
 std::atomic<const char*> recordingCaption{"NAHRAVAM"};
+std::atomic<const char*> lockOfferCaption{"ZAMKNUT"};
 std::atomic<const char*> lockedCaption{"ZAMKNUTE"};
 bool dot=false,lower=false;
 int percent=55,unknownInk=-1;
@@ -171,7 +213,7 @@ void test() {
   labels.clear();
   paintRecordingProgress(5008);
   paintRecordingStatus(5008, true, false);
-  assert((lower && labels == std::vector<std::string>{"NAHRAVAM", "00:05", "LOCK"}));
+  assert((lower && labels == std::vector<std::string>{"NAHRAVAM", "00:05", "ZAMKNUT"}));
   labels.clear(); percent=-1;
   paintRecordingScreen(false);
   labels.clear();
@@ -193,6 +235,7 @@ int main(int argc, char** argv) {
 #ifdef PALA_TEST_RECORDING_SCREEN
   screen::test();
 #endif
+  firstPartRecovery((std::filesystem::path(argv[1]) / "first-interrupted.wav").string());
   hour((std::filesystem::path(argv[1]) / "hour.wav").string());
   display_frames::Mailbox panel;
   panel.firstPcm(91);
@@ -233,6 +276,17 @@ int main(int argc, char** argv) {
   const std::string wav = (std::filesystem::path(argv[1]) / "take.wav").string();
   std::vector<Entry> rows;
   assert(read(wav, rows) == State::Single);
+  const auto shortWav = wav + ".short.wav";
+  FILE* shortFile = std::fopen(shortWav.c_str(), "wb");
+  assert(shortFile && header(shortFile, 0));
+  auto noRollover = [](unsigned) -> FILE* { assert(false); return nullptr; };
+  Writer shortWriter(shortFile, shortWav, true, noRollover, header, checksum);
+  const uint8_t pcm[] = {1, 2, 3, 4};
+  assert(shortWriter.write(pcm, sizeof(pcm)));
+  assert(header(shortFile, sizeof(pcm)) && std::fclose(shortFile) == 0 && shortWriter.publish(false));
+  assert(read(shortWav, rows) == State::Complete && rows.size() == 1 &&
+         rows[0].bytes == sizeof(pcm) && rows[0].crc == checksum(0, pcm, sizeof(pcm)));
+
   assert(remaining(9599800, 1024) == 200);
   assert(append(wav, 0, {partBytes, 123}));
   assert(read(wav, rows) == State::Open && rows.size() == 1);

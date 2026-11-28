@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 
+from note_web import SettingsMessage
 from note_web import (SettingsError, atomic_write, bridge_preferences, read_object,
                       save_bridge_preferences, valid_note_session)
 
@@ -35,7 +36,7 @@ def decode_response(line):
             raise ValueError
         return result
     except (ValueError, RecursionError) as error:
-        raise SettingsError("The Note returned an invalid settings reply.") from error
+        raise SettingsError(SettingsMessage.ErrInvalidSettingsReply) from error
 
 
 def valid(value, pattern):
@@ -45,7 +46,7 @@ def valid(value, pattern):
 def text(value, limit, *, empty=False):
     if (not isinstance(value, str) or (not value and not empty) or
             any(not char.isprintable() for char in value) or len(value.encode("utf-8")) > limit):
-        raise SettingsError("A Note settings field has an invalid value.")
+        raise SettingsError(SettingsMessage.ErrInvalidField)
     return value
 
 
@@ -62,7 +63,7 @@ def valid_display_pages(value):
 
 def note_password(value):
     if not valid(value, r"[ -~]{8,48}"):
-        raise SettingsError("Use 8 to 48 printable ASCII characters for the password.")
+        raise SettingsError(SettingsMessage.ErrPasswordFormat)
     return value
 
 
@@ -74,7 +75,7 @@ def note_request(data):
         password = note_password(data.get("password"))
         repeat = note_password(data.get("repeat"))
         if repeat != password:
-            raise SettingsError("Enter the new password twice.")
+            raise SettingsError(SettingsMessage.ErrPasswordRepeat)
         old = data.get("old")
         return {"op": op, "old": old if valid(old, r"[ -~]{0,48}") else "",
                 "password": password, "repeat": repeat}
@@ -109,7 +110,7 @@ def note_request(data):
         request = {"op": op, "pages": data["pages"]}
         if "wrap" in data:
             if type(data["wrap"]) is not bool:
-                raise SettingsError("Invalid display page settings.")
+                raise SettingsError(SettingsMessage.ErrInvalidDisplayPages)
             request["wrap"] = data["wrap"]
         return request
     if op == "wireless.save" and type(data.get("preferBluetooth")) is bool:
@@ -128,10 +129,10 @@ def note_request(data):
         request = {"op": op, "name": data["name"].rstrip(), "language": data["language"]}
         if "weeklyCodexLimit" in data:
             if type(data["weeklyCodexLimit"]) is not bool:
-                raise SettingsError("Invalid Codex limit selection.")
+                raise SettingsError(SettingsMessage.ErrInvalidCodexLimit)
             request["weeklyCodexLimit"] = data["weeklyCodexLimit"]
         return request
-    raise SettingsError("The requested Note setting is invalid or unsupported.")
+    raise SettingsError(SettingsMessage.ErrUnsupportedSetting)
 
 
 def trash_response(reply, op):
@@ -153,31 +154,38 @@ def trash_response(reply, op):
         return {"more": reply["more"]}
     elif op in ("trash.restore", "trash.retention"):
         return {}
-    raise SettingsError("The Note returned an invalid Trash reply.")
+    raise SettingsError(SettingsMessage.ErrInvalidTrashReply)
 
 
 def note_response(reply, transport, op="get"):
     if not reply["ok"]:
         access = reply.get("access")
         if transport == "BLE" and access in ("locked", "setup"):
+            language = reply.get("language")
             return {"ok": False, "transport": transport, "access": access,
-                    "error": "Enter the Note password." if access == "locked"
-                    else "Set the Note password over USB."}
-        error = reply.get("error")
-        if op.startswith("auth.") and error in (
-                "Incorrect password.", "Wait before trying again.", "Could not save the Note password."):
-            return {"ok": False, "error": error, "transport": transport}
-        return {"ok": False, "error": "The Note rejected the settings request.", "transport": transport}
+                    **({"language": language} if language in ("sk", "en") else {}),
+                    "error": SettingsMessage.ErrPasswordRequired if access == "locked"
+                    else SettingsMessage.ErrSetupPasswordUsb}
+        # Accept only known codes and construct public text locally. Older Notes
+        # expose three documented sign-in errors using their English wire values.
+        code = reply.get("errorCode")
+        cause = SettingsMessage.__members__.get(code) if isinstance(code, str) else None
+        if cause is None and op.startswith("auth."):
+            for legacy in (SettingsMessage.ErrIncorrectPassword, SettingsMessage.ErrLoginBackoff, SettingsMessage.ErrPasswordSaveFailed):
+                if reply.get("error") == legacy.value:
+                    cause = legacy
+                    break
+        return {"ok": False, "error": cause or SettingsMessage.ErrSettingsRejected, "transport": transport}
     result = {"ok": True, "transport": transport}
     if op == "auth.login":
         if transport != "BLE" or not valid_note_session(reply.get("session")):
-            raise SettingsError("The Note returned an invalid sign-in session.")
+            raise SettingsError(SettingsMessage.ErrInvalidSession)
         return {**result, "session": reply["session"]}
     if op.startswith("trash."):
         return {**result, **trash_response(reply, op)}
     if op == "restart.request":
         if reply.get("pending") is not True:
-            raise SettingsError("The Note did not open a restart confirmation.")
+            raise SettingsError(SettingsMessage.ErrRestartPromptMissing)
         result["pending"] = True
         if bounded_integer(reply.get("ticket"), 1, 2**32 - 1):
             result["ticket"] = reply["ticket"]
@@ -187,7 +195,7 @@ def note_response(reply, transport, op="get"):
         if (not isinstance(report, dict)
                 or report.get("state") not in ("never", "running", "incomplete", "complete")
                 or not bounded_integer(report.get("notes"), 0, NOTE_NUMBER_MAX)):
-            raise SettingsError("The Note returned an invalid storage check report.")
+            raise SettingsError(SettingsMessage.ErrInvalidAuditReport)
         status = {"state": report["state"], "notes": report["notes"]}
         for field in ("estimateSeconds", "checked", "wavIssues", "metadataIssues", "catalogIssues",
                       "queueIssues", "firstNote", "repaired"):
@@ -203,7 +211,7 @@ def note_response(reply, transport, op="get"):
         return result
     device, wifi, peers = reply["device"], reply.get("wifi", []), reply.get("peers", [])
     if not isinstance(device, dict) or not isinstance(wifi, list) or not isinstance(peers, list):
-        raise SettingsError("The Note returned an invalid settings reply.")
+        raise SettingsError(SettingsMessage.ErrInvalidSettingsReply)
     result["device"] = {"name": text(device.get("name"), 24), "language": text(device.get("language"), 8)}
     if type(device.get("memoryTrash")) is bool:
         result["device"]["memoryTrash"] = device["memoryTrash"]
@@ -260,13 +268,13 @@ class EnrollmentStore:
                 data["bridgeId"] = discovery if valid(discovery, PEER_ID) else "bridge-" + secrets.token_hex(10)
                 atomic_write(self.path, data)
             if not valid(data["bridgeId"], PEER_ID):
-                raise SettingsError("The local Bridge identity file is invalid.")
+                raise SettingsError(SettingsMessage.ErrInvalidIdentityFile)
             return data["bridgeId"]
 
     def devices(self):
         source = read_object(self.path).get("devices", {})
         if not isinstance(source, dict):
-            raise SettingsError("The local Bridge pairing file is invalid.")
+            raise SettingsError(SettingsMessage.ErrInvalidPairingFile)
         return {serial: record for serial, record in source.items()
                 if valid(serial, SERIAL) and isinstance(record, dict) and valid(record.get("token"), TOKEN)
                 and valid(record.get("advertiser"), SERIAL) and valid(record.get("id"), PEER_ID)}
@@ -275,7 +283,7 @@ class EnrollmentStore:
         serial, token, advertiser = (reply.get(key) for key in ("serial", "token", "advertiser"))
         if (reply.get("id") != bridge_id or not valid(serial, SERIAL) or not valid(token, TOKEN)
                 or not valid(advertiser, SERIAL) or (attached_serial and serial != attached_serial.casefold())):
-            raise SettingsError("The Note returned an invalid pairing receipt.")
+            raise SettingsError(SettingsMessage.ErrInvalidPairReceipt)
         with self.lock:
             data = read_object(self.path)
             data.setdefault("devices", {})[serial] = {"token": token, "advertiser": advertiser, "id": bridge_id}
@@ -309,7 +317,7 @@ class PairJob:
     def snapshot(self):
         with self.lock:
             if self.stage in ("pending", "confirm") and time.monotonic() >= self.deadline:
-                self.stage, self.error = "failed", "Pairing timed out. Open pairing on the Note again."
+                self.stage, self.error = "failed", SettingsMessage.ErrPairWindowExpired
                 self.decision.set()
             data = {"ok": True, "ticket": self.ticket, "state": self.stage, "transport": self.transport}
             if self.stage == "confirm":
@@ -329,7 +337,7 @@ class PairJob:
                     self.stage, self.code = "pending", ""
                     self.decision.set()
                 else:
-                    raise SettingsError("Wait for the Bluetooth code before confirming its match.")
+                    raise SettingsError(SettingsMessage.ErrWaitForPairCode)
 
     def show_code(self, code):
         with self.lock:
@@ -359,20 +367,20 @@ class PairingBroker:
             if data["op"] == "pair.start":
                 transport = data.get("transport")
                 if transport not in ("usb", "ble"):
-                    raise SettingsError("Choose USB or Bluetooth for pairing.")
+                    raise SettingsError(SettingsMessage.ErrChoosePairTransport)
                 if transport == "ble" and not self.ble_available:
-                    raise SettingsError("Bluetooth pairing requires the Windows Bridge Bluetooth runtime.")
+                    raise SettingsError(SettingsMessage.ErrBluetoothRuntimeMissing)
                 if job is not None and job.pending():
-                    raise SettingsError("Finish the current Note pairing before starting another.")
+                    raise SettingsError(SettingsMessage.ErrPairAlreadyActive)
                 job = self.job = PairJob(transport)
                 if transport == "usb":
                     threading.Thread(target=self.run, args=(job, self.usb_pair),
                                      name="pala-usb-pair", daemon=True).start()
             elif not isinstance(data.get("ticket"), str) or job is None or data["ticket"] != job.ticket:
-                raise SettingsError("This pairing request has expired.")
+                raise SettingsError(SettingsMessage.ErrPairRequestExpired)
             elif data["op"] == "pair.confirm":
                 if type(data.get("accepted")) is not bool:
-                    raise SettingsError("Confirm or cancel the code.")
+                    raise SettingsError(SettingsMessage.ErrConfirmPairCode)
                 job.confirm(data["accepted"])
             return job.snapshot()
 
@@ -396,7 +404,7 @@ class PairingBroker:
         except SettingsError as error:
             job.finish(str(error))
         except (OSError, ValueError, RuntimeError):
-            job.finish("Pairing could not finish. Reopen pairing on the Note and try again.")
+            job.finish(SettingsMessage.ErrPairIncomplete)
         else:
             job.finish()
 
@@ -410,33 +418,33 @@ def complete_pairing(job, exchange, store, name, certificate=None, address=None,
     ticket = status.get("ticket")
     while job.pending():
         if not status["ok"]:
-            raise SettingsError("The Note rejected pairing. Open its pairing menu and try again.")
+            raise SettingsError(SettingsMessage.ErrPairRejected)
         stage = status.get("state")
         if stage == "paired":
             try:
                 return store.remember(status, bridge_id, attached_serial=attached_serial)
             except OSError as error:
-                raise SettingsError("Windows could not save the pairing. Remove this Bridge on the Note and retry.") from error
+                raise SettingsError(SettingsMessage.ErrWindowsPairSaveFailed) from error
         if not valid(ticket, r"[A-Za-z0-9_-]{8,128}"):
-            raise SettingsError("The Note returned an invalid pairing ticket.")
+            raise SettingsError(SettingsMessage.ErrInvalidPairTicket)
         if stage == "approved" and certificate is not None:
             for offset in range(0, len(certificate), 240):
                 if not job.pending():
-                    raise SettingsError("Pairing cancelled or expired.")
+                    raise SettingsError(SettingsMessage.ErrPairCancelledOrExpired)
                 chunk = certificate[offset:offset + 240]
                 saved = exchange({"op": "pair.certificate", "ticket": ticket, "offset": offset,
                                   "chunk": chunk, "final": offset + len(chunk) == len(certificate)})
                 if not saved["ok"]:
-                    raise SettingsError("The Note rejected the Bridge HTTPS certificate.")
+                    raise SettingsError(SettingsMessage.ErrCertificateRejected)
             certificate = None
         elif stage == "cancelled":
             job.confirm(False)
             return None
         elif stage not in ("pending", "approved"):
-            raise SettingsError("The Note did not finish pairing.")
+            raise SettingsError(SettingsMessage.ErrPairNotFinished)
         time.sleep(.35)
         status = exchange({"op": "pair.status", "ticket": ticket})
-    raise SettingsError("Pairing cancelled or expired.")
+    raise SettingsError(SettingsMessage.ErrPairCancelledOrExpired)
 
 
 class SettingsRoute:
@@ -471,7 +479,7 @@ class SettingsRoute:
                 cli = codex_command()
                 require_chatgpt_login(cli)
             except (OSError, RuntimeError, TimeoutExpired):
-                return {"ok": False, "error": "Codex CLI is unavailable or signed out. Run codex login, then check again."}
+                return {"ok": False, "error": SettingsMessage.ErrCodexLoginRequired}
             return {"ok": True}
         request = note_request(data)
         if valid_note_session(data.get("session")):
@@ -486,7 +494,7 @@ class SettingsRoute:
         except SettingsError as error:
             result = {"ok": False, "error": str(error), "transport": ""}
         except (OSError, ValueError, RuntimeError):
-            result = {"ok": False, "error": "The paired Note could not be reached or authenticated.", "transport": ""}
+            result = {"ok": False, "error": SettingsMessage.ErrAuthenticationOrConnectionFailed, "transport": ""}
         # Keep Bridge preferences out of the pre-authentication response.
         if op == "get" and result.get("access") not in ("locked", "setup"):
             capabilities = result.setdefault("capabilities", {"pair": True, "peers": False, "bridgeOrder": False})

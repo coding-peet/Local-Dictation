@@ -11,6 +11,8 @@
 #include "bridge_client.h"
 #include "display_pipeline.h"
 #include "draw.h"
+#include "settings.h"
+#include "ui_locale.h"
 #include "home_almanac.h"
 #include "note_peers.h"
 #include "notes.h"
@@ -156,39 +158,41 @@ int workspaceCalendarPages() {
 }
 
 void showWorkspaceCalendar(int page) {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  auto label = [language](note_ui::TextId id) { return note_ui::epaperText(language, id); };
   clearWhite();
-  drawStr(10, 8, "CALENDAR", 1, BLACK);
+  drawStr(10, 8, label(note_ui::TextId::Calendar), 1, BLACK);
   hline(10, 29, 180, BLACK);
   const Status availability = snapshotStatus();
   if (availability == Status::Unavailable) {
-    drawStrC(W / 2, 78, "UNAVAILABLE", 1, BLACK);
-    drawStrC(W / 2, 100, "Refresh from Home", 1, BLACK);
+    drawStrC(W / 2, 78, label(note_ui::TextId::Unavailable), 1, BLACK);
+    drawStrC(W / 2, 100, label(note_ui::TextId::RefreshFromHome), 1, BLACK);
   } else {
     String status;
     if (availability == Status::Offline) {
       status = offlineLabel();
     } else if (calendar.truncated) {
-      status = "FIRST " + String(maxRows);
+      status = String(label(note_ui::TextId::FirstItems)) + " " + String(maxRows);
     }
     if (!status.isEmpty()) drawStrFit(10, 35, 180, status.c_str(), 1, BLACK);
-    if (calendar.rows.empty()) drawStrC(W / 2, 85, "NO UPCOMING ITEMS", 1, BLACK);
+    if (calendar.rows.empty()) drawStrC(W / 2, 85, label(note_ui::TextId::NoUpcomingItems), 1, BLACK);
     for (int line = 0; line < rowsPerPage; ++line) {
       const auto index = page * rowsPerPage + line;
       if (index < 0 || index >= static_cast<int>(calendar.rows.size())) break;
       const auto& row = calendar.rows[index];
       const int y = 54 + 38 * line;
-      const String when = dayTime(row) + (row.event ? "  EVENT" : "  TASK");
+      const String when = dayTime(row) + "  " + label(row.event ? note_ui::TextId::Event : note_ui::TextId::Task);
       drawStrFit(10, y, 180, when.c_str(), 1, BLACK);
       const String title = normalizeForDisplay(row.title);
-      drawStrFit(10, y + 16, 180, title.isEmpty() ? "Untitled" : title.c_str(), 1, BLACK);
+      drawStrFit(10, y + 16, 180, title.isEmpty() ? label(note_ui::TextId::Untitled) : title.c_str(), 1, BLACK);
     }
   }
   hline(10, 174, 180, BLACK);
-  if (page + 1 < workspaceCalendarPages()) drawStr(10, 181, "NEXT", 1, BLACK);
+  if (page + 1 < workspaceCalendarPages()) drawStr(10, 181, label(note_ui::TextId::Next), 1, BLACK);
 #if PALA_STAGE3
-  else drawStr(10, 181, "SAVED ITEMS", 1, BLACK);
+  else drawStr(10, 181, label(note_ui::TextId::SavedItems), 1, BLACK);
 #endif
-  drawStr(145, 181, "HOME", 1, BLACK);
+  drawStr(145, 181, label(note_ui::TextId::Home), 1, BLACK);
   note_display::present(note_display::Refresh::Regular, nullptr, true);
 }
 
@@ -199,13 +203,15 @@ int workspaceSavedItemsPages() {
 }
 
 void showWorkspaceSavedItems(int page) {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  auto label = [language](note_ui::TextId id) { return note_ui::epaperText(language, id); };
   clearWhite();
-  drawStr(10, 8, "SAVED ITEMS", 1, BLACK);
+  drawStr(10, 8, label(note_ui::TextId::SavedItems), 1, BLACK);
   hline(10, 29, 180, BLACK);
   const Status availability = snapshotStatus();
   if (!calendar.saved || availability == Status::Unavailable) {
-    drawStrC(W / 2, 78, "UNAVAILABLE", 1, BLACK);
-    drawStrC(W / 2, 100, "Refresh from Home", 1, BLACK);
+    drawStrC(W / 2, 78, label(note_ui::TextId::Unavailable), 1, BLACK);
+    drawStrC(W / 2, 100, label(note_ui::TextId::RefreshFromHome), 1, BLACK);
   } else {
     const auto& list = *calendar.saved;
     const String listName = normalizeForDisplay(list.title.c_str());
@@ -215,13 +221,13 @@ void showWorkspaceSavedItems(int page) {
       drawStrFit(10, 50, 145, status.c_str(), 1, BLACK);
     }
     if (list.truncated) drawStrFit(159, 50, 31, "32+", 1, BLACK);
-    if (list.rows.empty()) drawStrC(W / 2, 86, "NO OPEN ITEMS", 1, BLACK);
+    if (list.rows.empty()) drawStrC(W / 2, 86, label(note_ui::TextId::NoOpenItems), 1, BLACK);
     for (int row = 0; row < rowsPerPage; ++row) {
       const auto index = page * rowsPerPage + row;
       if (index < 0 || index >= static_cast<int>(list.rows.size())) break;
       const int y = 68 + row * 35;
       auto title = normalizeForDisplay(list.rows[index].c_str());
-      if (title.isEmpty()) title = "Untitled";
+      if (title.isEmpty()) title = label(note_ui::TextId::Untitled);
       constexpr int titleWidth = 180;
       const auto firstLine = workspace_view::firstTitleLine(
           {title.c_str(), title.length()}, [](std::string_view prefix) {
@@ -236,8 +242,8 @@ void showWorkspaceSavedItems(int page) {
     }
   }
   hline(10, 174, 180, BLACK);
-  if (page + 1 < workspaceSavedItemsPages()) drawStr(10, 181, "NEXT", 1, BLACK);
-  drawStr(145, 181, "HOME", 1, BLACK);
+  if (page + 1 < workspaceSavedItemsPages()) drawStr(10, 181, label(note_ui::TextId::Next), 1, BLACK);
+  drawStr(145, 181, label(note_ui::TextId::Home), 1, BLACK);
   note_display::present(note_display::Refresh::Regular, nullptr, true);
 }
 #endif

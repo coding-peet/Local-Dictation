@@ -85,6 +85,15 @@ class ReadinessTests(unittest.TestCase):
         self.handler.send_header = Mock()
         self.handler.end_headers = Mock()
 
+    def test_paired_intake_does_not_wait_for_the_asr_service(self):
+        self.handler.headers["X-Pala-Intake"] = "1"
+        with patch.object(self.bridge, "local_transcription_status") as health:
+            self.handler.do_GET()
+        health.assert_not_called()
+        self.handler.send_response.assert_called_once_with(200)
+        self.assertEqual(json.loads(self.handler.wfile.getvalue()),
+                         {"ready": True, "processing": "transcribe", "intake": True})
+
     def test_unpaired_client_cannot_probe_local_dictation(self):
         self.handler.headers = {"Authorization": "Bearer unknown-fixture"}
         with patch("bridge.http.client.HTTPConnection") as connect:

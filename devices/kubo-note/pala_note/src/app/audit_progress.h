@@ -1,6 +1,7 @@
 #pragma once
 
 #include "storage_audit_policy.h"
+#include "ui_locale.h"
 #include <cstdio>
 
 enum class NoteStorageAuditPhase : uint8_t {
@@ -36,42 +37,47 @@ class AuditDisplay {
 };
 
 struct AuditCaption { const char* phase; const char* unit; };
-inline AuditCaption auditCaption(NoteStorageAuditPhase phase) {
+inline AuditCaption auditCaption(NoteStorageAuditPhase phase, note_ui::Language language = note_ui::Language::English) {
+  using note_ui::TextId;
+  auto labels = [language](TextId text, TextId unit) -> AuditCaption {
+    return {note_ui::epaperText(language, text), note_ui::epaperText(language, unit)};
+  };
   using P = NoteStorageAuditPhase;
   switch (phase) {
-    case P::LoadCatalog: return {"Reading catalog", "rows"};
-    case P::Trash: return {"Checking trash", "entries"};
-    case P::LoadQueue: return {"Reading queue", "rows"};
-    case P::CheckCatalog: return {"Checking catalog", "rows"};
-    case P::Discovering: return {"Finding notes", "files"};
-    case P::Checking: return {"Checking notes", "notes"};
-    case P::ScanOrphans: return {"Checking orphans", "files"};
-    case P::TaskState: return {"Checking task state", "rows"};
-    case P::AgendaKeys: return {"Checking agenda", "keys"};
-    case P::AgendaStates: return {"Reading task states", "rows"};
-    case P::SortStates: return {"Sorting task states", "keys"};
-    case P::SortAgenda: return {"Sorting agenda", "keys"};
-    case P::AgendaSources: return {"Checking task sources", "notes"};
-    case P::QueueSources: return {"Checking queue sources", "notes"};
-    case P::BuildAgenda: return {"Rebuilding agenda", "notes"};
-    case P::BuildQueue: return {"Rebuilding queue", "notes"};
-    case P::VerifyAgenda: return {"Verifying agenda", "notes"};
-    case P::VerifyQueue: return {"Verifying queue", "notes"};
-    case P::VerifyKeys: return {"Verifying agenda keys", "keys"};
-    case P::Saving: return {"Saving result", "notes"};
-    case P::Finished: return {"Check finished", "notes"};
-    case P::Incomplete: return {"Check incomplete", "notes"};
+    case P::LoadCatalog: return labels(TextId::AuditLoadCatalog, TextId::UnitRows);
+    case P::Trash: return labels(TextId::AuditTrash, TextId::UnitEntries);
+    case P::LoadQueue: return labels(TextId::AuditLoadQueue, TextId::UnitRows);
+    case P::CheckCatalog: return labels(TextId::AuditCheckCatalog, TextId::UnitRows);
+    case P::Discovering: return labels(TextId::AuditDiscovering, TextId::UnitFiles);
+    case P::Checking: return labels(TextId::AuditChecking, TextId::UnitNotes);
+    case P::ScanOrphans: return labels(TextId::AuditScanOrphans, TextId::UnitFiles);
+    case P::TaskState: return labels(TextId::AuditTaskState, TextId::UnitRows);
+    case P::AgendaKeys: return labels(TextId::AuditAgendaKeys, TextId::UnitKeys);
+    case P::AgendaStates: return labels(TextId::AuditAgendaStates, TextId::UnitRows);
+    case P::SortStates: return labels(TextId::AuditSortStates, TextId::UnitKeys);
+    case P::SortAgenda: return labels(TextId::AuditSortAgenda, TextId::UnitKeys);
+    case P::AgendaSources: return labels(TextId::AuditAgendaSources, TextId::UnitNotes);
+    case P::QueueSources: return labels(TextId::AuditQueueSources, TextId::UnitNotes);
+    case P::BuildAgenda: return labels(TextId::AuditBuildAgenda, TextId::UnitNotes);
+    case P::BuildQueue: return labels(TextId::AuditBuildQueue, TextId::UnitNotes);
+    case P::VerifyAgenda: return labels(TextId::AuditVerifyAgenda, TextId::UnitNotes);
+    case P::VerifyQueue: return labels(TextId::AuditVerifyQueue, TextId::UnitNotes);
+    case P::VerifyKeys: return labels(TextId::AuditVerifyKeys, TextId::UnitKeys);
+    case P::Saving: return labels(TextId::AuditSaving, TextId::UnitNotes);
+    case P::Finished: return labels(TextId::AuditFinished, TextId::UnitNotes);
+    case P::Incomplete: return labels(TextId::AuditIncomplete, TextId::UnitNotes);
   }
-  return {"Checking storage", "items"};
+  return labels(TextId::AuditStorage, TextId::UnitItems);
 }
 
-inline void auditCountText(const NoteStorageAuditProgress& frame, char* text, size_t capacity) {
+inline void auditCountText(const NoteStorageAuditProgress& frame, char* text, size_t capacity,
+                           note_ui::Language language = note_ui::Language::English) {
   const auto done = static_cast<unsigned long>(frame.checked);
   if (frame.total && (frame.checked < frame.total || frame.phase == NoteStorageAuditPhase::Finished)) {
     std::snprintf(text, capacity, "%lu / %lu %s", done, static_cast<unsigned long>(frame.total),
-                  auditCaption(frame.phase).unit);
+                  auditCaption(frame.phase, language).unit);
   } else {
-    std::snprintf(text, capacity, "%lu %s", done, auditCaption(frame.phase).unit);
+    std::snprintf(text, capacity, "%lu %s", done, auditCaption(frame.phase, language).unit);
   }
 }
 

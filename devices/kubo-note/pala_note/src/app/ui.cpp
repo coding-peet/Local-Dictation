@@ -2,6 +2,7 @@
 #include "display_pipeline.h"
 #include "provider.h"
 #include "ui.h"
+#include "ui_locale.h"
 #include "network.h"
 #include "calendar_button.h"
 #include "record.h"
@@ -20,6 +21,9 @@
 #include "home_weather.h"
 #include "home_holidays.h"
 #include "home_delivery.h"
+#if PALA_STAGE3
+#include "recorder_store.h"
+#endif
 #include "home_bridge_status.h"
 #include "battery.h"
 #include "date_validation.h"
@@ -57,15 +61,29 @@ constexpr int kFooterRuleY = 174;
 constexpr int kFooterTextY = 181;
 constexpr int kAnswerLinesPerPage = 6;
 
+using note_ui::TextId;
+
+note_ui::Language screenLanguage() {
+  return note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+}
+
+const char* caption(TextId id) {
+  return note_ui::epaperText(screenLanguage(), id);
+}
+
 struct UiTranslation { const char* en; const char* fr; const char* es; const char* it; const char* pl; const char* cs; const char* ru; const char* uk; const char* nl; const char* pt; const char* sk; };
 // The panel reads static localized captions without opening settings during REC.
 std::atomic<const char*> savingCaption{"SAVING"};
 std::atomic<const char*> recordingCaption{"RECORDING"};
+std::atomic<const char*> lockOfferCaption{"LOCK"};
 std::atomic<const char*> lockedCaption{"LOCKED"};
 struct RecordingStopCaption { const char* first; const char* second = nullptr; };
-constexpr RecordingStopCaption kEnglishRecordingStop{"Either button stops"};
+constexpr RecordingStopCaption kEnglishRecordingStop{
+    note_ui::epaperText(note_ui::Language::English, note_ui::TextId::EitherButtonStops)};
 constexpr RecordingStopCaption kGermanRecordingStop{"Stop: jede Taste"};
-constexpr RecordingStopCaption kSlovakRecordingStop{"STOP ktorymkolvek", "tlacidlom"};
+constexpr RecordingStopCaption kSlovakRecordingStop{
+    note_ui::epaperText(note_ui::Language::Slovak, note_ui::TextId::StopFirstLine),
+    note_ui::epaperText(note_ui::Language::Slovak, note_ui::TextId::StopSecondLine)};
 std::atomic<const RecordingStopCaption*> recordingStopCaption{&kEnglishRecordingStop};
 std::atomic<const char*> priorSaveCaption{"Saving last note"};
 const UiTranslation kUiTranslations[] = {
@@ -166,6 +184,11 @@ const char* uiText(const char* german, const char* english) {
   return translatedUi(english);
 }
 
+const char* displayText(TextId id, const char* german, const char* legacyEnglish) {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str());
+  return language ? note_ui::epaperText(*language, id) : uiText(german, legacyEnglish);
+}
+
 void labelLeft(int y, const char* text, int scale, uint8_t color, int maxWidth = kContentWidth) {
   if (!text || !strlen(text)) return;
   while (scale > 1 && textW(text, scale) > maxWidth) scale--;
@@ -213,9 +236,9 @@ void drawSideButtonChoices(const char* upper, const char* lower) {
 }
 
 void drawConfirmationChoices(bool lowerCancels) {
-  const bool sk = palaUiLanguage() == "sk";
-  drawSideButtonChoices(sk ? "ANO" : "YES",
-                        lowerCancels ? (sk ? "ZRUSIT" : "CANCEL") : (sk ? "NIE" : "NO"));
+  const auto language = screenLanguage();
+  drawSideButtonChoices(note_ui::epaperText(language, TextId::Yes),
+                        note_ui::epaperText(language, lowerCancels ? TextId::Cancel : TextId::No));
 }
 
 void drawFooterCentered(const char* text, uint8_t color) {
@@ -354,26 +377,26 @@ int askStage(const char* action) {
 }
 
 const char* memoryPhaseCopy(const char* phase) {
-  if (!phase) return uiText("MOMENT...", "ONE MOMENT");
-  if (!strcmp(phase, "CONNECTING")) return uiText("VERBINDE", "CONNECTING");
-  if (!strcmp(phase, "SYNCING")) return uiText("SYNCHRONISIERE", "SYNCING");
-  if (!strcmp(phase, "DECODING")) return uiText("TRANSKRIBIERE", "TRANSCRIBING");
-  if (!strcmp(phase, "UNDERSTANDING") || !strcmp(phase, "ORGANIZING")) return uiText("ORDNE EIN", "ORGANIZING");
-  if (!strcmp(phase, "REMEMBERING")) return uiText("MERKE MIR", "REMEMBERING");
-  if (!strcmp(phase, "QUEUED")) return uiText("SPAETER WEITER", "SAVED FOR LATER");
-  if (!strcmp(phase, "DONE")) return uiText("FERTIG", "DONE");
-  return uiText("MOMENT...", "ONE MOMENT");
+  if (!phase) return displayText(TextId::OneMoment, "MOMENT...", "ONE MOMENT");
+  if (!strcmp(phase, "CONNECTING")) return displayText(TextId::Connecting, "VERBINDE", "CONNECTING");
+  if (!strcmp(phase, "SYNCING")) return displayText(TextId::Syncing, "SYNCHRONISIERE", "SYNCING");
+  if (!strcmp(phase, "DECODING")) return displayText(TextId::Transcribing, "TRANSKRIBIERE", "TRANSCRIBING");
+  if (!strcmp(phase, "UNDERSTANDING") || !strcmp(phase, "ORGANIZING")) return displayText(TextId::Organizing, "ORDNE EIN", "ORGANIZING");
+  if (!strcmp(phase, "REMEMBERING")) return displayText(TextId::Remembering, "MERKE MIR", "REMEMBERING");
+  if (!strcmp(phase, "QUEUED")) return displayText(TextId::SavedForLater, "SPAETER WEITER", "SAVED FOR LATER");
+  if (!strcmp(phase, "DONE")) return displayText(TextId::Done, "FERTIG", "DONE");
+  return displayText(TextId::OneMoment, "MOMENT...", "ONE MOMENT");
 }
 
 const char* askPhaseCopy(const char* action) {
-  if (!action) return uiText("DENKE NACH", "THINKING");
-  if (!strcmp(action, "CONNECTING")) return uiText("VERBINDE", "CONNECTING");
-  if (!strcmp(action, "DECODING") || !strcmp(action, "UNDERSTANDING")) return uiText("HOERE REIN", "LISTENING");
-  if (!strcmp(action, "PREPARING")) return uiText("HOLE ES", "RECALLING");
-  if (!strcmp(action, "SEARCHING")) return uiText("SUCHE...", "SEARCHING");
-  if (!strcmp(action, "BUILDING")) return uiText("FAST DA", "ALMOST THERE");
-  if (!strcmp(action, "TODAY")) return uiText("HEUTE", "TODAY");
-  return uiText("DENKE NACH", "THINKING");
+  if (!action) return displayText(TextId::Thinking, "DENKE NACH", "THINKING");
+  if (!strcmp(action, "CONNECTING")) return displayText(TextId::Connecting, "VERBINDE", "CONNECTING");
+  if (!strcmp(action, "DECODING") || !strcmp(action, "UNDERSTANDING")) return displayText(TextId::Listening, "HOERE REIN", "LISTENING");
+  if (!strcmp(action, "PREPARING")) return displayText(TextId::Recalling, "HOLE ES", "RECALLING");
+  if (!strcmp(action, "SEARCHING")) return displayText(TextId::Searching, "SUCHE...", "SEARCHING");
+  if (!strcmp(action, "BUILDING")) return displayText(TextId::AlmostThere, "FAST DA", "ALMOST THERE");
+  if (!strcmp(action, "TODAY")) return displayText(TextId::Today, "HEUTE", "TODAY");
+  return displayText(TextId::Thinking, "DENKE NACH", "THINKING");
 }
 
 template <class Emit>
@@ -402,7 +425,7 @@ void visitAnswerLines(const String& raw, Emit emit) {
     else { if (line.length()) if (!output(line)) return; line = word; }
   }
   if (line.length()) if (!output(line)) return;
-  if (!any) output(uiText("KEINE ANTWORT", "NO ANSWER"));
+  if (!any) output(displayText(TextId::NoAnswer, "KEINE ANTWORT", "NO ANSWER"));
 }
 
 std::vector<String> answerLines(const String& raw) {
@@ -681,19 +704,15 @@ void drawHomeWeek(const String& todayKey, int64_t utc) {
   const auto week = calendarWeek(year, month, day);
   if (!week.number) {
     drawStrC(W / 2, top + (kHomeDeliveryRuleY - top - uiFontHeight(1)) / 2,
-        uiText("DATUM FEHLT", "DATE NOT SET"), 1, BLACK);
+        displayText(TextId::DateNotSet, "DATUM FEHLT", "DATE NOT SET"), 1, BLACK);
     return;
   }
 
-  static const char* const months[] = {
-    "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
-  };
-  static const char* const weekdays[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
+  const auto language = screenLanguage();
   char weekNumber[8];
-  snprintf(weekNumber, sizeof(weekNumber), "CW%02d", week.number);
-  const char* monthLabel = months[month - 1];
-  const char* weekdayLabel = weekdays[week.today];
+  snprintf(weekNumber, sizeof(weekNumber), "%s%02d", note_ui::epaperText(language, TextId::WeekShort), week.number);
+  const char* monthLabel = note_ui::epaperText(language, note_ui::monthTextId(month));
+  const char* weekdayLabel = note_ui::epaperText(language, note_ui::weekdayTextId(week.today, note_ui::WeekdayWidth::Short));
   int minX, minY, maxX, maxY, advance;
   textBoundsFont(weekdayLabel, weekdayScale, &minX, &minY, &maxX, &maxY, &advance);
   const int weekdayWidth = max(maxX - minX, advance);
@@ -702,7 +721,7 @@ void drawHomeWeek(const String& todayKey, int64_t utc) {
   const int sideHeadingY = weekdayY + (weekdayHeight - uiFontHeight(labelScale)) / 2;
   const int weekdayRight = W / 2 - weekdayWidth / 2 + weekdayWidth;
   if (weekdayRight + sideGap > kRight - textW(weekNumber, labelScale)) {
-    snprintf(weekNumber, sizeof(weekNumber), "W%02d", week.number);
+    snprintf(weekNumber, sizeof(weekNumber), "%s%02d", note_ui::epaperText(language, TextId::WeekCompact), week.number);
   }
   drawHomeWeather(weatherY, todayKey, utc);
   labelLeft(sideHeadingY, monthLabel, labelScale, BLACK);
@@ -849,7 +868,7 @@ enum class HomeDeliveryIcon { None, Stopwatch, Check };
 
 void drawHomeGoogleLabel(int center, HomeDeliveryIcon icon, bool slovak) {
   const bool checked = icon == HomeDeliveryIcon::Check;
-  const char* label = checked ? (slovak ? "Dorucene" : "Delivered") : "Google";
+  const char* label = checked ? note_ui::epaperText(slovak ? note_ui::Language::Slovak : note_ui::Language::English, TextId::Delivered) : "Google";
   const int iconWidth = checked ? 11 : 14;
   const int iconSpace = icon == HomeDeliveryIcon::None ? 0 : iconWidth + 4;
   const int x = center - (iconSpace + textW(label, 1)) / 2;
@@ -951,6 +970,11 @@ void showIdle(int pendingCount, int batteryPercent) {
   const bool slovak = palaUiLanguage() == "sk";
   drawHomeOpenLabel(left, slovak);
   drawHomeDeliveryCount(left, counts.generalOpen);
+#if PALA_STAGE3
+  if (recorderProcessingPending()) {
+    drawHomeDeliveryValue(right, note_ui::epaperText(screenLanguage(), TextId::HomeProcessing));
+  } else
+#endif
   if (counts.waiting > 0) {
     drawHomeGoogleLabel(right, HomeDeliveryIcon::Stopwatch, false);
     drawHomeDeliveryCount(right, counts.waiting);
@@ -991,13 +1015,13 @@ void showTodayAgenda(bool events, int page, AgendaNavigation navigation) {
   char pageLabel[12];
   snprintf(pageLabel, sizeof(pageLabel), "%d", screen.page + 1);
   drawHeader(available && screen.current.filled ? pageLabel : nullptr, BLACK);
-  labelLeft(kContentTop, events ? uiText("TERMINE", "EVENTS") : uiText("AUFGABEN", "TASKS"), 1, BLACK, 112);
+  labelLeft(kContentTop, events ? displayText(TextId::Events, "TERMINE", "EVENTS") : displayText(TextId::Tasks, "AUFGABEN", "TASKS"), 1, BLACK, 112);
 
   if (!available) {
-    drawTwoLineHero("INDEX", uiText("AKTUALISIERT", "UPDATING"), 76, BLACK);
+    drawTwoLineHero("INDEX", displayText(TextId::Updating, "AKTUALISIERT", "UPDATING"), 76, BLACK);
   } else if (!screen.current.filled) {
-    drawTwoLineHero(events ? uiText("KEINE", "NO") : uiText("NICHTS", "ALL"),
-                    events ? uiText("TERMINE", "EVENTS") : uiText("OFFEN", "DONE"),
+    drawTwoLineHero(events ? displayText(TextId::NoItems, "KEINE", "NO") : displayText(TextId::AllItems, "NICHTS", "ALL"),
+                    events ? displayText(TextId::Events, "TERMINE", "EVENTS") : displayText(TextId::Done, "OFFEN", "DONE"),
                     76, BLACK);
   } else {
     labelRight(kContentTop, screen.current.label.c_str(), 1, BLACK, 58);
@@ -1010,12 +1034,12 @@ void showTodayAgenda(bool events, int page, AgendaNavigation navigation) {
   const bool hasNext = available && screen.next.filled;
   if (navigation != AgendaNavigation::EventsShortcut) {
     if (hasNext || navigation == AgendaNavigation::MoreDisplayPages)
-      drawFooter("NEXT", "HOME", BLACK);
-    else drawFooterCentered("HOME", BLACK);
+      drawFooter(caption(TextId::Next), caption(TextId::Home), BLACK);
+    else drawFooterCentered(caption(TextId::Home), BLACK);
   } else if (!hasNext) {
-    drawFooterCentered(uiText("NOCHMAL: ZURUECK", "AGAIN: BACK"), BLACK);
+    drawFooterCentered(displayText(TextId::AgainBack, "NOCHMAL: ZURUECK", "AGAIN: BACK"), BLACK);
   } else {
-    drawFooter(uiText("WEITER", "NEXT"), uiText("ZURUECK", "BACK"), BLACK);
+    drawFooter(displayText(TextId::Next, "WEITER", "NEXT"), displayText(TextId::Back, "ZURUECK", "BACK"), BLACK);
   }
   refresh();
 }
@@ -1027,23 +1051,22 @@ void showCalendarMonth(int monthOffset, bool moreDisplayPages) {
 
   clearWhite();
   if (month.rows == 0) {
-    drawStrC(W / 2, 82, uiText("DATUM FEHLT", "DATE NOT SET"), 2, BLACK);
+    drawStrC(W / 2, 82, displayText(TextId::DateNotSet, "DATUM FEHLT", "DATE NOT SET"), 2, BLACK);
   } else {
     constexpr int margin = 8;
     constexpr int columnWidth = (W - 2 * margin) / 8;
     constexpr int firstCenter = margin + columnWidth / 2;
-    static const char* const names[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                                        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
-    static const char* const headings[] = {"CW", "MO", "TU", "WE", "TH", "FR", "SA", "SU"};
-
+    const auto language = screenLanguage();
     char title[16];
-    snprintf(title, sizeof(title), "%s %d", names[month.month - 1], month.year);
+    snprintf(title, sizeof(title), "%s %d", note_ui::epaperText(language, note_ui::monthTextId(month.month)), month.year);
     drawStrC(W / 2, 12, title, 2, BLACK);
     hline(margin, 35, W - 2 * margin, BLACK);
     for (int column = 0; column < 8; ++column) {
       const int center = firstCenter + column * columnWidth;
-      drawCharLegacy(center - 9, 44, headings[column][0], 1, BLACK);
-      drawCharLegacy(center, 44, headings[column][1], 1, BLACK);
+      const auto id = column ? note_ui::weekdayTextId(column - 1, note_ui::WeekdayWidth::Narrow) : TextId::WeekNarrow;
+      const auto* heading = note_ui::epaperText(language, id);
+      drawCharLegacy(center - 9, 44, heading[0], 1, BLACK);
+      drawCharLegacy(center, 44, heading[1], 1, BLACK);
     }
     vline(margin + columnWidth, 41, 19 * month.rows + 12, BLACK);
     for (int row = 0; row < month.rows; ++row) {
@@ -1064,21 +1087,25 @@ void showCalendarMonth(int monthOffset, bool moreDisplayPages) {
       }
     }
   }
-  if (moreDisplayPages) drawFooter("NEXT", "HOME", BLACK);
-  else drawFooterCentered("HOME", BLACK);
+  if (moreDisplayPages) drawFooter(caption(TextId::Next), caption(TextId::Home), BLACK);
+  else drawFooterCentered(caption(TextId::Home), BLACK);
   refresh();
 }
 
 void cacheRecordingCaptions() {
-  recordingCaption.store(uiText("AUFNAHME", "RECORDING"), std::memory_order_relaxed);
-  const auto language = palaUiLanguage();
-  const bool slovak = language == "sk";
-  lockedCaption.store(slovak ? "ZAMKNUTE" : uiText("GESPERRT", "LOCKED"));
-  recordingStopCaption.store(slovak ? &kSlovakRecordingStop :
-                             language == "de" ? &kGermanRecordingStop : &kEnglishRecordingStop,
+  const auto code = palaUiLanguage();
+  const auto language = note_ui::languageFromCode(code.c_str());
+  auto recordingText = [&](TextId id, const char* de, const char* en) {
+    return language ? note_ui::epaperText(*language, id) : uiText(de, en);
+  };
+  recordingCaption.store(recordingText(TextId::Recording, "AUFNAHME", "RECORDING"));
+  lockOfferCaption.store(recordingText(TextId::LockRecording, "LOCK", "LOCK"));
+  lockedCaption.store(recordingText(TextId::RecordingLocked, "GESPERRT", "LOCKED"));
+  recordingStopCaption.store(code == "sk" ? &kSlovakRecordingStop :
+                             code == "de" ? &kGermanRecordingStop : &kEnglishRecordingStop,
                              std::memory_order_relaxed);
-  savingCaption.store(uiText("SPEICHERN", "SAVING"), std::memory_order_relaxed);
-  priorSaveCaption.store(uiText("Speichere vorige", "Saving last note"), std::memory_order_relaxed);
+  savingCaption.store(recordingText(TextId::Saving, "SPEICHERN", "SAVING"));
+  priorSaveCaption.store(recordingText(TextId::SavingPrevious, "Speichere vorige", "Saving last note"));
 }
 
 void paintPriorSaveIndicator() {
@@ -1101,10 +1128,10 @@ void paintRecordingScreen(bool fallback) {
     drawStrC(100, 86, "REC", 3, WHITE);
     return;
   }
-  drawHeader(uiText("NOTIZ", "NOTE"), WHITE);
-  drawStatusHero(uiText("HOERE ZU", "LISTENING"), 67, WHITE);
+  drawHeader(displayText(TextId::Note, "NOTIZ", "NOTE"), WHITE);
+  drawStatusHero(displayText(TextId::Listening, "HOERE ZU", "LISTENING"), 67, WHITE);
   fillCircle(kRight - 7, 146, 7, WHITE);
-  labelLeft(139, uiText("AUFNAHME", "RECORDING"), 1, WHITE);
+  labelLeft(139, displayText(TextId::Recording, "AUFNAHME", "RECORDING"), 1, WHITE);
 #else
   (void)fallback;
   constexpr int captionX = kInset + 20;
@@ -1119,8 +1146,8 @@ void paintRecordingProgress(uint32_t elapsedMs) {
   paintRecordingScreen(false);
 #else
   fillRect(0, 0, W, H, BLACK);
-  drawHeader(uiText("NOTIZ", "NOTE"), WHITE);
-  labelLeft(kContentTop, uiText("AUFNAHME", "RECORDING"), 1, WHITE);
+  drawHeader(displayText(TextId::Note, "NOTIZ", "NOTE"), WHITE);
+  labelLeft(kContentTop, displayText(TextId::Recording, "AUFNAHME", "RECORDING"), 1, WHITE);
   drawTimer(elapsedMs, WHITE);
 #endif
 }
@@ -1149,7 +1176,7 @@ void paintRecordingStatus(uint32_t elapsedMs, bool offer, bool locked) {
     drawStrC(W / 2, y, caption->first, scale, WHITE);
     if (caption->second) drawStrC(W / 2, y + lineHeight + lineGap, caption->second, scale, WHITE);
   } else if (offer) {
-    labelRight(kFooterTextY,"LOCK",1,WHITE);
+    labelRight(kFooterTextY,lockOfferCaption.load(),1,WHITE);
     hline(kRight+3,kFooterTextY+6,W-kRight-5,WHITE);
   }
 }
@@ -1183,11 +1210,11 @@ void showSaved(int noteNumber, uint32_t edge) {
   char number[12];
   const auto ordinal = monthly_recordings::sequence(noteNumber);
   snprintf(number, sizeof(number), "#%03d", ordinal ? int(ordinal % 1000) : noteNumber % 1000);
-  drawHeader(noteNumber > 0 ? number : "NOTE", BLACK);
+  drawHeader(noteNumber > 0 ? number : caption(TextId::Note), BLACK);
   strokeCircle(36, 67, 14, 2, BLACK);
   thickLine(29, 67, 34, 73, 2, BLACK);
   thickLine(34, 73, 44, 60, 2, BLACK);
-  drawStatusHero(uiText("GEMERKT", "SAVED"), 96, BLACK);
+  drawStatusHero(displayText(TextId::Saved, "GEMERKT", "SAVED"), 96, BLACK);
   refresh();
 }
 
@@ -1196,7 +1223,7 @@ void showMemoryProcessing(int noteNumber, const char* phase) {
   char number[12];
   snprintf(number, sizeof(number), "#%03d", noteNumber % 1000);
   drawHeader(number, BLACK);
-  labelLeft(kContentTop, uiText("NOTIZ", "NOTE"), 1, BLACK);
+  labelLeft(kContentTop, displayText(TextId::Note, "NOTIZ", "NOTE"), 1, BLACK);
   if (phase && !strcmp(phase, "CONNECTING")) labelRight(kContentTop, "Wi-Fi", 1, BLACK);
   drawStatusHero(memoryPhaseCopy(phase), 78, BLACK);
   const int stage = memoryStage(phase);
@@ -1225,17 +1252,17 @@ void showBacklogProcessing(int completed, int total, const char* phase,
 
 void paintQuestionScreen() {
   fillRect(0, 0, W, H, BLACK);
-  drawHeader(uiText("FRAGE", "ASK"), WHITE);
-  drawStatusHero(uiText("HOERE ZU", "LISTENING"), 67, WHITE);
+  drawHeader(displayText(TextId::Ask, "FRAGE", "ASK"), WHITE);
+  drawStatusHero(displayText(TextId::Listening, "HOERE ZU", "LISTENING"), 67, WHITE);
   fillCircle(kRight - 7, 146, 7, WHITE);
-  labelLeft(139, uiText("AUFNAHME", "RECORDING"), 1, WHITE);
+  labelLeft(139, displayText(TextId::Recording, "AUFNAHME", "RECORDING"), 1, WHITE);
 }
 
-void showAskThinking() { showAskProgress("THINKING", translatedUi("WITH MEMORY")); }
+void showAskThinking() { showAskProgress("THINKING", displayText(TextId::WithMemory, "WITH MEMORY", "WITH MEMORY")); }
 
 void showAskProgress(const char* action, const char* object) {
   clearWhite();
-  drawHeader(uiText("FRAGE", "ASK"), BLACK);
+  drawHeader(displayText(TextId::Ask, "FRAGE", "ASK"), BLACK);
   if (action && !strcmp(action, "CONNECTING")) labelRight(kContentTop, "Wi-Fi", 1, BLACK);
   drawStatusHero(askPhaseCopy(action), 78, BLACK);
   const int stage = askStage(action);
@@ -1260,33 +1287,32 @@ void showAskSpeakingPage(const String& answer, int sourceCount, int page) {
   char pageLabel[12];
   snprintf(pageLabel, sizeof(pageLabel), "%d/%d", page + 1, pages);
   drawHeader(pageLabel, BLACK);
-  labelLeft(kContentTop, sourceCount > 0 ? uiText("AUS ERINNERUNGEN", "FROM MEMORY") : uiText("ANTWORT", "ANSWER"), 1, BLACK);
+  labelLeft(kContentTop, sourceCount > 0 ? displayText(TextId::FromMemory, "AUS ERINNERUNGEN", "FROM MEMORY") : displayText(TextId::Answer, "ANTWORT", "ANSWER"), 1, BLACK);
   const int first = page * kAnswerLinesPerPage;
   for (int i = 0; i < kAnswerLinesPerPage && first + i < static_cast<int>(lines.size()); i++)
     labelLeft(65 + i * 18, lines[first + i].c_str(), 1, BLACK);
-  drawFooter(page < pages - 1 ? uiText("WEITER", "NEXT") : uiText("ENDE", "END"),
-             uiText("ZURUECK", "BACK"), BLACK);
+  drawFooter(page < pages - 1 ? displayText(TextId::Next, "WEITER", "NEXT") : displayText(TextId::End, "ENDE", "END"),
+             displayText(TextId::Back, "ZURUECK", "BACK"), BLACK);
   refresh();
 }
 
 void showNotePairingWait(bool bluetooth) {
   clearWhite();
-  drawHeader("PAIRING", BLACK);
+  drawHeader(caption(TextId::Pairing), BLACK);
   labelLeft(kContentTop, bluetooth ? "Bluetooth" : "USB", 1, BLACK);
-  drawStatusHero(bluetooth ? "READY TO PAIR" : "APPROVED", 75, BLACK);
-  labelLeft(130, bluetooth ? "Open settings on PC" : "Finish on computer", 1, BLACK);
-  drawSideButtonChoices(nullptr, palaUiLanguage() == "sk" ? "ZRUSIT" : "CANCEL");
+  drawStatusHero(bluetooth ? caption(TextId::ReadyToPair) : caption(TextId::Approved), 75, BLACK);
+  labelLeft(130, bluetooth ? caption(TextId::OpenSettingsPc) : caption(TextId::FinishOnComputer), 1, BLACK);
+  drawSideButtonChoices(nullptr, caption(TextId::Cancel));
   refresh();
 }
 
 void showNoteUsbPairingPrompt(const String& peer, const String& id) {
   clearWhite();
-  const bool sk = palaUiLanguage() == "sk";
-  labelLeft(6, sk ? "Sparovat cez USB?" : "Allow USB pairing?", 2, BLACK);
+  labelLeft(6, caption(TextId::AllowUsb), 2, BLACK);
   hline(kInset, kHeaderRuleY, kContentWidth, BLACK);
   const String name = normalizeForDisplay(peer);
   if (textW(name.c_str(), 2) <= kContentWidth) {
-    labelLeft(50, name.isEmpty() ? (sk ? "Pocitac" : "Computer") : name.c_str(), 2, BLACK);
+    labelLeft(50, name.isEmpty() ? (caption(TextId::Computer)) : name.c_str(), 2, BLACK);
   } else {
     // Peer names are limited to 32 UTF-8 bytes. Preserve wide names and
     // punctuation, especially the suffix distinguishing two computers.
@@ -1306,35 +1332,34 @@ void showNoteUsbPairingPrompt(const String& peer, const String& id) {
 
 void showNoteRestartPrompt(bool audit) {
   clearWhite();
-  const bool sk = palaUiLanguage() == "sk";
-  labelLeft(6, sk ? "Restartovat Note?" : "Restart Note?", 2, BLACK);
+  labelLeft(6, caption(TextId::RestartNote), 2, BLACK);
   hline(kInset, kHeaderRuleY, kContentWidth, BLACK);
   if (audit) {
-    labelLeft(43, sk ? "Aj s kontrolou SD?" : "Check storage too?", 1, BLACK);
-    labelLeft(64, sk ? "Moze to trvat." : "This can take time.", 1, BLACK);
+    labelLeft(43, caption(TextId::CheckStorageToo), 1, BLACK);
+    labelLeft(64, caption(TextId::CanTakeTime), 1, BLACK);
   }
-  labelLeft(91, sk ? "Na odpoved: 30 s" : "Time to reply: 30 s", 1, BLACK);
-  drawSideButtonChoices(sk ? "NIE" : "NO", sk ? "ANO" : "YES");
+  labelLeft(91, caption(TextId::ReplyDeadline), 1, BLACK);
+  drawSideButtonChoices(caption(TextId::No), caption(TextId::Yes));
   refresh();
 }
 
 void showNoteRestartExpired() {
-  const bool sk = palaUiLanguage() == "sk";
   clearWhite();
-  labelLeft(18, sk ? "Cas vyprsal" : "Time expired", 2, BLACK);
+  labelLeft(18, caption(TextId::TimeExpired), 2, BLACK);
   hline(kInset, 48, kContentWidth, BLACK);
-  labelLeft(73, sk ? "Bez restartu." : "No restart.", 2, BLACK);
-  labelLeft(115, sk ? "Navrat o chvilu." : "Returning shortly.", 1, BLACK);
+  labelLeft(73, caption(TextId::NoRestart), 2, BLACK);
+  labelLeft(115, caption(TextId::ReturningShortly), 1, BLACK);
   refresh();
 }
 
 void showNoteStorageAuditProgress(const NoteStorageAuditProgress& progress) {
   clearWhite();
-  drawHeader("STORAGE", BLACK);
+  const auto language = screenLanguage();
+  drawHeader(note_ui::epaperText(language, TextId::Storage), BLACK);
   using namespace note_maintenance;
-  drawStrFit(kInset, 54, kContentWidth, auditCaption(progress.phase).phase, 1, BLACK);
+  drawStrFit(kInset, 54, kContentWidth, auditCaption(progress.phase, language).phase, 1, BLACK);
   char count[48];
-  auditCountText(progress, count, sizeof(count));
+  auditCountText(progress, count, sizeof(count), language);
   drawStrC(W / 2, 88, count, 1, BLACK);
   constexpr int left = 12, width = 176;
   if (progress.total || progress.phase == NoteStorageAuditPhase::Finished) {
@@ -1342,7 +1367,7 @@ void showNoteStorageAuditProgress(const NoteStorageAuditProgress& progress) {
     const int filled = static_cast<int>(auditBarPercent(progress) * (width - 4) / 100);
     if (filled) fillRect(left + 2, 122, filled, 11, BLACK);
   }
-  snprintf(count, sizeof(count), "%lus   %lu issues", static_cast<unsigned long>(progress.elapsedSeconds),
+  snprintf(count, sizeof(count), "%lus   %s: %lu", static_cast<unsigned long>(progress.elapsedSeconds), caption(TextId::AuditIssues),
            static_cast<unsigned long>(progress.problems));
   drawStrC(W / 2, 150, count, 1, BLACK);
   refresh();
@@ -1350,8 +1375,8 @@ void showNoteStorageAuditProgress(const NoteStorageAuditProgress& progress) {
 
 void showNoteBluetoothPairingNumber(uint32_t code) {
   clearWhite();
-  drawHeader("BT PAIRING", BLACK);
-  labelLeft(kContentTop, "Compare code on PC", 1, BLACK);
+  drawHeader(caption(TextId::BluetoothPairing), BLACK);
+  labelLeft(kContentTop, caption(TextId::CompareCode), 1, BLACK);
   char digits[7];
   snprintf(digits, sizeof(digits), "%06lu", static_cast<unsigned long>(code % 1000000U));
   drawStrC(W / 2, 82, digits, 3, BLACK);
@@ -1362,11 +1387,11 @@ void showNoteBluetoothPairingNumber(uint32_t code) {
 void showTransferConnecting(int batteryPercent) {
   clearWhite();
   drawModeHeaderWithBattery("WEB", batteryPercent);
-  labelLeft(kContentTop, translatedUi("COMPANION"), 1, BLACK);
+  labelLeft(kContentTop, displayText(TextId::Companion, "COMPANION", "COMPANION"), 1, BLACK);
   labelRight(kContentTop, "Wi-Fi", 1, BLACK);
-  drawStatusHero(uiText("VERBINDE", "CONNECTING"), 67, BLACK);
+  drawStatusHero(displayText(TextId::Connecting, "VERBINDE", "CONNECTING"), 67, BLACK);
   drawProgressSegments(1, 3, 143, BLACK);
-  drawFooterCentered(translatedUi("WORKING"), BLACK);
+  drawFooterCentered(displayText(TextId::Working, "WORKING", "WORKING"), BLACK);
   refresh();
 }
 
@@ -1424,7 +1449,7 @@ void drawCompanionVolumeOverlay(int percent) {
   constexpr int chartBottom = 142;
   static_assert(panelTop + panelHeight < kFooterRuleY);
   strokeRoundRect(kInset, panelTop, kContentWidth, panelHeight, 10, 2, BLACK);
-  drawStrC(W / 2, 60, uiText("Lautstaerke", translatedUi("Volume")), 2, BLACK);
+  drawStrC(W / 2, 60, displayText(TextId::Volume, "Lautstaerke", "Volume"), 2, BLACK);
 
   const int level = (constrain(percent, 20, 100) + 19) / 20;
   for (int i = 0; i < barCount; i++) {
@@ -1433,7 +1458,7 @@ void drawCompanionVolumeOverlay(int percent) {
     if (i < level) fillRect(x, chartBottom - height, barWidth, height, BLACK);
     else strokeRect(x, chartBottom - height, barWidth, height, 1, BLACK);
   }
-  drawFooter(translatedUi("UPPER +"), translatedUi("LOWER -"), BLACK);
+  drawFooter(displayText(TextId::UpperPlus, "UPPER +", "UPPER +"), displayText(TextId::LowerMinus, "LOWER -", "LOWER -"), BLACK);
 }
 }  // namespace
 
@@ -1448,71 +1473,69 @@ void showTransferMode(CompanionLink link, const String& network, const String& i
   }
   if (link == CompanionLink::Offline) {
     labelLeft(kContentTop, "Wi-Fi", 1, BLACK);
-    drawStatusHero(uiText("Nicht verbunden", "Not connected"), 66, BLACK);
+    drawStatusHero(displayText(TextId::NotConnected, "Nicht verbunden", "Not connected"), 66, BLACK);
   } else {
     const bool hotspot = link == CompanionLink::Hotspot;
-    labelLeft(kContentTop, hotspot ? "Hotspot" : uiText("WLAN-Netz", "Wi-Fi network"), 1, BLACK);
+    labelLeft(kContentTop, hotspot ? "Hotspot" : displayText(TextId::WifiNetwork, "WLAN-Netz", "Wi-Fi network"), 1, BLACK);
     drawCompanionNetworkName(network);
 
     drawCompanionAddress(ip, hostname);
     if (hotspot) {
-      labelLeft(kCompanionPasswordY, uiText("WPA2", "Key"), 1, BLACK);
+      labelLeft(kCompanionPasswordY, displayText(TextId::Key, "WPA2", "Key"), 1, BLACK);
       labelRight(kCompanionPasswordY, apPassword.c_str(), 1, BLACK);
     }
   }
-  drawFooterCentered(uiText("Beide halten", "Hold both to exit"), BLACK);
+  drawFooterCentered(displayText(TextId::HoldToExit, "Beide halten", "Hold both to exit"), BLACK);
   refresh();
 }
 
 void showSetupRequired() {
   clearWhite();
-  drawHeader(translatedUi("SETUP"), BLACK);
-  labelLeft(kContentTop, uiText("NOCH NICHT BEREIT", "NOT READY YET"), 1, BLACK);
-  drawHero(uiText("EINRICHTEN", "SET UP"), 70, BLACK, 120);
-  labelLeft(143, PALA_MAC_BRIDGE ? (palaUiLanguage() == "sk" ? "PODRZ OBE TLACIDLA" : "HOLD BOTH BUTTONS") : uiText("IM PALA FLASHER", "IN PALA FLASHER"), 1, BLACK);
-  drawFooter("USB", uiText("BEREIT", "READY"), BLACK);
+  drawHeader(displayText(TextId::SetupTitle, "SETUP", "SETUP"), BLACK);
+  labelLeft(kContentTop, displayText(TextId::NotReady, "NOCH NICHT BEREIT", "NOT READY YET"), 1, BLACK);
+  drawHero(displayText(TextId::SetupAction, "EINRICHTEN", "SET UP"), 70, BLACK, 120);
+  labelLeft(143, PALA_MAC_BRIDGE ? caption(TextId::HoldBoth) : displayText(TextId::Flasher, "IM PALA FLASHER", "IN PALA FLASHER"), 1, BLACK);
+  drawFooter("USB", displayText(TextId::Ready, "BEREIT", "READY"), BLACK);
   refresh();
 }
 
 void showError(const char* message) {
   Serial.printf("[UI] error: %s\n", message ? message : "unspecified");
   clearWhite();
-  drawHeader(uiText("FEHLER", "ERROR"), BLACK);
+  drawHeader(displayText(TextId::Error, "FEHLER", "ERROR"), BLACK);
   drawStatusHero(message && *message ? translatedUi(message)
-                                    : uiText("FEHLER", "ERROR"), 72, BLACK);
+                                    : displayText(TextId::Error, "FEHLER", "ERROR"), 72, BLACK);
   refresh();
 }
 
 #if PALA_USB_CARD_SERVICE
 void showUsbCardService() {
-  const bool sk = palaUiLanguage() == "sk";
   clearWhite();
   labelLeft(9, "USB disk", 2, BLACK);
   hline(kInset, 39, kContentWidth, BLACK);
-  labelLeft(64, sk ? "Karta patri PC" : "Card in use by PC", 2, BLACK);
-  labelLeft(105, sk ? "REC pozastavene" : "Recording paused", 1, BLACK);
-  labelLeft(139, sk ? "Pre navrat vysun disk" : "Eject disk to resume", 1, BLACK);
+  labelLeft(64, caption(TextId::CardInUse), 2, BLACK);
+  labelLeft(105, caption(TextId::RecordingPaused), 1, BLACK);
+  labelLeft(139, caption(TextId::EjectToResume), 1, BLACK);
   refresh();
 }
 #endif
 
 void showBootError(const char* message) {
-  const bool sk = palaUiLanguage() == "sk";
   const bool sd = !strcmp(message, "SD ERROR");
   const bool memory = !strcmp(message, "8/8 ONLY");
   Serial.printf("[UI] startup error: %s\n", message);
   clearWhite();
-  labelLeft(9, sk ? "Chyba pri starte" : "Startup error", 2, BLACK);
+  labelLeft(9, caption(TextId::StartupError), 2, BLACK);
   hline(kInset, 37, kContentWidth, BLACK);
   if (memory) {
-    labelLeft(57, sk ? "Treba 8 MB flash" : "Needs 8 MB flash", 1, BLACK);
-    labelLeft(80, sk ? "a 8 MB PSRAM." : "and 8 MB PSRAM.", 1, BLACK);
+    labelLeft(57, caption(TextId::NeedsFlash), 1, BLACK);
+    labelLeft(80, caption(TextId::NeedsPsram), 1, BLACK);
   } else {
-    labelLeft(58, sd ? (sk ? "Chyba SD karty" : "SD card error")
-                     : (sk ? "Chyba mikrofonu" : "Microphone error"), 2, BLACK);
-    labelLeft(104, sd ? (sk ? "Skontroluj kartu." : "Check the SD card.")
-                      : (sk ? "Skontroluj mikrofon." : "Check the mic."), 1, BLACK);
-    labelLeft(132, sk ? "Restartuj Note." : "Restart the Note.", 1, BLACK);
+    labelLeft(58, sd ? (caption(TextId::StorageError))
+                     : (caption(TextId::MicError)), 2, BLACK);
+    labelLeft(104, sd ? (caption(TextId::CheckSd))
+                      : (caption(TextId::CheckMic)), 1, BLACK);
+    labelLeft(132, caption(TextId::RestartInstruction), 1, BLACK);
   }
   refresh();
 }
@@ -1534,12 +1557,12 @@ void showSleepLocked() {
 
 void showUltraSleepScreen() {
   clearWhite();
-  drawHeader(translatedUi("RESTING"), BLACK);
+  drawHeader(displayText(TextId::Resting, "RESTING", "RESTING"), BLACK);
   const String name = palaNoteName();
   int nameScale = 3;
   while (nameScale > 1 && textW(name.c_str(), nameScale) > kContentWidth) nameScale--;
   drawStrC(W / 2, 76, name.c_str(), nameScale, BLACK);
-  drawStrC(W / 2, 123, translatedUi("PRESS TO WAKE"), 1, BLACK);
+  drawStrC(W / 2, 123, displayText(TextId::WakeInstruction, "PRESS TO WAKE", "PRESS TO WAKE"), 1, BLACK);
   refreshClean();
 }
 
@@ -1633,11 +1656,11 @@ static void drawCalendarEndpoint(int y, const char* label, const String& date, c
   labelRight(y, (date + " " + clock).c_str(), 1, BLACK);
 }
 
-static void drawCalendarRange(const CalendarRangeDisplay& range, bool sharedDate, bool sk,
+static void drawCalendarRange(const CalendarRangeDisplay& range, bool sharedDate, note_ui::Language language,
                               int detailY, int timeY, bool alignToButton) {
   if (range.crossesDate()) {
-    drawCalendarEndpoint(detailY, sk ? "Od" : "Start", range.startDate, range.startClock);
-    drawCalendarEndpoint(timeY, sk ? "Do" : "End", range.endDate, range.endClock);
+    drawCalendarEndpoint(detailY, note_ui::epaperText(language, TextId::RangeStart), range.startDate, range.startClock);
+    drawCalendarEndpoint(timeY, note_ui::epaperText(language, TextId::RangeEnd), range.endDate, range.endClock);
     return;
   }
   if (!sharedDate) labelLeft(detailY, range.startDate.c_str(), 1, BLACK);
@@ -1650,18 +1673,18 @@ static void drawCalendarRange(const CalendarRangeDisplay& range, bool sharedDate
 int chooseCalendarEventDate(const String& title, const CalendarProposalTime& first, const CalendarProposalTime& second,
                             bool (*serviceConnection)()) {
   RecordingWindow microphone;
-  const bool sk = palaUiLanguage() == "sk";
+  const auto language = screenLanguage();
   const auto upper = calendarRangeDisplay(first);
   const auto lower = calendarRangeDisplay(second);
   const bool sharedDate = upper.startDate == lower.startDate && !upper.crossesDate() && !lower.crossesDate();
-  drawCalendarHeading(sk ? "Ktory termin?" : "Which time?", title);
+  drawCalendarHeading(caption(TextId::WhichTime), title);
   if (sharedDate) labelLeft(79, upper.startDate.c_str(), 2, BLACK);
 
   hline(kInset, 104, kContentWidth, BLACK);
-  drawCalendarRange(upper, sharedDate, sk, 109, 131, true);
+  drawCalendarRange(upper, sharedDate, language, 109, 131, true);
   drawSideButtonCue(137);
   hline(kInset, 154, kContentWidth, BLACK);
-  drawCalendarRange(lower, sharedDate, sk, 159, 177, true);
+  drawCalendarRange(lower, sharedDate, language, 159, 177, true);
   drawSideButtonCue(181);
   refresh();
   return note_display::lastPresentationOk() ? calendarButtonChoice(serviceConnection) : -1;
@@ -1671,11 +1694,11 @@ int chooseCalendarEventDate(const String& title, const CalendarProposalTime& fir
 int confirmCalendarEvent(const String& title, const CalendarProposalTime& time, int minutes,
                          bool (*serviceConnection)()) {
   RecordingWindow microphone;
-  const bool sk = palaUiLanguage() == "sk";
-  drawCalendarHeading(sk ? "Ulozit termin?" : "Save event?", title);
-  drawCalendarRange(calendarRangeDisplay(time), false, sk, 77, 97, false);
+  const auto language = screenLanguage();
+  drawCalendarHeading(caption(TextId::SaveEvent), title);
+  drawCalendarRange(calendarRangeDisplay(time), false, language, 77, 97, false);
   if (minutes >= 0) {
-    labelLeft(119, sk ? "Predstih" : "Alert", 1, BLACK);
+    labelLeft(119, caption(TextId::Alert), 1, BLACK);
     labelRight(119, (String(minutes) + " min").c_str(), 1, BLACK);
   }
   drawConfirmationChoices(false);

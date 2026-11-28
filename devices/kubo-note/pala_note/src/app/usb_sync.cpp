@@ -116,6 +116,11 @@ File download;
 int selectedNote = 0;
 std::vector<recording_parts::Entry> selectedParts;
 int selectedPart = -1, savedPiece = -1;
+#if PALA_STAGE3
+bool intakeProtocol = false;
+bool intakeSelected = false;
+int acceptedPart = -1;
+#endif
 recording_parts::TranscriptArchive segmentArchive;
 bool receivingPiece = false;
 size_t downloadBytes = 0;
@@ -136,6 +141,9 @@ void resetTransfer() {
   selectedNote = 0;
   selectedParts.clear();
   selectedPart = savedPiece = -1;
+#if PALA_STAGE3
+  acceptedPart = -1;
+#endif
   receivingPiece=false;
   segmentArchive.reset();
   downloadBytes = 0;
@@ -153,6 +161,9 @@ bool workProtocol = false;
 #endif
 
 void resetSession() {
+#if PALA_STAGE3
+  intakeProtocol = intakeSelected = false;
+#endif
 #if PALA_RECORDER_FIRST
   workProtocol = false;
 #endif
@@ -374,6 +385,14 @@ bool offerRecording(const NoteEntry& note) {
     download.close();
     downloadBytes=0;
     segmentArchive.start(std::string("/sdcard")+path.c_str(),"usb");
+#if PALA_STAGE3
+    if (intakeProtocol) {
+      intakeSelected = true;
+      reply(String("INTAKE ") + selectedNote + " " + selectedParts.size() + " " +
+            selectedParts.back().crc + (note.processing ? " PROCESSING" : " NEW"));
+      return true;
+    }
+#endif
     reply(String("PARTS ")+selectedNote+" "+selectedParts.size());
   } else { resetTransfer(); reply("ERROR NOTE"); }
   return true;
@@ -439,8 +458,12 @@ void exportTranscript(const String& value) {
 
 void selectPart(const String& first) {
   uint32_t i = 0;
+  bool previousComplete = savedPiece == selectedPart;
+#if PALA_STAGE3
+  previousComplete |= intakeProtocol && acceptedPart == selectedPart;
+#endif
   if (!selectedNote || selectedParts.empty() || !decimal(first,selectedParts.size()-1,i) ||
-      int(i)!=selectedPart+1 || savedPiece!=selectedPart || sentBytes!=downloadBytes) { reply("ERROR PART"); return; }
+      int(i)!=selectedPart+1 || !previousComplete || sentBytes!=downloadBytes) { reply("ERROR PART"); return; }
   const auto path=recording_parts::path(notePath(selectedNote,"wav").c_str(),i);
   download=SD_MMC.open(path.c_str(),FILE_READ);
   const auto row=selectedParts[i];
@@ -783,7 +806,17 @@ void expireSession() {
 
 #if PALA_RECORDER_FIRST
 bool handleRecorderWork(const String& command, const String& first, const String& second) {
+#if PALA_STAGE3
+  if (command == "WORK-PROTOCOL" && first == "INTAKE" && second.isEmpty()) {
+    workProtocol = intakeProtocol = true;
+    reply("WORK3");
+    return true;
+  }
+#endif
   if (command == "WORK-PROTOCOL" && first.isEmpty() && second.isEmpty()) {
+#if PALA_STAGE3
+    intakeProtocol = false;
+#endif
     workProtocol = true;
     reply("WORK2");
     return true;
@@ -806,7 +839,11 @@ bool handleRecorderWork(const String& command, const String& first, const String
       return false;
     });
     if (!selected.note) {
+#if PALA_STAGE3
+      if (intakeProtocol || syncQueueCounts().audio == 0) finishDrainedRecordingSync();
+#else
       if (syncQueueCounts().audio == 0) finishDrainedRecordingSync();
+#endif
       if (owner == Link::Bluetooth) bluetoothDrained = true;
       reply("EMPTY RECHECK");
     } else {
@@ -979,7 +1016,16 @@ void handleCommand(const String& command, const String& first, const String& sec
   else if (command == "DELIVERY") {
     if (storeDeliveryCounts(first, second) && deliveryOnly) bluetoothDrained = true;
   }
-  else if (command == "CLOSE" && !first.length()) { resetSession(); reply("OK"); }
+  else if (command == "CLOSE" && !first.length()) {
+#if PALA_STAGE3
+    if (intakeProtocol && intakeSelected) {
+      finishDrainedRecordingSync();
+      homeChanged = true;
+    }
+#endif
+    resetSession();
+    reply("OK");
+  }
   else if (deliveryOnly) reply("ERROR COMMAND");
 #if PALA_RECORDER_FIRST
   else if ((command.startsWith("WORK-") || command == "NEXT" || command == "BATCH" ||
@@ -1001,6 +1047,30 @@ void handleCommand(const String& command, const String& first, const String& sec
       reply("ERROR PART");
     } else { download.close(); sentBytes=downloadBytes; reply("OK"); }
   }
+#if PALA_STAGE3
+  else if (command == "PART-ACCEPTED" || command == "NO-SPEECH") {
+    const bool silent = command == "NO-SPEECH";
+    uint32_t index = 0, crc = 0;
+    if (!intakeProtocol || selectedPart < 0 || selectedPart != acceptedPart + 1 ||
+        sentBytes != downloadBytes || receivingPiece || textBytes ||
+        !decimal(first, selectedParts.size() - 1, index) || int(index) != selectedPart ||
+        !decimal(second, UINT32_MAX, crc) || crc != selectedParts[index].crc ||
+        (silent && index + 1 != selectedParts.size())) {
+      reply("ERROR PART");
+    } else if (index + 1 == selectedParts.size()) {
+      const bool saved = silent
+          ? writeNoteQueueState(selectedNote, "blocked", "no speech recognized") && clearRecorderProcessing(selectedNote)
+          : markRecorderProcessing(selectedNote);
+      if (!saved) { reply("ERROR SAVE"); return; }
+      homeChanged = true;
+      resetTransfer();
+      reply("OK");
+    } else {
+      acceptedPart = selectedPart;
+      reply("OK");
+    }
+  }
+#endif
   else if (command == "PIECE") beginPiece(first,second);
   else if (command == "PIECE-END" && first.isEmpty()) endPiece();
   else if (command == "PART" && !second.length()) selectPart(first);

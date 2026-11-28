@@ -230,44 +230,44 @@ dialog .actions { justify-content: end; }
 <header>
   <div>
     <a id="viewer" href="/" hidden>Back to Note</a>
-    <h1 id="settings-title">Note settings</h1>
+    <h1 id="settings-title"><span data-note-text="NoteSettings">Note settings</span></h1>
     <div id="connection" class="muted"></div>
   </div>
-  <button id="refresh" type="button" hidden>Refresh</button>
+  <button id="refresh" type="button" hidden><span data-note-text="Refresh">Refresh</span></button>
 </header>
 <p id="status" role="status" aria-live="polite"></p>
 
 <section id="access-login" hidden>
-  <h2>Sign in to Note</h2>
-  <p id="access-login-help" class="muted" hidden>Set the Note password over a paired USB connection.</p>
+  <h2><span data-note-text="SignInToNote">Sign in to Note</span></h2>
+  <p id="access-login-help" class="muted" hidden><span data-note-text="SetupPasswordUsb">Set the Note password over a paired USB connection.</span></p>
   <form id="access-login-form">
     <div class="setting-row">
-      <label for="access-password">Note password</label>
+      <label for="access-password"><span data-note-text="NotePassword">Note password</span></label>
       <div class="password-entry">
         <input id="access-password" type="password" minlength="8" maxlength="48" autocomplete="current-password" required>
         <button id="access-password-eye" type="button" class="password-eye" aria-controls="access-password" aria-label="Show password" title="Show password" aria-pressed="false"><span aria-hidden="true">&#128065;&#65038;</span></button>
       </div>
     </div>
-    <div class="actions"><button class="primary" type="submit">Sign in</button></div>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SignIn">Sign in</span></button></div>
   </form>
 </section>
 
 <div id="settings-content" hidden>
 <section id="note" hidden>
   <h2>Note</h2>
-  <p id="recorder-archive" hidden><a href="/archive">Archive recordings</a></p>
+  <p id="recorder-archive" hidden><a href="/archive"><span data-note-text="ArchiveRecordings">Archive recordings</span></a></p>
   <dl id="note-health" hidden>
-    <div id="note-battery-row" class="setting-row" hidden><dt>Battery</dt><dd id="note-battery"></dd></div>
-    <div id="note-sd-row" class="setting-row" hidden><dt>SD card</dt><dd id="note-sd"></dd></div>
+    <div id="note-battery-row" class="setting-row" hidden><dt><span data-note-text="Battery">Battery</span></dt><dd id="note-battery"></dd></div>
+    <div id="note-sd-row" class="setting-row" hidden><dt><span data-note-text="SdCard">SD card</span></dt><dd id="note-sd"></dd></div>
     <div id="note-fw-row" class="setting-row" hidden><dt>Firmware</dt><dd id="note-fw"></dd></div>
-    <div id="note-audio-row" class="setting-row" hidden><dt>Waiting for transcription</dt><dd id="note-audio"></dd></div>
-    <div id="note-delivery-row" class="setting-row" hidden><dt>Waiting for delivery</dt><dd id="note-delivery"></dd></div>
-    <div id="note-ram-row" class="setting-row" hidden><dt>Internal RAM</dt><dd id="note-ram"></dd></div>
+    <div id="note-audio-row" class="setting-row" hidden><dt><span data-note-text="WaitingForTranscription">Waiting for transcription</span></dt><dd id="note-audio"></dd></div>
+    <div id="note-delivery-row" class="setting-row" hidden><dt><span data-note-text="WaitingForDelivery">Waiting for delivery</span></dt><dd id="note-delivery"></dd></div>
+    <div id="note-ram-row" class="setting-row" hidden><dt><span data-note-text="InternalRam">Internal RAM</span></dt><dd id="note-ram"></dd></div>
     <div id="note-psram-row" class="setting-row" hidden><dt>PSRAM</dt><dd id="note-psram"></dd></div>
   </dl>
   <form id="note-form">
-    <label class="setting-row">Name <input id="note-name" maxlength="12" required></label>
-    <label class="setting-row">Language
+    <label class="setting-row"><span data-note-text="DeviceName">Name</span> <input id="note-name" maxlength="12" required></label>
+    <label class="setting-row"><span data-note-text="LanguageMenu">Interface language</span>
       <select id="note-language">
         <option value="en">English</option><option value="de">Deutsch</option>
         <option value="sk">Slovenčina</option><option value="cs">Čeština</option>
@@ -277,101 +277,101 @@ dialog .actions { justify-content: end; }
         <option value="ru">Русский</option><option value="uk">Українська</option>
       </select>
     </label>
-    <label class="setting-row" id="note-codex-limit-row" hidden>Codex limit on Home
+    <label class="setting-row" id="note-codex-limit-row" hidden><span data-note-text="CodexHomeLimit">Codex limit on Home</span>
       <select id="note-codex-limit">
-        <option value="5h">5 hours (weekly fallback)</option>
-        <option value="weekly">Weekly</option>
+        <option value="5h" data-note-text="FiveHourLimit">5 hours (weekly fallback)</option>
+        <option value="weekly" data-note-text="Weekly">Weekly</option>
       </select>
     </label>
-    <div class="actions"><button class="primary" type="submit">Save Note settings</button></div>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveNoteSettings">Save Note settings</span></button></div>
   </form>
   <details class="weather-help">
-    <summary>Weather icons</summary>
-    <p class="muted">The forecast appears on the left of Home beside today's low and high.
+    <summary><span data-note-text="WeatherIcons">Weather icons</span></summary>
+    <p class="muted"><span data-note-text="ForecastHelp">The forecast appears on the left of Home beside today's low and high.
       The Moon is on the right. A full Moon is an empty circle and a new Moon is solid black.
-      White shows the illuminated part.</p>
+      White shows the illuminated part.</span></p>
     <!-- Icon pixels rendered from drawWeatherGlyph in the Note firmware. -->
-    <ul class="weather-icons" aria-label="Weather icon legend">
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAcElEQVR42pVSWw7AMAgSs/tfmX2sL6hNM3+aGhREwdCAJzJuMRH4HspPEETN5bQYXXo8u04ryn0QoTNEq1ZIVvIE0hGAOwdT6k7OxMoymss0orRBdFydlthNvHuaoasjqYtbd8tKtOy2OoKfF3Sy7gWh3iEnLxrYOwAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span>Clear</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAfUlEQVR42o2RQRLDMAgDV4z//2X1gJuCQ6bhYowFSLKMDIAgkyMCLADZmQwIDDlohEQee9MEiQoYIQs1gkZ0yqsL2IJqV+zOa4Y5ZkTbOfEJ/oX8cLksXqXSwl++q5ZuIPnHQ+OvWW+YvkfMP9+0jFbgylA3Nfl2mHRaAnwA0IMrISJFvrMAAAAASUVORK5CYII=" width="66" height="40" alt=""><span>Partly cloudy</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAZUlEQVR42p2RSxLAIAhDE8f7XzldOFY+rdKyUvKEIBQO0U4AergTgN4JDpWO8V0kpBqW4JTET06pp+N0ZJwyPNTy21cqQaNoSw0Mw5rTKiHW9+J2IOuRaZpbkd1q+JLNnH9m2cUFDAUbJDra6nEAAAAASUVORK5CYII=" width="66" height="40" alt=""><span>Overcast</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAKklEQVR42mP8z0AAMDFQroIFQjFikYLaz0gXd1DRL9i8M0T9gidaBo1fAOi/Bydb7eUaAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Fog</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbElEQVR42pWRSw4AIQhDW+P9r9xZGEY+apQFMfCsBSmEIIBY6qktAAxMC7yEouEJWkvcaqyCWh3NkXPKdFHTb5+lAg3RVh5wDO+c3hLinuiHRQz75pFlmr8j/6tpJYc5N7Ow5ERQOb/t4yCBDyTMISUlr8Z+AAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Rain</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbUlEQVR42p1R0RKAIAyCzv//ZXpIG9pmXXviJhswKURxAG82eGlhAsDhK8aoWDDyojIIhmRLlPsrLw61jq8C7z6+MsSa0TYxMXkkVNwhUmSBNzl/ZOkiTHAwxOlvzZ/cqJ7YdkB307H5UFzWMU5ehSYfE/70XAAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span>Snow</span></li>
-      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAdUlEQVR42oWRSQ7AIAwDbcT/v+weSpS1lBMiQ+IBCmkRQD7apSwATMxKvITWIxK0kvjZY1rUtLVEISnLRXne7UcNepuuNgBkCtyT8mI7AofwB2hAfvXsdGDLyFcweFnFbenTGP2plvTPBbPLRbYSHSi27N+DB+67JSqqZ6hSAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Thunderstorm</span></li>
+    <ul class="weather-icons" aria-label="Weather icon legend" data-note-aria="WeatherLegend">
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAcElEQVR42pVSWw7AMAgSs/tfmX2sL6hNM3+aGhREwdCAJzJuMRH4HspPEETN5bQYXXo8u04ryn0QoTNEq1ZIVvIE0hGAOwdT6k7OxMoymss0orRBdFydlthNvHuaoasjqYtbd8tKtOy2OoKfF3Sy7gWh3iEnLxrYOwAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span><span data-note-text="ClearSky">Clear</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAfUlEQVR42o2RQRLDMAgDV4z//2X1gJuCQ6bhYowFSLKMDIAgkyMCLADZmQwIDDlohEQee9MEiQoYIQs1gkZ0yqsL2IJqV+zOa4Y5ZkTbOfEJ/oX8cLksXqXSwl++q5ZuIPnHQ+OvWW+YvkfMP9+0jFbgylA3Nfl2mHRaAnwA0IMrISJFvrMAAAAASUVORK5CYII=" width="66" height="40" alt=""><span><span data-note-text="PartlyCloudy">Partly cloudy</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAZUlEQVR42p2RSxLAIAhDE8f7XzldOFY+rdKyUvKEIBQO0U4AergTgN4JDpWO8V0kpBqW4JTET06pp+N0ZJwyPNTy21cqQaNoSw0Mw5rTKiHW9+J2IOuRaZpbkd1q+JLNnH9m2cUFDAUbJDra6nEAAAAASUVORK5CYII=" width="66" height="40" alt=""><span><span data-note-text="Overcast">Overcast</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAKklEQVR42mP8z0AAMDFQroIFQjFikYLaz0gXd1DRL9i8M0T9gidaBo1fAOi/Bydb7eUaAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span><span data-note-text="Fog">Fog</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbElEQVR42pWRSw4AIQhDW+P9r9xZGEY+apQFMfCsBSmEIIBY6qktAAxMC7yEouEJWkvcaqyCWh3NkXPKdFHTb5+lAg3RVh5wDO+c3hLinuiHRQz75pFlmr8j/6tpJYc5N7Ow5ERQOb/t4yCBDyTMISUlr8Z+AAAAAElFTkSuQmCC" width="66" height="40" alt=""><span><span data-note-text="Rain">Rain</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbUlEQVR42p1R0RKAIAyCzv//ZXpIG9pmXXviJhswKURxAG82eGlhAsDhK8aoWDDyojIIhmRLlPsrLw61jq8C7z6+MsSa0TYxMXkkVNwhUmSBNzl/ZOkiTHAwxOlvzZ/cqJ7YdkB307H5UFzWMU5ehSYfE/70XAAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span><span data-note-text="Snow">Snow</span></span></li>
+      <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAdUlEQVR42oWRSQ7AIAwDbcT/v+weSpS1lBMiQ+IBCmkRQD7apSwATMxKvITWIxK0kvjZY1rUtLVEISnLRXne7UcNepuuNgBkCtyT8mI7AofwB2hAfvXsdGDLyFcweFnFbenTGP2plvTPBbPLRbYSHSi27N+DB+67JSqqZ6hSAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span><span data-note-text="Thunderstorm">Thunderstorm</span></span></li>
     </ul>
-    <p class="muted">Drizzle, freezing rain and rain showers use Rain. Without a
-      forecast for today, the weather icon and temperatures are blank.</p>
+    <p class="muted"><span data-note-text="RainHelp">Drizzle, freezing rain and rain showers use Rain. Without a
+      forecast for today, the weather icon and temperatures are blank.</span></p>
   </details>
 </section>
 
 <section id="wireless-radios" hidden>
-  <h2>Wireless connections</h2>
+  <h2><span data-note-text="Wireless">Wireless connections</span></h2>
   <form id="radios-form">
     <label class="bridge-switch-label setting-row">
-      <span>Enable Wi-Fi</span>
+      <span><span data-note-text="EnableWifi">Enable Wi-Fi</span></span>
       <span class="bridge-switch">
         <input id="wifi-enabled" type="checkbox" role="switch" aria-describedby="radios-hint">
         <span class="bridge-switch-track" aria-hidden="true"></span>
       </span>
     </label>
     <label class="bridge-switch-label setting-row">
-      <span>Enable Bluetooth</span>
+      <span><span data-note-text="EnableBt">Enable Bluetooth</span></span>
       <span class="bridge-switch">
         <input id="bluetooth-enabled" type="checkbox" role="switch" aria-describedby="radios-hint">
         <span class="bridge-switch-track" aria-hidden="true"></span>
       </span>
     </label>
-    <p id="radios-hint" class="muted">Turning off the current connection closes it. USB can turn either radio back on.</p>
-    <div class="actions"><button type="submit" class="primary">Save wireless connections</button></div>
+    <p id="radios-hint" class="muted"><span data-note-text="RadioHelp">Turning off the current connection closes it. USB can turn either radio back on.</span></p>
+    <div class="actions"><button type="submit" class="primary"><span data-note-text="SaveWireless">Save wireless connections</span></button></div>
   </form>
 </section>
 
 <section id="wireless-priority" hidden>
-  <h2>Sync connection priority</h2>
+  <h2><span data-note-text="SyncPriority">Sync connection priority</span></h2>
   <form id="wireless-form">
     <div class="setting-row">
-      <label for="wireless-choice">Preferred wireless connection</label>
+      <label for="wireless-choice"><span data-note-text="PreferredWireless">Preferred wireless connection</span></label>
       <div class="setting-with-help">
         <select id="wireless-choice" aria-describedby="wireless-hint">
-          <option value="wifi">Wi-Fi first</option>
-          <option value="bluetooth">Bluetooth first</option>
+          <option value="wifi" data-note-text="WifiFirst">Wi-Fi first</option>
+          <option value="bluetooth" data-note-text="BtFirst">Bluetooth first</option>
         </select>
         <details class="context-help">
-          <summary aria-label="About sync priority">&#9432;</summary>
-          <p id="wireless-hint" class="help-popup">USB has first priority. This setting controls wireless recording sync.</p>
+          <summary aria-label="About sync priority" data-note-aria="AboutPriority">&#9432;</summary>
+          <p id="wireless-hint" class="help-popup"><span data-note-text="PriorityHelp">USB has first priority. This setting controls wireless recording sync.</span></p>
         </details>
       </div>
     </div>
-    <div class="actions"><button type="submit" class="primary">Save priority</button></div>
+    <div class="actions"><button type="submit" class="primary"><span data-note-text="SavePriority">Save priority</span></button></div>
   </form>
 </section>
 
 <section id="wifi">
-  <h2>Wi-Fi networks</h2>
-  <p id="wifi-unavailable" class="muted">Connect the Note and select Refresh to manage its Wi-Fi networks.</p>
-  <p id="wifi-empty" class="muted" hidden>No saved networks.</p>
+  <h2><span data-note-text="WifiNetworks">Wi-Fi networks</span></h2>
+  <p id="wifi-unavailable" class="muted"><span data-note-text="ConnectForWifi">Connect the Note and select Refresh to manage its Wi-Fi networks.</span></p>
+  <p id="wifi-empty" class="muted" hidden><span data-note-text="NoNetworks">No saved networks.</span></p>
   <ul id="wifi-list"></ul>
   <form id="wifi-form">
     <fieldset id="wifi-fields" disabled>
-      <label class="setting-row">Network name (SSID) <input id="wifi-name" maxlength="32" required autocomplete="off" spellcheck="false"></label>
+      <label class="setting-row"><span data-note-text="NetworkName">Network name (SSID)</span> <input id="wifi-name" maxlength="32" required autocomplete="off" spellcheck="false"></label>
       <div class="setting-row">
-        <label for="wifi-secret">Password</label>
+        <label for="wifi-secret"><span data-note-text="Password">Password</span></label>
         <div class="password-entry">
           <input id="wifi-secret" type="password" maxlength="63" autocomplete="new-password" aria-describedby="wifi-password-hint wifi-secret-strength-label">
           <button id="wifi-secret-eye" type="button" class="password-eye" aria-controls="wifi-secret" aria-label="Show password" title="Show password" aria-pressed="false"><span aria-hidden="true">&#128065;&#65038;</span></button>
         </div>
       </div>
-      <p id="wifi-password-hint" class="muted" hidden>Leave the password blank when editing a network to keep its saved password.</p>
+      <p id="wifi-password-hint" class="muted" hidden><span data-note-text="KeepPassword">Leave the password blank when editing a network to keep its saved password.</span></p>
       <div class="form-footer">
-        <button class="primary" type="submit">Save network</button>
+        <button class="primary" type="submit"><span data-note-text="SaveNetwork">Save network</span></button>
         <div class="password-feedback">
           <div id="wifi-secret-strength" class="password-strength" data-strength="0">
             <span class="strength-track" aria-hidden="true"></span>
-            <span class="strength-caption">Strength <strong id="wifi-secret-strength-label" role="status"></strong></span>
+            <span class="strength-caption"><span data-note-text="Strength">Strength</span> <strong id="wifi-secret-strength-label" role="status"></strong></span>
           </div>
           <details class="context-help">
-            <summary aria-label="How password strength is estimated">&#9432;</summary>
+            <summary aria-label="How password strength is estimated" data-note-aria="AboutStrength">&#9432;</summary>
             <p id="wifi-secret-strength-help" class="help-popup"></p>
           </details>
         </div>
@@ -381,76 +381,76 @@ dialog .actions { justify-content: end; }
 </section>
 
 <section id="pairing" hidden>
-  <h2>Paired devices</h2>
-  <p id="peer-empty" class="muted" hidden>No paired devices.</p>
+  <h2><span data-note-text="PairedDevices">Paired devices</span></h2>
+  <p id="peer-empty" class="muted" hidden><span data-note-text="NoPairedDevices">No paired devices.</span></p>
   <ul id="peer-list"></ul>
-  <p id="pair-help" class="muted">Follow the confirmation shown on the Note.</p>
+  <p id="pair-help" class="muted"><span data-note-text="FollowNotePrompt">Follow the confirmation shown on the Note.</span></p>
   <div id="pair-actions" class="actions">
-    <button id="pair-usb" type="button">Pair over USB</button>
-    <button id="pair-ble" type="button">Pair over Bluetooth</button>
+    <button id="pair-usb" type="button"><span data-note-text="PairUsb">Pair over USB</span></button>
+    <button id="pair-ble" type="button"><span data-note-text="PairBt">Pair over Bluetooth</span></button>
   </div>
-  <button id="pair-enable" type="button" hidden>Enable Bluetooth pairing</button>
+  <button id="pair-enable" type="button" hidden><span data-note-text="EnablePairing">Enable Bluetooth pairing</span></button>
 </section>
 
 <section id="sync-timing" hidden>
-  <h2>Recording sync</h2>
+  <h2><span data-note-text="RecordingSync">Recording sync</span></h2>
   <form id="sync-timing-form">
     <div class="setting-row">
-      <label for="sync-mode">Automatic sync</label>
+      <label for="sync-mode"><span data-note-text="AutoSync">Automatic sync</span></label>
       <div class="setting-with-help">
         <select id="sync-mode" aria-describedby="sync-mode-hint">
-          <option value="0">Before sleep (default)</option>
-          <option value="1">Immediately on wake</option>
-          <option value="2">After recording</option>
-          <option value="3">Manual only</option>
+          <option value="0" data-note-text="BeforeSleep">Before sleep (default)</option>
+          <option value="1" data-note-text="OnWake">Immediately on wake</option>
+          <option value="2" data-note-text="AfterRecording">After recording</option>
+          <option value="3" data-note-text="ManualOnly">Manual only</option>
         </select>
         <details class="context-help">
-          <summary aria-label="About recording sync">&#9432;</summary>
-          <p id="sync-mode-hint" class="help-popup">To sync manually, tap the upper button three times on Home.</p>
+          <summary aria-label="About recording sync" data-note-aria="AboutSync">&#9432;</summary>
+          <p id="sync-mode-hint" class="help-popup"><span data-note-text="ManualSyncHelp">To sync manually, tap the upper button three times on Home.</span></p>
         </details>
       </div>
     </div>
-    <div class="actions"><button type="submit" class="primary">Save sync timing</button></div>
+    <div class="actions"><button type="submit" class="primary"><span data-note-text="SaveTiming">Save sync timing</span></button></div>
   </form>
 </section>
 
 <section id="restart-note" hidden>
-  <h2>Restart Note</h2>
+  <h2><span data-note-text="RestartDevice">Restart Note</span></h2>
   <p id="restart-status" class="muted" aria-live="polite"></p>
-  <p id="restart-estimate" class="muted">The storage check may take a long time. Recording is unavailable until it finishes.</p>
+  <p id="restart-estimate" class="muted"><span data-note-text="AuditHelp">The storage check may take a long time. Recording is unavailable until it finishes.</span></p>
   <div class="actions">
-    <button type="button" id="restart-normal">Restart</button>
-    <button type="button" id="restart-audit">Restart and check storage</button>
+    <button type="button" id="restart-normal"><span data-note-text="Restart">Restart</span></button>
+    <button type="button" id="restart-audit"><span data-note-text="RestartAudit">Restart and check storage</span></button>
   </div>
 </section>
 
 <section id="display-pages" hidden>
-  <h2>Display pages</h2>
-  <p class="muted">Tap the upper button to move up through enabled pages.
-    Tap the lower button to return to Home from any display page.</p>
+  <h2><span data-note-text="DisplayPages">Display pages</span></h2>
+  <p class="muted"><span data-note-text="NavigationHelp">Tap the upper button to move up through enabled pages.
+    Tap the lower button to return to Home from any display page.</span></p>
   <form id="display-pages-form">
     <fieldset id="display-pages-fields">
       <ul id="display-pages-list"></ul>
-      <div class="row display-home"><strong>Home</strong><span class="muted">Always on bottom</span></div>
+      <div class="row display-home"><strong data-note-text="Home">Home</strong><span class="muted" data-note-text="BottomPage">Always on bottom</span></div>
       <label class="page-toggle" id="page-wrap-field" hidden>
-        <input id="page-wrap" type="checkbox"> Return to Home after the top page
+        <input id="page-wrap" type="checkbox"> <span data-note-text="WrapHome">Return to Home after the top page</span>
       </label>
-      <div class="actions"><button type="submit" class="primary">Save display pages</button></div>
+      <div class="actions"><button type="submit" class="primary"><span data-note-text="SavePages">Save display pages</span></button></div>
     </fieldset>
   </form>
 </section>
 
 <section id="sleep-timeout" hidden>
-  <h2>Sleep timeout</h2>
+  <h2><span data-note-text="SleepTimeout">Sleep timeout</span></h2>
   <form id="sleep-form">
     <fieldset id="sleep-fields">
-      <label class="setting-row" for="sleep-minutes">Idle minutes
+      <label class="setting-row" for="sleep-minutes"><span data-note-text="IdleMinutes">Idle minutes</span>
         <input id="sleep-minutes" type="number" min="1" max="99" step="1" required aria-describedby="sleep-status">
       </label>
       <p id="sleep-status" class="muted"></p>
       <div class="actions">
-        <button type="submit" class="primary">Save timeout</button>
-        <button type="button" id="sleep-default">Default</button>
+        <button type="submit" class="primary"><span data-note-text="SaveTimeout">Save timeout</span></button>
+        <button type="button" id="sleep-default"><span data-note-text="Default">Default</span></button>
       </div>
     </fieldset>
   </form>
@@ -459,92 +459,92 @@ dialog .actions { justify-content: end; }
 <section id="bridge" hidden>
   <h2>Bridge</h2>
   <form id="bridge-form" hidden>
-    <label class="setting-row">Bridge name <input id="bridge-name" maxlength="24"></label>
-    <label class="setting-row">Weather location <input id="weather-location" maxlength="120" placeholder="City, country code"></label>
-    <label class="setting-row">Holiday country <select id="holiday-country">
-      <option value="SK">Slovakia</option>
-      <option value="CZ">Czechia</option>
+    <label class="setting-row"><span data-note-text="BridgeName">Bridge name</span> <input id="bridge-name" maxlength="24"></label>
+    <label class="setting-row"><span data-note-text="WeatherLocation">Weather location</span> <input id="weather-location" maxlength="120" placeholder="City, country code"></label>
+    <label class="setting-row"><span data-note-text="HolidayCountry">Holiday country</span> <select id="holiday-country">
+      <option value="SK" data-note-text="Slovakia">Slovakia</option>
+      <option value="CZ" data-note-text="Czechia">Czechia</option>
     </select></label>
-    <div class="actions"><button class="primary" type="submit">Save Bridge settings</button></div>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveBridge">Save Bridge settings</span></button></div>
   </form>
   <form id="bridge-processing-form" hidden>
     <div class="setting-with-help">
       <label class="bridge-switch-label">
-        <span id="processing-label">Deliver transcripts</span>
+        <span id="processing-label"><span data-note-text="DeliverTranscripts">Deliver transcripts</span></span>
         <span class="bridge-switch">
           <input id="kubo-processing" type="checkbox" role="switch" aria-describedby="kubo-processing-hint">
           <span class="bridge-switch-track" aria-hidden="true"></span>
         </span>
       </label>
       <details class="context-help">
-        <summary id="processing-help" aria-label="About transcript delivery">&#9432;</summary>
-        <p id="kubo-processing-hint" class="help-popup">Route saved transcripts to Google Tasks. Local transcription and the archive work independently.</p>
+        <summary id="processing-help" aria-label="About transcript delivery" data-note-aria="TranscriptDeliveryInfo">&#9432;</summary>
+        <p id="kubo-processing-hint" class="help-popup"><span data-note-text="RoutingHelp">Route saved transcripts to Google Tasks. Local transcription and the archive work independently.</span></p>
       </details>
     </div>
     <div id="kubo-processing-fields" hidden>
-      <label class="setting-row">Default Google Tasks list <input id="kubo-task-list" maxlength="120" placeholder="Notes"></label>
+      <label class="setting-row"><span data-note-text="DefaultTasksList">Default Google Tasks list</span> <input id="kubo-task-list" maxlength="120" placeholder="Notes"></label>
       <div id="legacy-processing-fields">
-        <label class="setting-row">Personal Google Calendar ID <input id="kubo-calendar" maxlength="240" placeholder="primary" spellcheck="false"></label>
+        <label class="setting-row"><span data-note-text="CalendarId">Personal Google Calendar ID</span> <input id="kubo-calendar" maxlength="240" placeholder="primary" spellcheck="false"></label>
         <div class="bridge-codex-row">
-          <p class="muted">Run <code>codex login</code> for note recognition and sorting.</p>
-          <button id="kubo-check-login" type="button">Check Codex sign-in</button>
+          <p class="muted"><span data-note-text="RunCommand">Run</span> <code>codex login</code> <span data-note-text="CodexReason">for note recognition and sorting.</span></p>
+          <button id="kubo-check-login" type="button"><span data-note-text="CheckCodex">Check Codex sign-in</span></button>
         </div>
       </div>
       <p id="kubo-google-status" class="muted"></p>
     </div>
-    <div class="actions"><button class="primary" type="submit">Save processing parameters</button></div>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveProcessing">Save processing parameters</span></button></div>
   </form>
   <form id="bridge-address-form" hidden>
     <div class="setting-row">
-      <label for="bridge-address">Fallback IPv4 address</label>
+      <label for="bridge-address"><span data-note-text="FallbackIp">Fallback IPv4 address</span></label>
       <div class="setting-with-help">
         <input id="bridge-address" maxlength="21" autocomplete="off" spellcheck="false" aria-describedby="bridge-address-hint">
         <details class="context-help">
-          <summary aria-label="About the fallback Bridge address">&#9432;</summary>
-          <p id="bridge-address-hint" class="help-popup">Leave blank to use automatic discovery. Enter the private IPv4 address of the legacy or sole Wi-Fi Bridge. Include a port if needed, for example 192.168.1.31:8443.</p>
+          <summary aria-label="About the fallback Bridge address" data-note-aria="AboutFallback">&#9432;</summary>
+          <p id="bridge-address-hint" class="help-popup"><span data-note-text="IpHelp">Leave blank to use automatic discovery. Enter the private IPv4 address of the legacy or sole Wi-Fi Bridge. Include a port if needed, for example 192.168.1.31:8443.</span></p>
         </details>
       </div>
     </div>
-    <div class="actions"><button class="primary" type="submit">Save address</button></div>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveAddress">Save address</span></button></div>
   </form>
   <div id="bridge-order" hidden>
-    <p class="muted">The Note tries the last working Bridge first, then this order.</p>
+    <p class="muted"><span data-note-text="BridgeOrderHelp">The Note tries the last working Bridge first, then this order.</span></p>
     <ul id="bridge-list"></ul>
-    <button id="save-order" class="primary" type="button">Save order</button>
+    <button id="save-order" class="primary" type="button"><span data-note-text="SaveOrder">Save order</span></button>
   </div>
 </section>
 
 <section id="note-password" hidden>
-  <h2>Note password</h2>
-  <p id="note-password-open" class="muted" hidden>Password protection is off.</p>
+  <h2><span data-note-text="NotePassword">Note password</span></h2>
+  <p id="note-password-open" class="muted" hidden><span data-note-text="ProtectionOff">Password protection is off.</span></p>
   <form id="note-protection-form" hidden>
     <label class="bridge-switch-label setting-row">
-      <span>Require password</span>
+      <span><span data-note-text="RequirePassword">Require password</span></span>
       <span class="bridge-switch">
         <input id="note-protection" type="checkbox" role="switch" aria-describedby="note-protection-help">
         <span class="bridge-switch-track" aria-hidden="true"></span>
       </span>
     </label>
-    <p id="note-protection-help" class="muted">Applies to Web Companion and Bluetooth settings.</p>
-    <div class="actions"><button class="primary" type="submit">Save protection</button></div>
+    <p id="note-protection-help" class="muted"><span data-note-text="ProtectionScope">Applies to Web Companion and Bluetooth settings.</span></p>
+    <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveProtection">Save protection</span></button></div>
   </form>
   <form id="note-password-form">
     <div class="setting-row">
-      <label for="note-password-old">Current password</label>
+      <label for="note-password-old"><span data-note-text="CurrentPassword">Current password</span></label>
       <div class="password-entry">
         <input id="note-password-old" type="password" maxlength="48" autocomplete="current-password">
         <button id="note-password-old-eye" type="button" class="password-eye" aria-controls="note-password-old" aria-label="Show password" title="Show password" aria-pressed="false"><span aria-hidden="true">&#128065;&#65038;</span></button>
       </div>
     </div>
     <div class="setting-row">
-      <label for="note-password-new">New password</label>
+      <label for="note-password-new"><span data-note-text="NewPassword">New password</span></label>
       <div class="password-entry">
         <input id="note-password-new" type="password" minlength="8" maxlength="48" autocomplete="new-password" aria-describedby="note-password-new-strength-label" required>
         <button id="note-password-new-eye" type="button" class="password-eye" aria-controls="note-password-new" aria-label="Show password" title="Show password" aria-pressed="false"><span aria-hidden="true">&#128065;&#65038;</span></button>
       </div>
     </div>
     <div class="setting-row">
-      <label for="note-password-repeat">Repeat new password</label>
+      <label for="note-password-repeat"><span data-note-text="RepeatPassword">Repeat new password</span></label>
       <div class="password-entry">
         <input id="note-password-repeat" type="password" minlength="8" maxlength="48" autocomplete="new-password" required>
         <button id="note-password-repeat-eye" type="button" class="password-eye" aria-controls="note-password-repeat" aria-label="Show password" title="Show password" aria-pressed="false"><span aria-hidden="true">&#128065;&#65038;</span></button>
@@ -552,16 +552,16 @@ dialog .actions { justify-content: end; }
     </div>
     <div class="form-footer">
       <div class="actions">
-        <button class="primary" type="submit">Save password</button>
-        <button id="note-password-logout" type="button">Sign out</button>
+        <button class="primary" type="submit"><span data-note-text="SavePassword">Save password</span></button>
+        <button id="note-password-logout" type="button"><span data-note-text="SignOut">Sign out</span></button>
       </div>
       <div class="password-feedback">
         <div id="note-password-new-strength" class="password-strength" data-strength="0">
           <span class="strength-track" aria-hidden="true"></span>
-          <span class="strength-caption">Strength <strong id="note-password-new-strength-label" role="status"></strong></span>
+          <span class="strength-caption"><span data-note-text="Strength">Strength</span> <strong id="note-password-new-strength-label" role="status"></strong></span>
         </div>
         <details class="context-help">
-          <summary aria-label="How password strength is estimated">&#9432;</summary>
+          <summary aria-label="How password strength is estimated" data-note-aria="AboutStrength">&#9432;</summary>
           <p id="note-password-new-strength-help" class="help-popup"></p>
         </details>
       </div>
@@ -571,70 +571,106 @@ dialog .actions { justify-content: end; }
 
 <section id="trash" hidden>
   <details id="trash-disclosure">
-    <summary><h2>Trash</h2></summary>
-    <p id="trash-count" class="muted" role="status">Reading Trash…</p>
+    <summary><h2><span data-note-text="Trash">Trash</span></h2></summary>
+    <p id="trash-count" class="muted" role="status"><span data-note-text="ReadingTrash">Reading Trash…</span></p>
     <ul id="trash-list"></ul>
     <div class="actions">
-      <button id="trash-more" type="button" hidden>Show more</button>
-      <button id="trash-empty" class="danger" type="button" hidden>Empty Trash…</button>
+      <button id="trash-more" type="button" hidden><span data-note-text="ShowMore">Show more</span></button>
+      <button id="trash-empty" class="danger" type="button" hidden><span data-note-text="EmptyTrash">Empty Trash…</span></button>
     </div>
     <form id="trash-retention-form">
-      <label class="setting-row">Retention (days)
+      <label class="setting-row"><span data-note-text="RetentionDays">Retention (days)</span>
         <input id="trash-days" type="number" min="1" max="3650" step="1" value="90" required>
       </label>
-      <div class="actions"><button class="primary" type="submit">Save retention</button></div>
+      <div class="actions"><button class="primary" type="submit"><span data-note-text="SaveRetention">Save retention</span></button></div>
     </form>
   </details>
 </section>
 
 <section id="memories" hidden>
-  <h2>Move all recordings to Trash</h2>
-  <p>Move all recordings, their transcripts and associated memories to Trash on the Note.</p>
+  <h2><span data-note-text="MoveAllHeading">Move all recordings to Trash</span></h2>
+  <p><span data-note-text="MoveAllHelp">Move all recordings, their transcripts and associated memories to Trash on the Note.</span></p>
   <form id="move-all-form" action="/memories/delete-all" method="post">
-    <label class="setting-row">Type MOVE ALL to confirm
+    <label class="setting-row"><span data-note-text="TypeMove">Type MOVE ALL to confirm</span>
       <input id="move-all-confirmation" name="confirmation" required pattern="MOVE ALL" autocomplete="off" spellcheck="false">
     </label>
-    <div class="actions"><button class="danger" type="submit">Move all to Trash</button></div>
+    <div class="actions"><button class="danger" type="submit"><span data-note-text="MoveAll">Move all to Trash</span></button></div>
   </form>
 </section>
 </div>
 
 <dialog id="trash-dialog" aria-labelledby="trash-dialog-title">
   <form id="trash-empty-form">
-    <h2 id="trash-dialog-title">Empty Trash?</h2>
-    <p>Trashed recordings, transcripts and associated memories will be permanently deleted from this Note.</p>
-    <label>Type EMPTY TRASH to confirm
+    <h2 id="trash-dialog-title"><span data-note-text="EmptyQuestion">Empty Trash?</span></h2>
+    <p><span data-note-text="DeleteHelp">Trashed recordings, transcripts and associated memories will be permanently deleted from this Note.</span></p>
+    <label><span data-note-text="TypeEmpty">Type EMPTY TRASH to confirm</span>
       <input id="trash-confirmation" required pattern="EMPTY TRASH" autocomplete="off" spellcheck="false">
     </label>
     <div class="actions">
-      <button id="trash-cancel" type="button" autofocus>Cancel</button>
-      <button class="danger" type="submit">Permanently delete</button>
+      <button id="trash-cancel" type="button" autofocus><span data-note-text="Cancel">Cancel</span></button>
+      <button class="danger" type="submit"><span data-note-text="PermanentDelete">Permanently delete</span></button>
     </div>
   </form>
 </dialog>
 
 <dialog id="pair-dialog" aria-labelledby="pair-title">
-  <h2 id="pair-title">Pair Note</h2>
+  <h2 id="pair-title"><span data-note-text="PairNote">Pair Note</span></h2>
   <p id="pair-prompt"></p>
   <p id="pair-code" class="pair-code" aria-live="polite" hidden></p>
   <div class="actions">
-    <button id="pair-cancel" type="button" autofocus>Cancel</button>
-    <button id="pair-match" class="primary" type="button" hidden>Codes match</button>
+    <button id="pair-cancel" type="button" autofocus><span data-note-text="Cancel">Cancel</span></button>
+    <button id="pair-match" class="primary" type="button" hidden><span data-note-text="CodesMatch">Codes match</span></button>
   </div>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-title">
   <form method="dialog">
-    <h2 id="confirm-title">Remove?</h2>
+    <h2 id="confirm-title"><span data-note-text="RemoveQuestion">Remove?</span></h2>
     <p id="confirm-text"></p>
     <div class="actions">
-      <button value="cancel" autofocus>Cancel</button>
-      <button class="danger" value="remove">Remove</button>
+      <button value="cancel" autofocus><span data-note-text="Cancel">Cancel</span></button>
+      <button class="danger" value="remove"><span data-note-text="Remove">Remove</span></button>
     </div>
   </form>
 </dialog>
 </main>
 <script>
 'use strict';
+// BEGIN generated Note settings translations
+const webId = {"AboutFallback": 0, "AboutPriority": 1, "AboutStrength": 2, "AboutSync": 3, "AddressSaved": 4, "AfterRecording": 5, "ArchiveRecordings": 6, "AuditEstimate": 7, "AuditHelp": 8, "AuditSummary": 9, "AuditUnavailable": 10, "AutoSync": 11, "BackToNote": 12, "Battery": 13, "BeforeSleep": 14, "BottomPage": 15, "BridgeName": 16, "BridgeOrderHelp": 17, "BridgeProcessingSaved": 18, "BridgeSaved": 19, "BtFirst": 20, "BtRefresh": 21, "CalendarId": 22, "CalendarSignin": 23, "Cancel": 24, "Catalog": 25, "CheckCodex": 26, "CheckIncomplete": 27, "CheckTrash": 28, "CheckUsb": 29, "CheckedNotes": 30, "CheckingCodex": 31, "ClearSky": 32, "CodesMatch": 33, "CodexHomeLimit": 34, "CodexReason": 35, "CodexSignedIn": 36, "Configured": 37, "ConfirmCode": 38, "ConfirmIfPrompted": 39, "ConnectCable": 40, "ConnectForWifi": 41, "ConnectOrPair": 42, "Connected": 43, "ConnectedVia": 44, "CurrentMonth": 45, "CurrentPassword": 46, "Czechia": 47, "Default": 48, "DefaultTasksList": 49, "DeleteHelp": 50, "DeliverTranscripts": 51, "DeviceName": 52, "Disconnected": 53, "DisplayPages": 54, "DownNamed": 55, "Edit": 56, "Emptied": 57, "EmptyBin": 58, "EmptyFailed": 59, "EmptyPartial": 60, "EmptyQuestion": 61, "EmptyTrash": 62, "Emptying": 63, "EnableBt": 64, "EnablePairing": 65, "EnableWifi": 66, "ErrAuthenticateFirst": 67, "ErrAuthenticationOrConnectionFailed": 68, "ErrBluetoothEnrollmentFailed": 69, "ErrBluetoothPairNoReply": 70, "ErrBluetoothRequestTooLarge": 71, "ErrBluetoothRuntimeMissing": 72, "ErrBluetoothTransferFailed": 73, "ErrBluetoothUnavailable": 74, "ErrBridgeNameMissing": 75, "ErrBridgeNameTooLong": 76, "ErrBridgeOrderSaveFailed": 77, "ErrBridgePortRequired": 78, "ErrCalendarIdRequired": 79, "ErrCertificateNeedsPem": 80, "ErrCertificateOffset": 81, "ErrCertificateRejected": 82, "ErrCertificateUploadUnavailable": 83, "ErrCertificateWriteFailed": 84, "ErrChoosePairTransport": 85, "ErrChooseProcessingMode": 86, "ErrCodexLoginRequired": 87, "ErrConfirmEmptyTrash": 88, "ErrConfirmPairCode": 89, "ErrConnectTasksList": 90, "ErrCreateTicketFailed": 91, "ErrDeviceBusy": 92, "ErrDeviceSaveFailed": 93, "ErrDeviceTicketExpired": 94, "ErrEmptyTrashFailed": 95, "ErrEnrollmentNeedsApproval": 96, "ErrFirmwareNoReply": 97, "ErrIncorrectPassword": 98, "ErrInvalidAuditReport": 99, "ErrInvalidBridgeCertificate": 100, "ErrInvalidBridgeOrder": 101, "ErrInvalidCertificateChunk": 102, "ErrInvalidCertificateEnding": 103, "ErrInvalidCodexLimit": 104, "ErrInvalidDeviceRequest": 105, "ErrInvalidDisplayPages": 106, "ErrInvalidField": 107, "ErrInvalidHolidayCountry": 108, "ErrInvalidIdentityFile": 109, "ErrInvalidLocalSettings": 110, "ErrInvalidPage": 111, "ErrInvalidPageIndex": 112, "ErrInvalidPageList": 113, "ErrInvalidPairReceipt": 114, "ErrInvalidPairTicket": 115, "ErrInvalidPairingFile": 116, "ErrInvalidPasswordPolicy": 117, "ErrInvalidPeer": 118, "ErrInvalidPrivateAddress": 119, "ErrInvalidProcessingMode": 120, "ErrInvalidRequest": 121, "ErrInvalidRequestSignature": 122, "ErrInvalidRestartMode": 123, "ErrInvalidSession": 124, "ErrInvalidSettingsReply": 125, "ErrInvalidSleepTimeout": 126, "ErrInvalidSyncMode": 127, "ErrInvalidTrashIndex": 128, "ErrInvalidTrashReply": 129, "ErrLoginBackoff": 130, "ErrMissingRequestHeader": 131, "ErrMultipleUsbNotes": 132, "ErrOpenFromLocalDictation": 133, "ErrOpenNoteAddress": 134, "ErrPageSaveFailed": 135, "ErrPairAlreadyActive": 136, "ErrPairCancelledOrExpired": 137, "ErrPairCodeUnconfirmed": 138, "ErrPairIncomplete": 139, "ErrPairNotFinished": 140, "ErrPairPending": 141, "ErrPairRejected": 142, "ErrPairRequestExpired": 143, "ErrPairTransferBusy": 144, "ErrPairWindowExpired": 145, "ErrPairedDeviceRequired": 146, "ErrPasswordChangeUnconfirmed": 147, "ErrPasswordFormat": 148, "ErrPasswordRepeat": 149, "ErrPasswordRequired": 150, "ErrPasswordSaveFailed": 151, "ErrPasswordStorageUnavailable": 152, "ErrPeerSaveFailed": 153, "ErrPeerSlotsUnavailable": 154, "ErrPolicySaveFailed": 155, "ErrPrioritySaveFailed": 156, "ErrRadioSaveFailed": 157, "ErrReadTrashFailed": 158, "ErrRefreshDeviceIdentity": 159, "ErrRefreshPage": 160, "ErrRemoveBridgeFailed": 161, "ErrRemoveWifiFailed": 162, "ErrReplyTooLarge": 163, "ErrRequestSendFailed": 164, "ErrRequestTimeout": 165, "ErrRestartPromptMissing": 166, "ErrRestoreFailed": 167, "ErrRetentionSaveFailed": 168, "ErrSessionCreateFailed": 169, "ErrSettingsBusy": 170, "ErrSettingsListReadFailed": 171, "ErrSettingsListTooLarge": 172, "ErrSettingsRejected": 173, "ErrSettingsUnavailable": 174, "ErrSetupPasswordPairedUsb": 175, "ErrSetupPasswordUsb": 176, "ErrSleepSaveFailed": 177, "ErrSyncSaveFailed": 178, "ErrTaskListNameRequired": 179, "ErrTransferBusy": 180, "ErrTrashEntryChanged": 181, "ErrUnknownOperation": 182, "ErrUnknownPage": 183, "ErrUnsupportedDeviceOp": 184, "ErrUnsupportedSetting": 185, "ErrUnsupportedTrashOp": 186, "ErrUsbAttachmentChanged": 187, "ErrUsbPairMenuRequired": 188, "ErrUsbRequiredForPassword": 189, "ErrUsbRequiredForPolicy": 190, "ErrWaitForPairCode": 191, "ErrWakePairedNote": 192, "ErrWatcherStopping": 193, "ErrWifiSaveFailed": 194, "ErrWindowsDeviceUnavailable": 195, "ErrWindowsDeviceUnknown": 196, "ErrWindowsPairSaveFailed": 197, "ErrWindowsPairStartFailed": 198, "ErrWindowsPairingNeedsReset": 199, "ErrWirelessLoginOnly": 200, "EventList": 201, "Fair": 202, "FallbackIp": 203, "FirstAffected": 204, "FirstAudit": 205, "FiveHourLimit": 206, "Fog": 207, "FollowNotePrompt": 208, "FollowingMonth": 209, "ForecastHelp": 210, "GoogleSignin": 211, "HidePassword": 212, "HolidayCountry": 213, "Home": 214, "IdleMinutes": 215, "InboxTag": 216, "InternalRam": 217, "InvalidCode": 218, "IpHelp": 219, "KeepPassword": 220, "LanguageMenu": 221, "LastCheck": 222, "ManualOnly": 223, "ManualSyncHelp": 224, "Metadata": 225, "MoveAll": 226, "MoveAllHeading": 227, "MoveAllHelp": 228, "MoveDown": 229, "MoveUp": 230, "MovedAt": 231, "NamedSettings": 232, "NavigationHelp": 233, "NetworkName": 234, "NetworkRemoved": 235, "NetworkSaved": 236, "NewPassword": 237, "NextMonth": 238, "NoIssues": 239, "NoNetworks": 240, "NoPairedDevices": 241, "NoteLocked": 242, "NotePassword": 243, "NoteSettings": 244, "NoteUnreachable": 245, "OnWake": 246, "OneTrashed": 247, "OrderSaved": 248, "Overcast": 249, "PagesSaved": 250, "PairAdded": 251, "PairBt": 252, "PairButtons": 253, "PairCancelRequested": 254, "PairCancelled": 255, "PairFailed": 256, "PairNote": 257, "PairRemoved": 258, "PairStartFailed": 259, "PairTimeout": 260, "PairUsb": 261, "PairedDevices": 262, "PairingWindow": 263, "PartlyCloudy": 264, "Password": 265, "PasswordAgain": 266, "PasswordSaved": 267, "PermanentDelete": 268, "PreferredWireless": 269, "PreviousAuditIncomplete": 270, "PriorityHelp": 271, "PrioritySaved": 272, "ProcessHelp": 273, "ProcessTranscripts": 274, "PromptInactive": 275, "ProtectionOff": 276, "ProtectionSaved": 277, "ProtectionScope": 278, "RadioHelp": 279, "Rain": 280, "RainHelp": 281, "ReadingSettings": 282, "ReadingTrash": 283, "RebuiltIndexes": 284, "ReconnectStatus": 285, "RecordingSync": 286, "Refresh": 287, "RefreshHint": 288, "Remove": 289, "RemoveNetwork": 290, "RemovePeer": 291, "RemoveQuestion": 292, "RepeatPassword": 293, "ReportedIssues": 294, "RequirePassword": 295, "Required": 296, "Restart": 297, "RestartAudit": 298, "RestartCancelled": 299, "RestartConfirmed": 300, "RestartDevice": 301, "RestartExpired": 302, "RestartPromptHelp": 303, "RestartPromptMissing": 304, "Restore": 305, "Restored": 306, "RetentionDays": 307, "RetentionSaved": 308, "RoutingHelp": 309, "RunCommand": 310, "SaveAddress": 311, "SaveBridge": 312, "SaveFailed": 313, "SaveNetwork": 314, "SaveNoteSettings": 315, "SaveOrder": 316, "SavePages": 317, "SavePassword": 318, "SavePriority": 319, "SaveProcessing": 320, "SaveProtection": 321, "SaveRetention": 322, "SaveTimeout": 323, "SaveTiming": 324, "SaveWireless": 325, "SavingSettings": 326, "SdCard": 327, "SettingsReadFailed": 328, "SettingsSaved": 329, "SetupPasswordUsb": 330, "ShowMore": 331, "ShowPassword": 332, "SignIn": 333, "SignInToNote": 334, "SignOut": 335, "SignedIn": 336, "SignedOut": 337, "SigningIn": 338, "SleepRestored": 339, "SleepSaved": 340, "SleepTimeout": 341, "Slovakia": 342, "Snow": 343, "Strength": 344, "StrengthExplanation": 345, "Strong": 346, "StrongHelp": 347, "SyncPriority": 348, "SyncQueue": 349, "TaskList": 350, "Thunderstorm": 351, "TimeoutCurrent": 352, "TimeoutDefault": 353, "TimingSaved": 354, "TranscriptDeliveryInfo": 355, "TranscriptProcessingInfo": 356, "Trash": 357, "TrashReadError": 358, "TrashRefresh": 359, "TrashRefreshHint": 360, "TrashedCount": 361, "TypeEmpty": 362, "TypeMove": 363, "UnexpectedResponse": 364, "Unsaved": 365, "UpNamed": 366, "UpdatePassword": 367, "Usage": 368, "WaitingForDelivery": 369, "WaitingForTranscription": 370, "Weak": 371, "WeakHelp": 372, "WeatherIcons": 373, "WeatherLegend": 374, "WeatherLocation": 375, "Weekly": 376, "WifiFirst": 377, "WifiNetworks": 378, "Wireless": 379, "WirelessSaved": 380, "WirelessSavedReconnect": 381, "WrapHome": 382};
+const webText = [
+  ["O záložnej adrese Bridge", "O poradí pripojení", "Ako sa odhaduje sila hesla", "O synchronizácii nahrávok", "Adresa Bridge je uložená.", "Po nahrávaní", "Archív nahrávok", "Odhad podľa poslednej kontroly: {minutes} min. Opravy môžu trvať dlhšie.", "Kontrola úložiska môže trvať dlhšie. Nahrávať sa dá až po jej skončení.", "Počet poznámok v katalógu: {count}. {timing} Počas kontroly sa nedá nahrávať.", "Stav kontroly úložiska je nedostupný.", "Automatická synchronizácia", "Späť na {name}", "Batéria", "Pred uspaním (predvolené)", "Vždy naspodku", "Názov Bridge", "Note najprv skúsi naposledy použité spojenie s Bridge, potom toto poradie.", "Parametre spracovania sú uložené.", "Nastavenia Bridge sú uložené.", "Najprv Bluetooth", "Krátko stlač obe tlačidlá na Note a vyber Obnoviť.", "ID osobného kalendára Google", " Prihlásenie do Kalendára: {state}.", "Zrušiť", "katalóg", "Overiť prihlásenie do Codexu", "Kontrola nedokončená. ", " Skontroluj zostávajúce nahrávky v koši.", "Prebuď Note a skontroluj USB pripojenie.", "Počet poznámok: {count}. ", "Overujem prihlásenie do Codexu…", "Jasno", "Kódy sa zhodujú", "Limit Codex na domovskej obrazovke", "na rozpoznávanie a triedenie poznámok.", "Codex CLI je prihlásený cez ChatGPT.", "nastavené", "Potvrď iba vtedy, ak sa kód zhoduje s kódom na Note.", "Ak sa zobrazí výzva, potvrď ju na Note.", "Pripoj Note dátovým káblom a postupuj podľa výzvy na displeji.", "Pripoj Note a vyber Obnoviť. Potom môžeš upraviť siete Wi-Fi.", "Ak chceš pokračovať, pripoj alebo spáruj Note.", "Pripojené", "Pripojené cez {transport}", "Tento mesiac", "Aktuálne heslo", "Česko", "Predvolené", "Predvolený zoznam Google Tasks", "Nahrávky v koši, ich prepisy a súvisiace spomienky sa z Note natrvalo odstránia.", "Doručovať prepisy", "Názov", "Note je odpojený", "Obrazovky", "Posunúť {name} nadol", "Upraviť", "Kôš je prázdny.", "V koši nie sú nahrávky.", "Kôš sa nepodarilo vyprázdniť.", "Kôš sa nepodarilo úplne vyprázdniť. Zvyšok zobrazíš cez Obnoviť.", "Vyprázdniť kôš?", "Vyprázdniť kôš…", "Vyprázdňujem kôš…", "Zapnúť Bluetooth", "Zapnúť párovanie cez Bluetooth", "Zapnúť Wi-Fi", "Najprv over pripojenie k Note.", "Spárovaný Note je nedostupný alebo sa nepodarilo overiť jeho identitu.", "Porovnanie kódov alebo párovanie cez Bluetooth sa nedokončilo. Skús to znova alebo použi USB.", "Note neodpovedal na žiadosť o párovanie cez Bluetooth.", "Žiadosť o párovanie cez Bluetooth je príliš veľká.", "Na párovanie cez Bluetooth potrebuje Bridge vo Windows podporu Bluetooth.", "Prenos nastavení cez Bluetooth zlyhal. Prebuď Note a skús to znova.", "Pripoj spárovaný Note cez USB. Pripojenie Bridge cez Bluetooth je nedostupné.", "Zadaj názov Bridge.", "Zadaj názov Bridge s dĺžkou najviac 24 bajtov.", "Poradie služieb Bridge je neplatné alebo sa neuložilo.", "Zadaj platný port Bridge.", "Zadaj ID kalendára alebo hodnotu primary pre svoj osobný kalendár.", "Certifikát musí byť v textovom formáte PEM.", "Časť certifikátu prišla v nesprávnom poradí.", "Note odmietol certifikát HTTPS služby Bridge.", "Nahratie certifikátu je nedostupné.", "Časť certifikátu sa nepodarilo uložiť.", "Vyber párovanie cez USB alebo Bluetooth.", "Vyber režim spracovania v Bridge.", "Codex CLI je nedostupný alebo odhlásený. Spusti príkaz codex login a zopakuj kontrolu.", "Na trvalé odstránenie nahrávok z koša napíš EMPTY TRASH.", "Potvrď zhodu kódu alebo zruš párovanie.", "Pripoj Google Tasks a zadaj názov jedného existujúceho zoznamu.", "Žiadosť o párovanie sa nepodarilo vytvoriť.", "Najprv dokonči prebiehajúcu činnosť alebo odpovedz na výzvu.", "Nastavenia Note sa nepodarilo uložiť.", "Platnosť žiadosti o párovanie vypršala.", "Kôš sa nepodarilo vyprázdniť. Obnov stránku a skontroluj zostávajúce položky.", "Na párovanie treba aktuálne pripojenie USB alebo schválené pripojenie Bluetooth.", "Note neodpovedal. Over, či jeho firmvér podporuje nastavenia cez prehliadač.", "Nesprávne heslo.", "Správa o kontrole úložiska z Note je neplatná.", "Certifikát HTTPS spárovaného Bridge je neplatný.", "Neplatné poradie služieb Bridge.", "Neplatná časť certifikátu.", "Neplatný koniec certifikátu.", "Neplatná voľba limitu Codex.", "Neplatná požiadavka na nastavenia Note.", "Neplatné nastavenia obrazoviek.", "Niektoré pole nastavení Note má neplatnú hodnotu.", "Vyber podporovanú krajinu pre sviatky.", "Miestny súbor s identitou Bridge je neplatný.", "Miestne nastavenia majú nesprávny formát.", "Neplatná stránka nastavení.", "Neplatné číslo strany.", "Zoznam strán nastavení Note je neplatný.", "Note vrátil neplatné potvrdenie párovania.", "Note vrátil neplatný identifikátor párovania.", "Miestny súbor párovania Bridge je neplatný.", "Vyber, či sa má vyžadovať heslo.", "Neplatný identifikátor zariadenia, názov alebo adresa Bridge.", "Zadaj súkromnú adresu IPv4, prípadne aj port, alebo nechaj pole prázdne.", "Neplatný režim spracovania v Bridge.", "Neplatná požiadavka na nastavenia.", "Overenie požiadavky zlyhalo. Obnov stránku nastavení.", "Vyber podporovaný spôsob reštartu.", "Note vrátil neplatné údaje prihlásenia.", "Note vrátil neplatnú odpoveď na požiadavku o nastavenia.", "Zadaj čas od 1 do 99 minút alebo vyber Predvolené.", "Vyber podporovaný čas synchronizácie.", "Neplatné číslo položky v koši.", "Note vrátil neplatnú odpoveď pri načítaní koša.", "Pred ďalším pokusom chvíľu počkaj.", "Požiadavke chýbajú údaje stránky nastavení. Obnov stránku.", "Pri nastavovaní pripoj cez USB iba jeden Note.", "Otvor nastavenia Note z aplikácie Local Dictation.", "Otvor adresu zobrazenú na Note.", "Nastavenia obrazoviek sa nepodarilo uložiť.", "Najprv dokonči prebiehajúce párovanie Note.", "Párovanie bolo zrušené alebo vypršal čas.", "Zhodný kód treba potvrdiť na oboch zariadeniach.", "Párovanie sa nedokončilo. Znova otvor párovanie na Note a skús to ešte raz.", "Note nedokončil párovanie.", "Už čaká iná žiadosť o párovanie.", "Note odmietol párovanie. Otvor jeho ponuku párovania a skús to znova.", "Platnosť tejto žiadosti o párovanie vypršala.", "Prebieha prenos. O chvíľu zopakuj párovanie.", "Čas na párovanie vypršal. Znova otvor párovanie na Note.", "Najprv spáruj Note alebo pripoj spárovaný Note cez USB.", "Note nepotvrdil zmenu hesla. Nechaj ho prebudený a skús to znova.", "Pre heslo použi 8 až 48 tlačiteľných znakov ASCII.", "Zadaj nové heslo dvakrát.", "Zadaj heslo pre Note.", "Heslo pre Note sa nepodarilo uložiť.", "Úložisko hesla na Note sa nepodarilo otvoriť.", "Zariadenie alebo jeho certifikát Bridge sa nepodarilo uložiť.", "Identifikátor zariadenia už existuje alebo je obsadených všetkých päť miest.", "Ochranu heslom sa nepodarilo uložiť.", "Poradie bezdrôtových pripojení sa nepodarilo uložiť.", "Nastavenia bezdrôtových pripojení sa nepodarilo uložiť.", "Kôš na Note sa nepodarilo načítať.", "Pred zmenou nastavení tohto zariadenia obnov stránku Note.", "Obnov stránku nastavení Note.", "Bridge sa nepodarilo odstrániť.", "Profil siete Wi-Fi sa nepodarilo odstrániť.", "Odpoveď s nastaveniami Note prekročila maximálnu veľkosť.", "Požiadavku na nastavenia Note sa nepodarilo odoslať.", "Note neodpovedal včas. Pred ďalším pokusom obnov jeho nastavenia.", "Na Note sa nezobrazila výzva na potvrdenie reštartu.", "Nahrávku sa nepodarilo obnoviť.", "Dobu uchovania sa nepodarilo uložiť. Zadaj 1 až 3650 dní.", "Prihlásenie sa nepodarilo spustiť.", "Note práve spracúva inú požiadavku na nastavenia.", "Zoznam nastavení Note sa nepodarilo načítať.", "Zoznam nastavení Note je príliš veľký.", "Note zamietol požiadavku na zmenu alebo čítanie nastavení.", "Nastavenia Note sú dočasne nedostupné.", "Nastav heslo pre Note cez spárované pripojenie USB.", "Nastav heslo pre Note cez USB.", "Čas do uspania sa nepodarilo uložiť.", "Čas synchronizácie sa nepodarilo uložiť.", "Zadaj presný názov existujúceho zoznamu v Google Tasks.", "Prebieha prenos údajov z Note. Skús to o chvíľu.", "Položka v koši sa zmenila. Obnov obsah koša.", "Neznáma operácia v nastaveniach.", "Neznáma stránka nastavení.", "Nepodporovaná operácia v nastaveniach Note.", "Požadované nastavenie Note je neplatné alebo nepodporované.", "Nepodporovaná operácia s košom.", "Pripojenie USB sa zmenilo. Pripoj Note znova a obnov jeho nastavenia.", "Pripoj Note cez USB a otvor na ňom ponuku párovania.", "Ak chceš zmeniť heslo, pripoj Note cez USB.", "Na zmenu ochrany heslom pripoj spárovaný Note cez USB.", "Pred potvrdením zhody počkaj na zobrazenie kódu Bluetooth.", "Prebuď spárovaný Note a skús to znova, alebo ho pripoj cez USB.", "Miestna služba pripojenia Note sa vypína.", "Profil siete Wi-Fi sa nepodarilo uložiť.", "Windows sa nedokázal pripojiť k Note cez Bluetooth.", "Windows nerozpoznal Note cez Bluetooth.", "Windows neuložil párovanie. Odstráň tento Bridge na Note a skús to znova.", "Windows nedokázal spustiť párovanie s týmto Note.", "Odstráň tento Note v nastaveniach Bluetooth vo Windows a skús to znova, alebo ho spáruj cez USB.", "Prihlásenie je dostupné cez bezdrôtové pripojenie.", "Termíny", "Stredné", "Záložná adresa IPv4", " Prvá dotknutá poznámka: č. {id}.", "Trvanie sa zmeria pri prvej kontrole.", "5 hodín (inak týždenný limit)", "Hmla", "Postupuj podľa pokynov na displeji Note.", "O dva mesiace", "Vľavo na domovskej obrazovke je predpoveď s dnešnou najnižšou a najvyššou teplotou. Vpravo je Mesiac. Pri splne je kruh prázdny, pri nove čierny. Biela označuje osvetlenú časť.", "Prihlásenie do Google Tasks: {state}.", "Skryť heslo", "Krajina pre sviatky", "Domov", "Minúty nečinnosti", "Doručené", "Interná RAM", "Bridge nevrátil platný porovnávací kód.", "Prázdne pole zapne automatické vyhľadávanie. Pre starší alebo jediný Wi-Fi Bridge zadaj jeho súkromnú adresu IPv4. V prípade potreby pridaj port, napríklad 192.168.1.31:8443.", "Ak chceš zachovať uložené heslo siete, nechaj pole prázdne.", "Jazyk rozhrania", "Posledná kontrola: ", "Iba ručne", "Na ručnú synchronizáciu stlač na domovskej obrazovke trikrát horné tlačidlo.", "metadáta", "Presunúť všetko do koša", "Presunúť všetky nahrávky do koša", "Presunie všetky nahrávky, ich prepisy a súvisiace spomienky na Note do koša.", "Posunúť nadol", "Posunúť nahor", "Presunuté {date}", "Nastavenia · {name}", "Horným tlačidlom prechádzaš zapnuté obrazovky nahor. Dolné tlačidlo ťa z ktorejkoľvek obrazovky vráti domov.", "Názov siete (SSID)", "Sieť je odstránená.", "Sieť je uložená.", "Nové heslo", "Budúci mesiac", "Bez zistených problémov.", "Žiadne uložené siete.", "Žiadne spárované zariadenia.", "Note je zamknutý", "Heslo pre Note", "Nastavenia Note", "Note je nedostupný.", "Hneď po prebudení", "V koši je jedna nahrávka.", "Poradie Bridge je uložené.", "Zamračené", "Obrazovky sú uložené.", "Zariadenie je spárované.", "Spárovať cez Bluetooth", "Krátko stlač obe tlačidlá na Note. Potom porovnaj kódy.", "Žiadosť o zrušenie párovania je odoslaná.", "Párovanie je zrušené.", "Párovanie zlyhalo.", "Spárovať Note", "Párovanie je odstránené.", "Bridge nespustil párovanie.", "Čas na párovanie vypršal.", "Spárovať cez USB", "Spárované zariadenia", "Párovanie cez Bluetooth je zapnuté na 90 sekúnd.", "Polooblačno", "Heslo", "Zariadenie alebo pripojenie sa zmenilo. Zadaj heslo znova.", "Heslo pre Note je uložené.", "Natrvalo odstrániť", "Uprednostnené bezdrôtové pripojenie", "Posledná kontrola úložiska sa nedokončila. Novú kontrolu treba znova potvrdiť.", "USB má vždy prednosť. Toto nastavenie platí pre bezdrôtovú synchronizáciu nahrávok.", "Poradie synchronizácie je uložené.", "Spracuje prepisy pre nastavené ciele. Miestne prepisy sa ukladajú na Note.", "Spracovať prepisy", "Potvrdenie už nie je aktívne. Skontroluj Note.", "Ochrana heslom je vypnutá.", "Ochrana heslom je uložená.", "Platí pre Web Companion a nastavenia cez Bluetooth.", "Vypnutím používaného pripojenia sa spojenie ukončí. Cez USB ho môžeš znova zapnúť.", "Dážď", "Mrholenie, mrznúci dážď a prehánky majú rovnaký symbol ako dážď. Ak chýba dnešná predpoveď, symbol aj teploty ostanú prázdne.", "Načítavam nastavenia…", "Načítavam kôš…", " Počet obnovených indexov: {count}.", "Note je nedostupný. Znova ho pripoj a skontroluj stav.", "Synchronizácia nahrávok", "Obnoviť", " Aktuálne nastavenia načítaš cez Obnoviť.", "Odstrániť", "Odstrániť sieť Wi-Fi?", "Odstrániť spárované zariadenie?", "Odstrániť?", "Zopakuj nové heslo", "Zistené problémy: {issues}.", "Vyžadovať heslo", "potrebné", "Reštartovať", "Reštartovať a skontrolovať úložisko", "Reštart bol na Note zrušený.", "Reštart bol na Note potvrdený.", "Reštart Note", "Čas vypršal. Note sa nereštartoval.", "Do 30 sekúnd od zobrazenia výzvy potvrď alebo zruš reštart na displeji Note.", "Na Note sa nezobrazilo potvrdenie reštartu.", "Obnoviť", "Nahrávka je obnovená.", "Uchovanie (dni)", "Doba uchovania v koši je uložená.", "Odosiela uložené prepisy do Google Tasks. Miestny prepis a archív fungujú samostatne.", "Spusti", "Uložiť adresu", "Uložiť nastavenia Bridge", "Nastavenie sa nepodarilo uložiť.", "Uložiť sieť", "Uložiť nastavenia Note", "Uložiť poradie", "Uložiť obrazovky", "Uložiť heslo", "Uložiť poradie", "Uložiť parametre spracovania", "Uložiť ochranu", "Uložiť dobu uchovania", "Uložiť čas", "Uložiť čas synchronizácie", "Uložiť bezdrôtové pripojenia", "Ukladám…", "SD karta", "Nastavenia sa nepodarilo načítať. Obnov stránku.", "Nastavenia Note sú uložené.", "Heslo pre Note nastav cez spárované USB pripojenie.", "Zobraziť viac", "Zobraziť heslo", "Prihlásiť sa", "Prihlásiť sa do Note", "Odhlásiť sa", "Prihlásenie prebehlo úspešne.", "Odhlásenie prebehlo úspešne.", "Prihlasujem…", "Predvolený čas uspania je obnovený.", "Čas uspania je uložený.", "Čas do uspania", "Slovensko", "Sneženie", "Sila hesla", "Odhad ignoruje veľkosť písmen a okrajové medzery. Podporované heslo možno uložiť pri každom hodnotení.", "Silné", "Silné heslo má aspoň 16 znakov a aspoň 8 rôznych znakov a prešlo kontrolou slabého hesla. Ostatné heslá majú strednú silu.", "Poradie pripojení pri synchronizácii", "fronta synchronizácie", "Úlohy", "Búrka", "Čas do uspania na domovskej obrazovke aj vo Web Companion je {minutes} min.", "Predvolene 1 minúta na domovskej obrazovke, najviac 3 minúty pri čakajúcej práci a 5 minút vo Web Companion.", "Čas synchronizácie je uložený.", "O doručovaní prepisov", "O spracovaní prepisov", "Kôš", "Kôš sa nepodarilo načítať. Vyber Obnoviť a skús to znova.", "Kôš je prázdny. Aktuálny stav načítaš cez Obnoviť.", " Na načítanie koša vyber Obnoviť.", "Počet nahrávok v koši: {count}.", "Na potvrdenie napíš EMPTY TRASH", "Na potvrdenie napíš MOVE ALL", "Služba nastavení vrátila neočakávanú odpoveď.", "Zmeny pre {name} nie sú uložené. Vyber Uložiť.", "Posunúť {name} nahor", "Na zmenu tejto siete zadaj heslo.", "Teraz {now} % · maximum od reštartu {peak} %", "Čaká na doručenie", "Čaká na prepis", "Slabé", "Slabé heslo má menej než 10 znakov alebo menej než 4 rôzne znaky, opakuje blok do 5 znakov alebo obsahuje niektorý vzor: 123456, abcdef, qwerty, password, heslo.", "Symboly počasia", "Vysvetlivky k symbolom počasia", "Miesto pre predpoveď počasia", "Týždenný", "Najprv Wi-Fi", "Siete Wi-Fi", "Bezdrôtové pripojenia", "Bezdrôtové pripojenia sú uložené.", "Pripojenia sú uložené. Bezdrôtové pripojenie znova zapneš cez USB.", "Po poslednej obrazovke prejsť domov"],
+  ["About the fallback Bridge address", "About sync priority", "How password strength is estimated", "About recording sync", "Bridge address saved.", "After recording", "Archive recordings", "Estimated {minutes} min based on the previous check. Repairs can take longer.", "The storage check may take a long time. Recording is unavailable until it finishes.", "{count} cataloged notes. {timing} Recording is unavailable during the storage check.", "Storage check status unavailable.", "Automatic sync", "Back to {name}", "Battery", "Before sleep (default)", "Always on bottom", "Bridge name", "The Note tries the last working Bridge first, then this order.", "Bridge processing parameters saved.", "Bridge settings saved.", "Bluetooth first", "To connect over Bluetooth, briefly press both buttons on the Note, then select Refresh.", "Personal Google Calendar ID", " Calendar sign-in {state}.", "Cancel", "catalog", "Check Codex sign-in", "Check incomplete. ", " Check the remaining recordings in Trash.", "Wake the Note and check its USB connection.", "{count} notes. ", "Checking Codex sign-in…", "Clear", "Codes match", "Codex limit on Home", "for note recognition and sorting.", "Codex CLI is signed in with ChatGPT.", "configured", "Confirm only if this code matches the code on the Note.", "Confirm on the Note if prompted.", "Connect the Note with a data cable and follow the confirmation on its display.", "Connect the Note and select Refresh to manage its Wi-Fi networks.", "Connect or pair the Note to continue.", "Connected", "Connected via {transport}", "Current month", "Current password", "Czechia", "Default", "Default Google Tasks list", "Trashed recordings, transcripts and associated memories will be permanently deleted from this Note.", "Deliver transcripts", "Name", "Note disconnected", "Display pages", "Move {name} down", "Edit", "Trash emptied.", "No recordings in Trash.", "Trash could not be emptied.", "Trash did not finish emptying. Select Refresh to see what remains.", "Empty Trash?", "Empty Trash…", "Emptying Trash…", "Enable Bluetooth", "Enable Bluetooth pairing", "Enable Wi-Fi", "Authenticate the Note connection first.", "The paired Note could not be reached or authenticated.", "Bluetooth Numeric Comparison or enrollment could not finish. Try again or use USB.", "The Note did not answer the Bluetooth pairing request.", "The Bluetooth pairing request is too large.", "Bluetooth pairing requires the Windows Bridge Bluetooth runtime.", "Bluetooth settings transfer failed. Wake the Note and try again.", "Connect the paired Note by USB. Bluetooth Bridge is unavailable.", "Enter a Bridge name.", "Enter a Bridge name of up to 24 bytes.", "Invalid or unsaved Bridge order.", "A valid Bridge port is required.", "Enter a calendar ID or use primary for your personal calendar.", "Certificate must use PEM text.", "Unexpected certificate offset.", "The Note rejected the Bridge HTTPS certificate.", "Certificate upload is unavailable.", "Could not store certificate chunk.", "Choose USB or Bluetooth for pairing.", "Select a Bridge processing mode.", "Codex CLI is unavailable or signed out. Run codex login, then check again.", "Type EMPTY TRASH to permanently delete trashed recordings.", "Confirm or cancel the code.", "Connect Google Tasks and enter one existing list name.", "Could not create a pairing ticket.", "Finish the current activity or confirmation first.", "Could not save the Note settings.", "Pairing request expired.", "Could not empty Trash. Refresh to see what remains.", "Enrollment requires the current physical USB or approved Bluetooth connection.", "The Note did not answer. Check that its firmware supports browser settings.", "Incorrect password.", "The Note returned an invalid storage check report.", "The paired Bridge HTTPS certificate is invalid.", "Invalid Bridge order.", "Invalid certificate chunk.", "Invalid certificate ending.", "Invalid Codex limit selection.", "Invalid Note settings request.", "Invalid display page settings.", "A Note settings field has an invalid value.", "Select a supported holiday country.", "The local Bridge identity file is invalid.", "Expected a local settings object.", "Invalid settings page.", "Invalid page index.", "The Note settings page list is invalid.", "The Note returned an invalid pairing receipt.", "The Note returned an invalid pairing ticket.", "The local Bridge pairing file is invalid.", "Choose whether a password is required.", "Invalid peer id, name or Bridge address.", "Enter a private IPv4 address with an optional port, or leave the field empty.", "Invalid Bridge processing mode.", "Invalid settings request.", "Invalid settings request signature.", "Choose a supported restart.", "The Note returned an invalid sign-in session.", "The Note returned an invalid settings reply.", "Enter a timeout from 1 to 99 minutes or use Default.", "Choose a supported sync timing.", "Invalid Trash entry index.", "The Note returned an invalid Trash reply.", "Wait before trying again.", "Missing settings request header.", "Connect only one Note by USB for settings.", "Open Note settings from Local Dictation.", "Open the address shown on the Note.", "Could not save the display pages.", "Finish the current Note pairing before starting another.", "Pairing cancelled or expired.", "Bluetooth Numeric Comparison was not confirmed on both devices.", "Pairing could not finish. Reopen pairing on the Note and try again.", "The Note did not finish pairing.", "A pairing request is already pending.", "The Note rejected pairing. Open its pairing menu and try again.", "This pairing request has expired.", "The current Note transfer is busy. Try pairing again shortly.", "Pairing timed out. Open pairing on the Note again.", "Pair a Note first or connect the paired Note by USB.", "The Note did not confirm the password change. Keep the Note awake and try again.", "Use 8 to 48 printable ASCII characters for the password.", "Enter the new password twice.", "Enter the Note password.", "Could not save the Note password.", "Could not open Note password storage.", "Unable to save the peer or its Bridge certificate.", "Peer id already exists or all five slots are in use.", "Could not save password protection.", "Could not save wireless sync priority.", "Could not save the radio settings.", "Could not read the Note's Trash.", "Refresh Note settings before changing this device.", "Refresh the Note settings page.", "Bridge was not removed.", "Wi-Fi profile was not removed.", "The Note settings reply exceeded its size limit.", "The Note settings request could not be sent.", "The Note did not finish in time. Refresh its settings before retrying.", "The Note did not open a restart confirmation.", "The recording could not be restored.", "Could not save Trash retention. Choose 1 to 3650 days.", "Could not open a sign-in session.", "The current Note settings request is busy.", "The Note settings list could not be read.", "The Note settings list is too large.", "The Note rejected the settings request.", "Note settings are temporarily unavailable.", "Set the Note password from a paired USB connection.", "Set the Note password over USB.", "Could not save the sleep timeout.", "Could not save the sync timing.", "Enter the exact name of an existing Google Tasks list.", "The current Note transfer is busy. Try again shortly.", "This Trash entry has changed. Refresh Trash.", "Unknown settings operation.", "Unknown settings page.", "Unsupported Note settings operation.", "The requested Note setting is invalid or unsupported.", "Unsupported Trash operation.", "The USB connection changed. Reconnect the Note and refresh its settings.", "Connect the Note by USB and open its pairing menu.", "Connect the Note by USB to change its password.", "Connect the paired Note by USB to change password protection.", "Wait for the Bluetooth code before confirming its match.", "Wake the paired Note and retry, or connect it by USB.", "The local Note watcher is stopping.", "Could not save this Wi-Fi profile.", "Windows could not open the Bluetooth Note.", "Windows could not identify the Bluetooth Note.", "Windows could not save the pairing. Remove this Bridge on the Note and retry.", "Windows could not start pairing with this Note.", "Remove this exact Note in Windows Bluetooth settings and retry, or pair over USB.", "Sign-in is available on a wireless connection.", "Events", "Fair", "Fallback IPv4 address", " First affected note: #{id}.", "The first check will measure its duration.", "5 hours (weekly fallback)", "Fog", "Follow the confirmation shown on the Note.", "Month after next", "The forecast appears on the left of Home beside today's low and high. The Moon is on the right. A full Moon is an empty circle and a new Moon is solid black. White shows the illuminated part.", "Google Tasks sign-in {state}.", "Hide password", "Holiday country", "Home", "Idle minutes", "Inbox", "Internal RAM", "The Bridge did not return a valid comparison code.", "Leave blank to use automatic discovery. Enter the private IPv4 address of the legacy or sole Wi-Fi Bridge. Include a port if needed, for example 192.168.1.31:8443.", "Leave the password blank when editing a network to keep its saved password.", "Interface language", "Last check: ", "Manual only", "To sync manually, tap the upper button three times on Home.", "metadata", "Move all to Trash", "Move all recordings to Trash", "Move all recordings, their transcripts and associated memories to Trash on the Note.", "Move down", "Move up", "Moved {date}", "{name} settings", "Tap the upper button to move up through enabled pages. Tap the lower button to return to Home from any display page.", "Network name (SSID)", "Network removed.", "Network saved.", "New password", "Next month", "No issues found.", "No saved networks.", "No paired devices.", "Note locked", "Note password", "Note settings", "Could not reach Note.", "Immediately on wake", "1 recording in Trash.", "Bridge order saved.", "Overcast", "Display pages saved.", "Pairing added.", "Pair over Bluetooth", "Briefly press both buttons on the Note to enable Bluetooth, then compare the codes.", "Pairing cancellation requested.", "Pairing cancelled.", "Pairing failed.", "Pair Note", "Pairing removed.", "The Bridge did not start pairing.", "Pairing timed out.", "Pair over USB", "Paired devices", "Bluetooth pairing is enabled for 90 seconds.", "Partly cloudy", "Password", "The Note or its connection changed. Enter the password again.", "Note password saved.", "Permanently delete", "Preferred wireless connection", "The previous storage check did not finish. Confirm a new check to run it again.", "USB has first priority. This setting controls wireless recording sync.", "Sync priority saved.", "Process transcripts for configured destinations. Local transcripts are saved on the Note.", "Process transcripts", "Confirmation is no longer active. Check the Note.", "Password protection is off.", "Password protection saved.", "Applies to Web Companion and Bluetooth settings.", "Turning off the current connection closes it. USB can turn either radio back on.", "Rain", "Drizzle, freezing rain and rain showers use Rain. Without a forecast for today, the weather icon and temperatures are blank.", "Reading settings…", "Reading Trash…", " Rebuilt {count} derived indexes.", "Note unavailable. Reconnect to check its status.", "Recording sync", "Refresh", " Use Refresh to read the current settings.", "Remove", "Remove Wi-Fi network?", "Remove paired device?", "Remove?", "Repeat new password", "Reported {issues} issues.", "Require password", "required", "Restart", "Restart and check storage", "Restart cancelled on the Note.", "Restart confirmed on the Note.", "Restart Note", "Confirmation expired. The Note did not restart.", "Confirm or cancel on the Note display within 30 seconds of the prompt appearing.", "The Note did not open the restart confirmation.", "Restore", "Recording restored.", "Retention (days)", "Trash retention saved.", "Route saved transcripts to Google Tasks. Local transcription and the archive work independently.", "Run", "Save address", "Save Bridge settings", "The setting could not be saved.", "Save network", "Save Note settings", "Save order", "Save display pages", "Save password", "Save priority", "Save processing parameters", "Save protection", "Save retention", "Save timeout", "Save sync timing", "Save wireless connections", "Saving…", "SD card", "Could not read settings. Refresh the page.", "Note settings saved.", "Set the Note password over a paired USB connection.", "Show more", "Show password", "Sign in", "Sign in to Note", "Sign out", "Signed in.", "Signed out.", "Signing in…", "Default sleep timeout restored.", "Sleep timeout saved.", "Sleep timeout", "Slovakia", "Snow", "Strength", "The estimate ignores case and surrounding spaces. Save accepts supported passwords at every rating.", "Strong", "Strong: at least 16 characters and 8 different characters after the weak checks. Fair: the remaining passwords.", "Sync connection priority", "sync queue", "Tasks", "Thunderstorm", "Current timeout: {minutes} min on Home and in Web Companion.", "Default: 1 min on Home, up to 3 min with queued work, and 5 min in Web Companion.", "Sync timing saved.", "About transcript delivery", "About transcript processing", "Trash", "Could not read Trash. Select Refresh to retry.", "Trash emptied. Select Refresh to read its current state.", " Select Refresh to read Trash.", "{count} recordings in Trash.", "Type EMPTY TRASH to confirm", "Type MOVE ALL to confirm", "The settings service returned an unexpected response.", "Changes are not saved to {name}. Select Save.", "Move {name} up", "Enter the password to update this saved network.", "{now}% current · {peak}% peak since restart", "Waiting for delivery", "Waiting for transcription", "Weak", "Weak: fewer than 10 characters, fewer than 4 different characters, a repeated block up to 5 characters long, or one of these patterns: 123456, abcdef, qwerty, password, heslo.", "Weather icons", "Weather icon legend", "Weather location", "Weekly", "Wi-Fi first", "Wi-Fi networks", "Wireless connections", "Wireless connections saved.", "Wireless connections saved. Reconnect by USB to turn the radio back on.", "Return to Home after the top page"]
+];
+// END generated Note settings translations
+let webLanguage = 1;
+const tr = id => webText[webLanguage][id];
+const webLocale = () => webLanguage === 0 ? 'sk-SK' : 'en-GB';
+const formatWeb = (id, fields) => tr(id).replace(/\{(\w+)\}/g, (_, key) => fields[key]);
+let renderedLanguage;
+
+function applyWebLanguage(code) {
+  const language = code === 'sk' ? 0 : 1;
+  if (renderedLanguage === language) return;
+  renderedLanguage = webLanguage = language;
+  document.documentElement.lang = language === 0 ? 'sk' : 'en';
+  for (const node of document.querySelectorAll('[data-note-text]')) {
+    node.textContent = tr(webId[node.dataset.noteText]);
+  }
+  for (const node of document.querySelectorAll('[data-note-aria]')) {
+    node.ariaLabel = tr(webId[node.dataset.noteAria]);
+  }
+  for (const id of ['access-password', 'wifi-secret', ...newPasswordFields]) {
+    showPassword(id, el(id).type === 'text');
+    showPasswordStrength(id);
+  }
+  for (const id of ['note-password-new', 'wifi-secret']) {
+    el(id + '-strength-help').textContent = passwordStrengthHelp();
+  }
+  for (const node of document.querySelectorAll('[data-note-title]')) {
+    node.title = tr(webId[node.dataset.noteTitle]);
+  }
+}
+
 const el = id => document.getElementById(id);
 const endpoint = '/api/note-settings';
 let csrf = '';
@@ -644,7 +680,7 @@ let busy = false;
 let bridgeOrder = [];
 let displayPages = [];
 const displayPageNames = {
-  T: 'Tasks', E: 'Events', C: 'Current month', N: 'Next month', M: 'Month after next',
+  T: webId.TaskList, E: webId.EventList, C: webId.CurrentMonth, N: webId.NextMonth, M: webId.FollowingMonth,
 };
 let savedNetworks = [];
 let keepsWifiPassword = false;
@@ -680,7 +716,7 @@ function isDirty(draft) {
 function showDraftNotice(draft) {
   const pending = isDirty(draft);
   const target = draft.onNote ? (savedNoteName || 'Note') : 'Bridge';
-  const message = pending ? 'Changes are not saved to ' + target + '. Select Save.' : '';
+  const message = pending ? formatWeb(webId.Unsaved, {name: target}) : '';
   if (draft.notice.textContent !== message) draft.notice.textContent = message;
   draft.notice.hidden = !pending;
 }
@@ -719,7 +755,7 @@ function showPasswordStrength(id) {
   if (!meter) return;
   const level = passwordStrength(el(id).value);
   meter.dataset.strength = String(level);
-  el(id + '-strength-label').textContent = ['', 'Weak', 'Fair', 'Strong'][level];
+  el(id + '-strength-label').textContent = ['', tr(webId.Weak), tr(webId.Fair), tr(webId.Strong)][level];
 }
 
 function showPasswordMatch() {
@@ -731,7 +767,7 @@ function showPasswordMatch() {
 function showPassword(id, visible) {
   el(id).type = visible ? 'text' : 'password';
   const eye = el(id + '-eye');
-  const caption = visible ? 'Hide password' : 'Show password';
+  const caption = visible ? tr(webId.HidePassword) : tr(webId.ShowPassword);
   eye.ariaPressed = String(visible);
   eye.ariaLabel = eye.title = caption;
 }
@@ -750,6 +786,24 @@ function status(message, error = false) {
   el('status').dataset.error = String(error);
 }
 
+function initialPageLanguage() {
+  try {
+    const saved = window.localStorage.getItem('note.settings.language');
+    if (saved === 'sk' || saved === 'en') return saved;
+  } catch { /* Storage can be disabled in a private browser. */ }
+  return typeof navigator !== 'undefined' && /^sk(?:-|$)/i.test(navigator.language) ? 'sk' : 'en';
+}
+
+function responseMessage(result, fallback) {
+  const key = result.errorCode;
+  if (typeof key === 'string' && key.startsWith('Err') && Object.hasOwn(webId, key)) return tr(webId[key]);
+  if (webLanguage === 1 && typeof result.error === 'string' && result.error) return result.error;
+  if (result.access === 'locked') return tr(webId.ErrPasswordRequired);
+  if (result.access === 'setup') return tr(webId.ErrSetupPasswordUsb);
+  if (fallback === webId.ConnectOrPair && result.error) return tr(webId.SettingsReadFailed);
+  return tr(fallback);
+}
+
 async function request(op, fields) {
   const headers = { Accept: 'application/json', 'X-Pala-Settings': '1' };
   if (noteSession) headers['X-Pala-Note-Session'] = noteSession;
@@ -760,11 +814,21 @@ async function request(op, fields) {
     options.method = 'POST';
     options.body = JSON.stringify({ op, ...fields });
   }
-  const response = await fetch(endpoint, options);
+  let response;
+  try { response = await fetch(endpoint, options); }
+  catch { throw new Error(tr(webId.NoteUnreachable)); }
   if (!(response.headers.get('Content-Type') || '').includes('application/json')) {
-    throw new Error('The settings service returned an unexpected response.');
+    throw new Error(tr(webId.UnexpectedResponse));
   }
-  const result = await response.json();
+  let result;
+  try { result = await response.json(); }
+  catch { throw new Error(tr(webId.UnexpectedResponse)); }
+  if (!result || typeof result !== 'object') throw new Error(tr(webId.UnexpectedResponse));
+  const code = result.device?.language || result.language;
+  if (typeof code === 'string') {
+    applyWebLanguage(code);
+    try { window.localStorage.setItem('note.settings.language', webLanguage === 0 ? 'sk' : 'en'); } catch {}
+  }
   if (typeof result.csrf === 'string') csrf = result.csrf;
   if (op === 'auth.login' && result.ok) noteSession = result.session;
   if (result.ok && (op === 'auth.logout' || op === 'auth.save')) {
@@ -777,7 +841,7 @@ async function request(op, fields) {
     if (op) show(result);
   }
   if (op && (!response.ok || !result.ok)) {
-    throw new Error(result.error || 'The setting could not be saved.');
+    throw new Error(responseMessage(result, webId.SaveFailed));
   }
   return result;
 }
@@ -826,8 +890,8 @@ function drawBridgeOrder() {
       drawBridgeOrder();
     };
     const controls = [];
-    if (index > 0) controls.push(button('Move up', () => move(-1)));
-    if (index + 1 < bridgeOrder.length) controls.push(button('Move down', () => move(1)));
+    if (index > 0) controls.push(button(tr(webId.MoveUp), () => move(-1)));
+    if (index + 1 < bridgeOrder.length) controls.push(button(tr(webId.MoveDown), () => move(1)));
     row(list, peer.name, controls);
   });
 }
@@ -839,7 +903,7 @@ function drawDisplayPages() {
   for (let index = displayPages.length - 1; index >= 0; index--) {
     const page = displayPages[index];
     const id = page.toUpperCase();
-    const name = displayPageNames[id];
+    const name = tr(displayPageNames[id]);
     const label = document.createElement('label');
     label.className = 'page-toggle';
     const toggle = document.createElement('input');
@@ -859,15 +923,15 @@ function drawDisplayPages() {
     };
     const controls = [];
     if (index > 0) {
-      const down = button('Move down', () => move(-1));
+      const down = button(tr(webId.MoveDown), () => move(-1));
       down.className = 'page-down';
-      down.ariaLabel = 'Move ' + name + ' down';
+      down.ariaLabel = formatWeb(webId.DownNamed, {name});
       controls.push(down);
     }
     if (index + 1 < displayPages.length) {
-      const up = button('Move up', () => move(1));
+      const up = button(tr(webId.MoveUp), () => move(1));
       up.className = 'page-up';
-      up.ariaLabel = 'Move ' + name + ' up';
+      up.ariaLabel = formatWeb(webId.UpNamed, {name});
       controls.push(up);
     }
     row(list, label, controls);
@@ -878,7 +942,7 @@ function showNoteHealth(device) {
   const percent = value => Number.isInteger(value) && value >= 0 && value <= 100;
   const usageText = reading => Array.isArray(reading) && reading.length === 2 &&
     reading.every(percent) && reading[0] <= reading[1]
-    ? reading[0] + '% current · ' + reading[1] + '% peak since restart' : '';
+    ? formatWeb(webId.Usage, {now: reading[0], peak: reading[1]}) : '';
   const battery = device && percent(device.batteryPercent) ? device.batteryPercent + '%' : '';
   const ram = device ? usageText(device.ramUsage) : '';
   const psram = device ? usageText(device.psramUsage) : '';
@@ -899,6 +963,7 @@ function showNoteHealth(device) {
 function show(data) {
   const caps = data.capabilities || {};
   const attached = Boolean(data.ok && data.device);
+  if (attached) applyWebLanguage(data.device.language);
   const recorder = attached && data.device.recorderFirst === true;
   el('recorder-archive').hidden = !recorder || caps.devicePortal !== true;
   el('restart-audit').hidden = recorder;
@@ -913,9 +978,9 @@ function show(data) {
   el('settings-content').hidden = locked;
   el('refresh').hidden = locked;
   if (locked) {
-    document.title = 'Note settings';
-    el('settings-title').textContent = 'Note settings';
-    el('connection').textContent = 'Note locked';
+    document.title = tr(webId.NoteSettings);
+    el('settings-title').textContent = tr(webId.NoteSettings);
+    el('connection').textContent = tr(webId.NoteLocked);
     el('viewer').hidden = true;
     clearPasswords('access-password', 'wifi-secret', ...newPasswordFields);
     el('wifi-name').value = '';
@@ -958,12 +1023,12 @@ function show(data) {
     savedTransport = data.transport;
     savedNoteName = name;
   }
-  const title = name ? name + ' settings' : 'Note settings';
+  const title = name ? formatWeb(webId.NamedSettings, {name}) : tr(webId.NoteSettings);
   document.title = title;
   el('settings-title').textContent = title;
-  el('viewer').textContent = 'Back to ' + (name || 'Note');
-  el('connection').textContent = 'Note disconnected';
-  if (attached) el('connection').textContent = data.transport ? 'Connected via ' + data.transport : 'Connected';
+  el('viewer').textContent = formatWeb(webId.BackToNote, {name: name || 'Note'});
+  el('connection').textContent = tr(webId.Disconnected);
+  if (attached) el('connection').textContent = data.transport ? formatWeb(webId.ConnectedVia, {transport: data.transport}) : tr(webId.Connected);
   el('note').hidden = !attached;
   showNoteHealth(attached ? data.device : null);
   el('restart-note').hidden = !attached || data.device.r !== 1;
@@ -1005,8 +1070,8 @@ function show(data) {
   if (hasSleepTimeout) {
     showFormValues('sleep.save', () => { el('sleep-minutes').value = sleepMinutes ? String(sleepMinutes) : ''; });
     el('sleep-status').textContent = sleepMinutes
-      ? 'Current timeout: ' + sleepMinutes + ' min on Home and in Web Companion.'
-      : 'Default: 1 min on Home, up to 3 min with queued work, and 5 min in Web Companion.';
+      ? formatWeb(webId.TimeoutCurrent, {minutes: sleepMinutes})
+      : tr(webId.TimeoutDefault);
   }
   savedNetworks = wifi.map(network => network.ssid);
   keepsWifiPassword = wifiAvailable && data.device.keepsWifiPassword === true;
@@ -1031,8 +1096,8 @@ function show(data) {
   el('pair-usb').hidden = caps.pairUsb === false;
   el('pair-ble').hidden = caps.pairBle === false || bluetoothEnabled === false;
   el('pair-help').hidden = !canPair;
-  el('pair-help').textContent = attached ? 'Follow the confirmation shown on the Note.'
-    : 'To connect over Bluetooth, briefly press both buttons on the Note, then select Refresh.';
+  el('pair-help').textContent = attached ? tr(webId.FollowNotePrompt)
+    : tr(webId.BtRefresh);
   el('peer-empty').hidden = !canManagePeers || peers.length > 0;
   el('wifi-empty').hidden = !wifiAvailable || wifi.length > 0;
   el('note-codex-limit-row').hidden = !attached || typeof data.device.weeklyCodexLimit !== 'boolean';
@@ -1043,29 +1108,29 @@ function show(data) {
   });
   el('wifi-list').replaceChildren();
   wifi.forEach(({ ssid }) => row(el('wifi-list'), ssid, [
-    button('Edit', () => {
+    button(tr(webId.Edit), () => {
       el('wifi-name').value = ssid;
       clearPasswords('wifi-secret');
       acceptDraft('wifi.save');
       el('wifi-secret').focus();
     }),
-    button('Remove', () => confirmRemoval('Remove Wi-Fi network?', ssid,
-      () => save('wifi.remove', { ssid }, 'Network removed.')), true)
+    button(tr(webId.Remove), () => confirmRemoval(tr(webId.RemoveNetwork), ssid,
+      () => save('wifi.remove', { ssid }, tr(webId.NetworkRemoved))), true)
   ]));
   el('peer-list').replaceChildren();
   if (canManagePeers) peers.forEach(({ id, name }) => row(el('peer-list'), name, [
-    button('Remove', () => confirmRemoval('Remove paired device?', name,
-      () => save('peers.remove', { id }, 'Pairing removed.')), true)
+    button(tr(webId.Remove), () => confirmRemoval(tr(webId.RemovePeer), name,
+      () => save('peers.remove', { id }, tr(webId.PairRemoved))), true)
   ]));
   const bridge = data.bridge;
   const processing = bridge?.processing;
   el('bridge-processing-form').hidden = !processing;
   if (processing) {
-    el('processing-label').textContent = recorder ? 'Deliver transcripts' : 'Process transcripts';
-    el('processing-help').ariaLabel = recorder ? 'About transcript delivery' : 'About transcript processing';
+    el('processing-label').textContent = recorder ? tr(webId.DeliverTranscripts) : tr(webId.ProcessTranscripts);
+    el('processing-help').ariaLabel = recorder ? tr(webId.TranscriptDeliveryInfo) : tr(webId.TranscriptProcessingInfo);
     el('kubo-processing-hint').textContent = recorder
-      ? 'Route saved transcripts to Google Tasks. Local transcription and the archive work independently.'
-      : 'Process transcripts for configured destinations. Local transcripts are saved on the Note.';
+      ? tr(webId.RoutingHelp)
+      : tr(webId.ProcessHelp);
     el('legacy-processing-fields').hidden = recorder;
     showFormValues('bridge.processing.save', () => {
       el('kubo-processing').checked = processing.mode === 'kubo';
@@ -1073,9 +1138,9 @@ function show(data) {
       el('kubo-task-list').value = processing.taskList || '';
       el('kubo-calendar').value = processing.calendarId || '';
     });
-    el('kubo-google-status').textContent = 'Google Tasks sign-in ' +
-      (processing.tasksLoginConfigured ? 'configured' : 'required') + '.' +
-      (recorder ? '' : ' Calendar sign-in ' + (processing.calendarLoginConfigured ? 'configured' : 'required') + '.');
+    const loginState = active => tr(active ? webId.Configured : webId.Required);
+    el('kubo-google-status').textContent = formatWeb(webId.GoogleSignin, {state: loginState(processing.tasksLoginConfigured)}) +
+      (recorder ? '' : formatWeb(webId.CalendarSignin, {state: loginState(processing.calendarLoginConfigured)}));
   }
   el('bridge-form').hidden = !bridge;
   if (bridge) showFormValues('bridge.save', () => {
@@ -1097,11 +1162,11 @@ function show(data) {
 
 function trashLabel(entry) {
   const parts = ['Note ' + entry.num];
-  if (entry.tag) parts.push(entry.tag);
+  if (entry.tag) parts.push(entry.tag === 'Inbox' ? tr(webId.InboxTag) : entry.tag);
   const captured = entry.capturedUtc ? new Date(entry.capturedUtc) : null;
-  if (captured && Number.isFinite(captured.getTime())) parts.push(captured.toLocaleString());
+  if (captured && Number.isFinite(captured.getTime())) parts.push(captured.toLocaleString(webLocale()));
   const trashed = entry.trashedAt > 0 ? new Date(entry.trashedAt * 1000) : null;
-  if (trashed && Number.isFinite(trashed.getTime())) parts.push('Moved ' + trashed.toLocaleString());
+  if (trashed && Number.isFinite(trashed.getTime())) parts.push(formatWeb(webId.MovedAt, {date: trashed.toLocaleString(webLocale())}));
   return parts.join(' · ');
 }
 
@@ -1124,7 +1189,7 @@ async function appendTrashPage() {
   while (trashIsOpen() && trashIndex < end) {
     const { entry } = await request('trash.entry', { index: trashIndex });
     row(el('trash-list'), trashLabel(entry), [
-      button('Restore', () => changeTrash('trash.restore', { num: entry.num }, 'Recording restored.'))
+      button(tr(webId.Restore), () => changeTrash('trash.restore', { num: entry.num }, tr(webId.Restored)))
     ]);
     trashIndex += 1;
   }
@@ -1138,17 +1203,17 @@ async function readTrash() {
   el('trash-list').replaceChildren();
   el('trash-more').hidden = true;
   el('trash-empty').hidden = true;
-  el('trash-count').textContent = 'Reading Trash…';
+  el('trash-count').textContent = tr(webId.ReadingTrash);
   try {
     const trash = await request('trash.status', {});
     trashCount = trash.count;
     showFormValues('trash.retention', () => { el('trash-days').value = String(trash.days); });
-    el('trash-count').textContent = trashCount === 0 ? 'No recordings in Trash.' :
-      trashCount === 1 ? '1 recording in Trash.' : trashCount + ' recordings in Trash.';
+    el('trash-count').textContent = trashCount === 0 ? tr(webId.EmptyBin) :
+      trashCount === 1 ? tr(webId.OneTrashed) : formatWeb(webId.TrashedCount, {count: trashCount});
     el('trash-empty').hidden = trashCount === 0;
     await appendTrashPage();
   } catch (error) {
-    el('trash-count').textContent = 'Could not read Trash. Select Refresh to retry.';
+    el('trash-count').textContent = tr(webId.TrashReadError);
     throw error;
   }
 }
@@ -1162,7 +1227,7 @@ function changeTrash(op, fields, message) {
       await readTrash();
       status(message);
     } catch {
-      status(message + ' Select Refresh to read Trash.');
+      status(message + tr(webId.TrashRefreshHint));
     }
   });
 }
@@ -1170,25 +1235,25 @@ function changeTrash(op, fields, message) {
 function emptyTrash() {
   return run(async () => {
     const { count } = await request('trash.status', {});
-    status('Emptying Trash…');
+    status(tr(webId.Emptying));
     try {
       for (let batch = 0; batch <= count; batch += 1) {
         const { more } = await request('trash.empty', { confirmation: 'EMPTY TRASH' });
         if (more === false) {
           try {
             await readTrash();
-            status('Trash emptied.');
+            status(tr(webId.Emptied));
           } catch {
-            status('Trash emptied. Select Refresh to read its current state.');
+            status(tr(webId.TrashRefresh));
           }
           return;
         }
         if (more !== true) break;
       }
-      throw new Error('Trash did not finish emptying. Select Refresh to see what remains.');
+      throw new Error(tr(webId.EmptyPartial));
     } catch (error) {
       await readTrash().catch(() => {});
-      throw new Error((error.message || 'Trash could not be emptied.') + ' Check the remaining recordings in Trash.');
+      throw new Error((error.message || tr(webId.EmptyFailed)) + tr(webId.CheckTrash));
     }
   });
 }
@@ -1199,34 +1264,33 @@ async function readStorageAudit() {
     const { storageAudit } = await request('restart.status', {});
     if (!storageAudit) return;
     const { notes, estimateSeconds, state, checked, firstNote, repaired } = storageAudit;
-    const count = new Intl.NumberFormat();
+    const count = new Intl.NumberFormat(webLocale());
     const timing = estimateSeconds
-      ? 'Estimated ' + count.format(Math.ceil(estimateSeconds / 60)) + ' min based on the previous check. Repairs can take longer.'
-      : 'The first check will measure its duration.';
-    el('restart-estimate').textContent = count.format(notes) + ' cataloged notes. ' + timing +
-      ' Recording is unavailable during the storage check.';
+      ? formatWeb(webId.AuditEstimate, {minutes: count.format(Math.ceil(estimateSeconds / 60))})
+      : tr(webId.FirstAudit);
+    el('restart-estimate').textContent = formatWeb(webId.AuditSummary, {count: count.format(notes), timing});
     const incomplete = state === 'incomplete';
     if (incomplete && !Number.isInteger(checked)) {
-      el('restart-status').textContent = 'The previous storage check did not finish. Confirm a new check to run it again.';
+      el('restart-status').textContent = tr(webId.PreviousAuditIncomplete);
     } else if ((incomplete || state === 'complete') && Number.isInteger(checked)) {
       const issues = [
-        ['WAV', storageAudit.wavIssues], ['metadata', storageAudit.metadataIssues],
-        ['catalog', storageAudit.catalogIssues], ['sync queue', storageAudit.queueIssues]
+        ['WAV', storageAudit.wavIssues], [tr(webId.Metadata), storageAudit.metadataIssues],
+        [tr(webId.Catalog), storageAudit.catalogIssues], [tr(webId.SyncQueue), storageAudit.queueIssues]
       ].filter(([, quantity]) => quantity > 0).map(([kind, quantity]) => count.format(quantity) + ' ' + kind);
-      el('restart-status').textContent = (incomplete ? 'Check incomplete. ' : 'Last check: ') + count.format(checked) + ' notes. ' +
-        (issues.length ? 'Reported ' + issues.join(', ') + ' issues.' : 'No issues found.') +
-        (firstNote ? ' First affected note: #' + firstNote + '.' : '') +
-        (repaired ? ' Rebuilt ' + count.format(repaired) + ' derived indexes.' : '');
+      el('restart-status').textContent = (incomplete ? tr(webId.CheckIncomplete) : tr(webId.LastCheck)) + formatWeb(webId.CheckedNotes, {count: count.format(checked)}) +
+        (issues.length ? formatWeb(webId.ReportedIssues, {issues: issues.join(', ')}) : tr(webId.NoIssues)) +
+        (firstNote ? formatWeb(webId.FirstAffected, {id: firstNote}) : '') +
+        (repaired ? formatWeb(webId.RebuiltIndexes, {count: count.format(repaired)}) : '');
     }
   } catch {
-    el('restart-status').textContent = 'Storage check status unavailable.';
+    el('restart-status').textContent = tr(webId.AuditUnavailable);
   }
 }
 
 let displayedRestart = 0;
 async function checkRestartOutcome(ticket) {
   if (displayedRestart !== ticket || el('restart-note').hidden) return;
-  let message = 'Confirmation is no longer active. Check the Note.';
+  let message = tr(webId.PromptInactive);
   try {
     const { confirmation } = await request('restart.status', {});
     if (displayedRestart !== ticket || el('restart-note').hidden) return;
@@ -1235,12 +1299,12 @@ async function checkRestartOutcome(ticket) {
         setTimeout(() => checkRestartOutcome(ticket), 3000);
         return;
       }
-      if (confirmation.state === 'expired') message = 'Confirmation expired. The Note did not restart.';
-      if (confirmation.state === 'cancelled') message = 'Restart cancelled on the Note.';
-      if (confirmation.state === 'confirmed') message = 'Restart confirmed on the Note.';
+      if (confirmation.state === 'expired') message = tr(webId.RestartExpired);
+      if (confirmation.state === 'cancelled') message = tr(webId.RestartCancelled);
+      if (confirmation.state === 'confirmed') message = tr(webId.RestartConfirmed);
     }
   } catch {
-    message = 'Note unavailable. Reconnect to check its status.';
+    message = tr(webId.ReconnectStatus);
   }
   if (displayedRestart === ticket && !el('restart-note').hidden) {
     el('restart-status').textContent = message;
@@ -1251,8 +1315,8 @@ async function checkRestartOutcome(ticket) {
 function requestRestart(mode) {
   return run(async () => {
     const response = await request('restart.request', { mode });
-    if (response.pending !== true) throw new Error('The Note did not open the restart confirmation.');
-    const prompt = 'Confirm or cancel on the Note display within 30 seconds of the prompt appearing.';
+    if (response.pending !== true) throw new Error(tr(webId.RestartPromptMissing));
+    const prompt = tr(webId.RestartPromptHelp);
     displayedRestart = response.ticket || 0;
     if (displayedRestart) setTimeout(() => checkRestartOutcome(response.ticket), 31000);
     el('restart-status').textContent = prompt;
@@ -1284,7 +1348,7 @@ async function run(action) {
     await action();
   } catch (error) {
     if (!passwordAccess) el('refresh').hidden = false;
-    status(error.message || 'Could not reach Note.', true);
+    status(error.message || tr(webId.NoteUnreachable), true);
   } finally {
     busy = false;
     el('display-pages-fields').disabled = false;
@@ -1296,25 +1360,25 @@ async function run(action) {
 
 function refresh() {
   return run(async () => {
-    status('Reading settings…');
+    status(tr(webId.ReadingSettings));
     const data = await request();
     await showSettings(data);
-    status(data.ok ? '' : data.error || 'Connect or pair the Note to continue.', !data.ok);
+    status(data.ok ? '' : responseMessage(data, webId.ConnectOrPair), !data.ok);
   });
 }
 
 function save(op, fields, message, disconnect = false) {
   return run(async () => {
-    status(op === 'auth.login' ? 'Signing in…' : 'Saving…');
+    status(op === 'auth.login' ? tr(webId.SigningIn) : tr(webId.SavingSettings));
     const revision = drafts.get(op)?.revision;
     if (op === 'auth.save' && savedTransport === 'USB') {
       // Renew the page's write permission before sending the password.
       const current = await request();
-      if (!current.ok) throw new Error(current.error || 'Wake the Note and check its USB connection.');
+      if (!current.ok) throw new Error(responseMessage(current, webId.CheckUsb));
       if (!savedTarget || current.targetKey !== savedTarget || current.transport !== 'USB') {
         clearPasswords(...newPasswordFields);
         await showSettings(current);
-        throw new Error('The Note or its connection changed. Enter the password again.');
+        throw new Error(tr(webId.PasswordAgain));
       }
     }
     await request(op, fields);
@@ -1332,7 +1396,7 @@ function save(op, fields, message, disconnect = false) {
       await showSettings(await request());
       status(message);
     } catch {
-      status(message + ' Use Refresh to read the current settings.');
+      status(message + tr(webId.RefreshHint));
     }
   });
 }
@@ -1356,44 +1420,44 @@ function pair(transport) {
     match.hidden = true;
     match.disabled = false;
     prompt.textContent = transport === 'usb'
-      ? 'Connect the Note with a data cable and follow the confirmation on its display.'
-      : 'Briefly press both buttons on the Note to enable Bluetooth, then compare the codes.';
+      ? tr(webId.ConnectCable)
+      : tr(webId.PairButtons);
     dialog.showModal();
     status('');
     try {
       const started = await request('pair.start', { transport });
       ticket = started.ticket;
-      if (typeof ticket !== 'string' || !ticket) throw new Error('The Bridge did not start pairing.');
+      if (typeof ticket !== 'string' || !ticket) throw new Error(tr(webId.PairStartFailed));
       const deadline = Date.now() + 100000;
       while (Date.now() < deadline) {
-        if (cancelled) return status('Pairing cancellation requested.');
+        if (cancelled) return status(tr(webId.PairCancelRequested));
         if (confirmed && !submitted) {
           submitted = true;
           await request('pair.confirm', { ticket, accepted: true });
           code.hidden = true;
           match.hidden = true;
-          prompt.textContent = 'Confirm on the Note if prompted.';
+          prompt.textContent = tr(webId.ConfirmIfPrompted);
         }
         const result = await request('pair.status', { ticket });
         if (result.state === 'paired') {
           completed = true;
           try { await showSettings(await request()); } catch { /* Pairing has already been saved. */ }
-          return status('Pairing added.');
+          return status(tr(webId.PairAdded));
         }
-        if (result.state === 'cancelled') return status('Pairing cancelled.');
-        if (result.state === 'failed') throw new Error(result.error || 'Pairing failed.');
+        if (result.state === 'cancelled') return status(tr(webId.PairCancelled));
+        if (result.state === 'failed') throw new Error(responseMessage(result, webId.PairFailed));
         if (result.state === 'confirm' && !submitted) {
           if (typeof result.code !== 'string' || !/^\d{6}$/.test(result.code)) {
-            throw new Error('The Bridge did not return a valid comparison code.');
+            throw new Error(tr(webId.InvalidCode));
           }
-          prompt.textContent = 'Confirm only if this code matches the code on the Note.';
+          prompt.textContent = tr(webId.ConfirmCode);
           code.textContent = result.code;
           code.hidden = false;
           match.hidden = false;
         }
         await new Promise(resolve => setTimeout(resolve, 600));
       }
-      throw new Error('Pairing timed out.');
+      throw new Error(tr(webId.PairTimeout));
     } finally {
       dialog.close();
       if (ticket && !completed) {
@@ -1411,14 +1475,14 @@ el('display-pages-form').addEventListener('submit', event => {
   if (!el('display-pages').hidden) {
     const fields = { pages: displayPages.join('') };
     if (!el('page-wrap-field').hidden) fields.wrap = el('page-wrap').checked;
-    save('pages.save', fields, 'Display pages saved.');
+    save('pages.save', fields, tr(webId.PagesSaved));
   }
 });
 el('wireless-form').addEventListener('submit', event => {
   event.preventDefault();
   const choice = el('wireless-choice').value;
   if (!el('wireless-priority').hidden && ['wifi', 'bluetooth'].includes(choice)) {
-    save('wireless.save', { preferBluetooth: choice === 'bluetooth' }, 'Sync priority saved.');
+    save('wireless.save', { preferBluetooth: choice === 'bluetooth' }, tr(webId.PrioritySaved));
   }
 });
 el('radios-form').addEventListener('submit', event => {
@@ -1429,37 +1493,37 @@ el('radios-form').addEventListener('submit', event => {
   const disconnect = (!wifiEnabled && savedTransport.startsWith('Wi-Fi')) ||
     (!bluetoothEnabled && savedTransport === 'BLE');
   save('radios.save', { wifiEnabled, bluetoothEnabled }, disconnect
-    ? 'Wireless connections saved. Reconnect by USB to turn the radio back on.'
-    : 'Wireless connections saved.', disconnect);
+    ? tr(webId.WirelessSavedReconnect)
+    : tr(webId.WirelessSaved), disconnect);
 });
 el('sync-timing-form').addEventListener('submit', event => {
   event.preventDefault();
   const mode = el('sync-mode').value;
   if (!el('sync-timing').hidden && ['0', '1', '2', '3'].includes(mode)) {
-    save('sync.save', { mode: Number(mode) }, 'Sync timing saved.');
+    save('sync.save', { mode: Number(mode) }, tr(webId.TimingSaved));
   }
 });
 el('sleep-form').addEventListener('submit', event => {
   event.preventDefault();
   const minutes = el('sleep-minutes').valueAsNumber;
   if (!el('sleep-timeout').hidden && Number.isInteger(minutes) && minutes >= 1 && minutes <= 99) {
-    save('sleep.save', { minutes }, 'Sleep timeout saved.');
+    save('sleep.save', { minutes }, tr(webId.SleepSaved));
   }
 });
 el('sleep-default').addEventListener('click', () => {
-  if (!el('sleep-timeout').hidden) save('sleep.save', { minutes: 0 }, 'Default sleep timeout restored.');
+  if (!el('sleep-timeout').hidden) save('sleep.save', { minutes: 0 }, tr(webId.SleepRestored));
 });
 el('access-login-form').addEventListener('submit', event => {
   event.preventDefault();
   if (el('access-login').hidden) return;
   const password = el('access-password').value;
   clearPasswords('access-password');
-  save('auth.login', { password }, 'Signed in.');
+  save('auth.login', { password }, tr(webId.SignedIn));
 });
 el('note-protection-form').addEventListener('submit', event => {
   event.preventDefault();
   if (el('note-protection-form').hidden || savedTransport !== 'USB') return;
-  save('auth.policy', { required: el('note-protection').checked }, 'Password protection saved.');
+  save('auth.policy', { required: el('note-protection').checked }, tr(webId.ProtectionSaved));
 });
 el('note-password-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -1468,32 +1532,32 @@ el('note-password-form').addEventListener('submit', event => {
   const password = el('note-password-new');
   const repeat = el('note-password-repeat');
   const fields = { old: old.value, password: password.value, repeat: repeat.value };
-  save('auth.save', fields, 'Note password saved.');
+  save('auth.save', fields, tr(webId.PasswordSaved));
 });
-el('note-password-logout').addEventListener('click', () => save('auth.logout', {}, 'Signed out.'));
+el('note-password-logout').addEventListener('click', () => save('auth.logout', {}, tr(webId.SignedOut)));
 el('note-form').addEventListener('submit', event => {
   event.preventDefault();
   const fields = { name: el('note-name').value.trim(), language: el('note-language').value };
   if (!el('note-codex-limit-row').hidden) fields.weeklyCodexLimit = el('note-codex-limit').value === 'weekly';
-  save('settings.save', fields, 'Note settings saved.');
+  save('settings.save', fields, webText[fields.language === 'sk' ? 0 : 1][webId.SettingsSaved]);
 });
 el('wifi-form').addEventListener('submit', event => {
   event.preventDefault();
   const ssid = el('wifi-name').value;
   const password = el('wifi-secret').value;
   if (!password && !keepsWifiPassword && savedNetworks.includes(ssid)) {
-    status('Enter the password to update this saved network.', true);
+    status(tr(webId.UpdatePassword), true);
     el('wifi-secret').focus();
     return;
   }
-  save('wifi.save', { ssid, password }, 'Network saved.');
+  save('wifi.save', { ssid, password }, tr(webId.NetworkSaved));
 });
 el('bridge-form').addEventListener('submit', event => {
   event.preventDefault();
   save('bridge.save', {
     name: el('bridge-name').value.trim(), weatherLocation: el('weather-location').value.trim(),
     holidayCountry: el('holiday-country').value
-  }, 'Bridge settings saved.');
+  }, tr(webId.BridgeSaved));
 });
 el('kubo-processing').addEventListener('change', () => {
   el('kubo-processing-fields').hidden = !el('kubo-processing').checked;
@@ -1504,16 +1568,16 @@ el('bridge-processing-form').addEventListener('submit', event => {
     mode: el('kubo-processing').checked ? 'kubo' : 'transcribe',
     taskList: el('kubo-task-list').value.trim(),
     calendarId: el('kubo-calendar').value.trim()
-  }, 'Bridge processing parameters saved.');
+  }, tr(webId.BridgeProcessingSaved));
 });
 el('kubo-check-login').addEventListener('click', () => run(async () => {
-  status('Checking Codex sign-in…');
+  status(tr(webId.CheckingCodex));
   await request('bridge.processing.check', {});
-  status('Codex CLI is signed in with ChatGPT.');
+  status(tr(webId.CodexSignedIn));
 }));
 el('bridge-address-form').addEventListener('submit', event => {
   event.preventDefault();
-  save('bridge.address', { address: el('bridge-address').value.trim() }, 'Bridge address saved.');
+  save('bridge.address', { address: el('bridge-address').value.trim() }, tr(webId.AddressSaved));
 });
 el('move-all-form').addEventListener('submit', event => {
   if (el('memories').hidden || el('move-all-confirmation').value !== 'MOVE ALL') event.preventDefault();
@@ -1529,7 +1593,7 @@ el('trash-disclosure').addEventListener('toggle', () => {
 el('trash-more').addEventListener('click', () => run(appendTrashPage));
 el('trash-retention-form').addEventListener('submit', event => {
   event.preventDefault();
-  if (trashIsOpen()) changeTrash('trash.retention', { days: el('trash-days').valueAsNumber }, 'Trash retention saved.');
+  if (trashIsOpen()) changeTrash('trash.retention', { days: el('trash-days').valueAsNumber }, tr(webId.RetentionSaved));
 });
 el('trash-empty').addEventListener('click', () => {
   el('trash-confirmation').value = '';
@@ -1542,10 +1606,10 @@ el('trash-empty-form').addEventListener('submit', event => {
   el('trash-dialog').close();
   emptyTrash();
 });
-el('save-order').addEventListener('click', () => save('bridge.order', { ids: bridgeOrder.map(peer => peer.id) }, 'Bridge order saved.'));
+el('save-order').addEventListener('click', () => save('bridge.order', { ids: bridgeOrder.map(peer => peer.id) }, tr(webId.OrderSaved)));
 el('pair-usb').addEventListener('click', () => pair('usb'));
 el('pair-ble').addEventListener('click', () => pair('ble'));
-el('pair-enable').addEventListener('click', () => save('pair.enableBle', {}, 'Bluetooth pairing is enabled for 90 seconds.'));
+el('pair-enable').addEventListener('click', () => save('pair.enableBle', {}, tr(webId.PairingWindow)));
 const values = (...ids) => () => ids.map(id => el(id).value);
 trackDraft('settings.save', 'note-form', values('note-name', 'note-language', 'note-codex-limit'));
 trackDraft('wifi.save', 'wifi-form', () => [el('wifi-name').value, Boolean(el('wifi-secret').value)]);
@@ -1566,19 +1630,20 @@ trackDraft('trash.retention', 'trash-retention-form', values('trash-days'));
 for (const id of ['access-password', 'wifi-secret', ...newPasswordFields]) {
   el(id + '-eye').addEventListener('click', () => showPassword(id, el(id).type === 'password'));
 }
-const strengthHelp = [
-  'Weak: fewer than 10 characters, fewer than 4 different characters, a repeated block up to 5 characters long, or one of these patterns: 123456, abcdef, qwerty, password, heslo.',
-  'Strong: at least 16 characters and 8 different characters after the weak checks. Fair: the remaining passwords.',
-  'The estimate ignores case and surrounding spaces. Save accepts supported passwords at every rating.',
+const passwordStrengthHelp = () => [
+  tr(webId.WeakHelp),
+  tr(webId.StrongHelp),
+  tr(webId.StrengthExplanation),
 ].join('\n\n');
 for (const id of ['note-password-new', 'wifi-secret']) {
-  el(id + '-strength-help').textContent = strengthHelp;
+  el(id + '-strength-help').textContent = passwordStrengthHelp();
   el(id).addEventListener('input', () => showPasswordStrength(id));
 }
 for (const id of ['note-password-new', 'note-password-repeat']) {
   el(id).addEventListener('input', showPasswordMatch);
   el(id).addEventListener('change', showPasswordMatch);
 }
+applyWebLanguage(initialPageLanguage());
 refresh();
 </script>
 </body>

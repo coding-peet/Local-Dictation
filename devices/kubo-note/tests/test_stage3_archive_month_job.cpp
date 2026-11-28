@@ -15,8 +15,8 @@ const Month january{202701, false};
 struct Card {
   std::vector<Member> decemberFiles{
       {.name = "note_1.wav", .size = 2048}, {.name = "month.log", .size = 14},
-      {.name = "note_2.txt", .size = 12}, {.note = 1073742932, .pending = Pending::Audio}};
-  std::set<std::string> archived{"note_1.wav", "month.log", "note_2.txt"};
+      {.name = "note_2.txt", .size = 12}, {.name = "note_3.wav.no-speech.log", .size = 50}, {.note = 1073742932, .pending = Pending::Audio}};
+  std::set<std::string> archived{"note_1.wav", "month.log", "note_2.txt", "note_3.wav.no-speech.log"};
   std::set<int> pending{1073742932};
   bool writeBusy = false;
   int removed = 0;
@@ -45,7 +45,7 @@ void run(const std::string& journalPath) {
   const auto finish = [](Month) {};
   const auto sync = [](std::FILE*) { return true; };
   const auto snapshot = preview(december, scan);
-  assert(snapshot && snapshot->files == 3 && snapshot->audio == 1 && snapshot->delivery == 0);
+  assert(snapshot && snapshot->files == 4 && snapshot->audio == 1 && snapshot->delivery == 0);
   assert(!preview({202613, false}, scan));
   assert(!validFilename("../other-month.wav") && !validFilename(".."));
 

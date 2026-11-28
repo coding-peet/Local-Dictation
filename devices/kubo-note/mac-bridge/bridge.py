@@ -464,9 +464,17 @@ class Bridge:
         self.workspace_calendar = None
         self.activity = BridgeActivity(state, "network")
         self.weather = ForecastCache(local_dictation_weather_location)
+        from recording_parts import SegmentedTranscription
+
+        self.recording_parts = SegmentedTranscription(state)
+        self._recording_worker_lock = threading.Lock()
+        self._recording_wake = threading.Event()
+        self._recording_worker = None
         with self.database() as db:
             db.execute("CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, data TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, data TEXT, status TEXT)")
+        if self.recording_parts.has_pending():
+            self._start_recording_worker()
 
     @contextlib.contextmanager
     def database(self):
@@ -735,7 +743,39 @@ class Bridge:
         return SegmentedTranscription(self.state).receive(
             device,note,index,count,crc,audio,recognize or self._recognize_upload)
 
-    def transcribe(self, body, content_type, *, device=None, segmented=False):
+    def _start_recording_worker(self):
+        with self._recording_worker_lock:
+            if self._recording_worker is None:
+                self._recording_worker = threading.Thread(
+                    target=self._run_recording_worker, name="pala-recording-parts", daemon=True)
+                self._recording_worker.start()
+            self._recording_wake.set()
+
+    def _run_recording_worker(self):
+        while True:
+            self._recording_wake.clear()
+            try:
+                while self.recording_parts.process_next(
+                        lambda audio: self._recognize_upload(audio, timeout=1860)):
+                    pass
+                with self._recording_worker_lock:
+                    if not self.recording_parts.has_pending():
+                        self._recording_worker = None
+                        return
+            except Exception as error:
+                print(f"Recording transcription pending ({type(error).__name__}).", file=sys.stderr, flush=True)
+            self._recording_wake.wait(15)
+
+    def intake_segment(self, device, note, index, count, crc, audio):
+        receipt = self.recording_parts.enqueue(device, note, index, count, crc, audio)
+        if receipt.get("pending") is True:
+            self._start_recording_worker()
+        return receipt
+
+    def segment_status(self, device, note, index, count, crc):
+        return self.recording_parts.status(device, note, index, count, crc)
+
+    def transcribe(self, body, content_type, *, device=None, segmented=False, intake=False):
         # An authenticated recording has an additional note-number field.
         boundary = re.fullmatch(r"multipart/form-data; boundary=([\w-]{1,70})", content_type)
         if not boundary:
@@ -761,7 +801,8 @@ class Bridge:
             part = prefix.split(field)[1].split(b"\r\n",1)[0]
             if not re.fullmatch(rb"[0-9]{1,10}( [0-9]{1,10}){3}",part):
                 raise ValueError("Invalid recording part identity.")
-            return self.transcribe_segment(device,*map(int,part.split()),audio)
+            receive = self.intake_segment if intake else self.transcribe_segment
+            return receive(device, *map(int, part.split()), audio)
         if identity_field in prefix:
             value = prefix.split(identity_field, 1)[1].split(b"\r\n", 1)[0]
             if not re.fullmatch(rb"[1-9][0-9]{0,9}", value):
@@ -771,18 +812,18 @@ class Bridge:
             return self.replay_transcription(device or "@legacy-wifi", int(value), audio, self._recognize_upload)
         return self._recognize_upload(audio)
 
-    def _recognize_upload(self, audio):
+    def _recognize_upload(self, audio, *, timeout=None):
         if os.name == "nt":
-            return self.transcribe_local(audio)
+            return self.transcribe_local(audio, timeout=timeout) if timeout else self.transcribe_local(audio)
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "note.wav"
             path.write_bytes(audio)
             command = ["whisper-cli", "-m", self.config["model"], "-f", str(path), "-l", "auto",
                        "-nt", "-otxt", "-of", str(path)]
-            run = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240)
+            run = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout or 240)
             if run.returncode:  # Fallback for systems without a working GPU backend.
                 subprocess.run(command + ["-ng"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                               timeout=240, check=True)
+                               timeout=timeout or 240, check=True)
             return {"text": path.with_suffix(".wav.txt").read_text().strip()}
 
     def local_transcription_status(self):
@@ -806,7 +847,7 @@ class Bridge:
     def local_transcription_ready(self):
         return self.local_transcription_status() == HTTPStatus.OK
 
-    def transcribe_local(self, audio):
+    def transcribe_local(self, audio, *, timeout=100):
         boundary = "pala-" + uuid.uuid4().hex
         settings = local_dictation_settings()
         model = local_dictation_model(self.config, settings)
@@ -826,7 +867,7 @@ class Bridge:
         headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
         if key is not None:
             headers["Authorization"] = "Bearer " + key
-        connection = http.client.HTTPConnection(host, port, timeout=100)
+        connection = http.client.HTTPConnection(host, port, timeout=timeout)
         try:
             if local_dictation_requires_key(local_dictation_health(connection)) and key is None:
                 raise OSError("The Local Dictation API requires a Bridge application key.")
@@ -840,8 +881,9 @@ class Bridge:
             connection.close()
 
     def dispatch(self, route, body, content_type, *, device=None):
-        if route == "/pala/recording-part":
-            return self.transcribe(body,content_type,device=device,segmented=True)
+        if route in ("/pala/recording-part", "/pala/recording-part-intake"):
+            return self.transcribe(body, content_type, device=device, segmented=True,
+                                   intake=route == "/pala/recording-part-intake")
         if route == "/v1/audio/transcriptions":
             if device:
                 return self.transcribe(body, content_type, device=device)
@@ -850,7 +892,10 @@ class Bridge:
         if route == "/pala/recording-part-status":
             if not device:
                 raise PermissionError("A paired Note is required.")
-            return self.cached_segment(device,doc["note"],doc["part"],doc["count"],doc["crc"]) or {"missing":True}
+            part = (device, doc["note"], doc["part"], doc["count"], doc["crc"])
+            if doc.get("deferred") is True:
+                return self.segment_status(*part) or {"missing": True, "intake": True}
+            return self.cached_segment(*part) or {"missing": True}
         if route == "/pala/ask-kubo":
             if not device:
                 raise PermissionError("Ask Kubo requires an individually paired Note.")
@@ -1047,10 +1092,14 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("X-Pala-Home") == "1":
                     self.send_json(200, {"ready": False})
                     return
-                # The Note waits on a busy API and tries another link if the API is unavailable.
-                status = bridge.local_transcription_status()
+                # Queued uploads only need the paired Bridge and its local storage.
+                intake = self.headers.get("X-Pala-Intake") == "1" and paired_device(
+                    bridge, self.headers.get("Authorization", ""))
+                status = HTTPStatus.OK if intake else bridge.local_transcription_status()
                 mode = processing_config(bridge.state, bridge.config)["processing_mode"]
                 reply = {"ready": status == HTTPStatus.OK, "processing": mode}
+                if intake:
+                    reply["intake"] = True
                 if self.headers.get("X-Pala-Receipts") == "1":
                     device = paired_device(bridge, self.headers.get("Authorization", ""))
                     if device and (bridge.state / "google-delivery.sqlite").is_file():
@@ -1079,19 +1128,19 @@ class Handler(BaseHTTPRequestHandler):
         bridge = self.server.bridge
         authorization = self.headers.get("Authorization", "")
         device = paired_device(bridge, authorization)
-        if device is None and (self.path in ("/pala/ask-kubo","/pala/recording-part","/pala/recording-part-status") or not authorized_device(bridge.config, authorization)):
+        if device is None and (self.path in ("/pala/ask-kubo","/pala/recording-part","/pala/recording-part-intake","/pala/recording-part-status") or not authorized_device(bridge.config, authorization)):
             self.send_error(401)
             return
         bridge.last_contact = dt.datetime.now(dt.timezone.utc).isoformat()
         try:
-            limit = 25100000 if self.path in ("/v1/audio/transcriptions","/pala/recording-part") else 1024 * 1024
+            limit = 25100000 if self.path in ("/v1/audio/transcriptions", "/pala/recording-part", "/pala/recording-part-intake") else 1024 * 1024
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= limit:
                 self.send_error(413)
                 return
             self.connection.settimeout(180)
             activity = getattr(bridge, "activity", None)
-            transcription = self.path in ("/v1/audio/transcriptions","/pala/recording-part")
+            transcription = self.path in ("/v1/audio/transcriptions", "/pala/recording-part", "/pala/recording-part-intake")
             with activity_step(activity, "receiving" if transcription else "processing"):
                 data = self.rfile.read(size)
             if len(data) != size:

@@ -4,7 +4,12 @@ Run these trials when the dev Note is released from Stage 2. The four sections
 cover REC lock and rollover, spoken continuity, archive deletion and REC
 during an Ask Kubo voice answer. The full physical acceptance suite remains open.
 
-## Dev Note checkpoint, 28 November 2026
+## Historical trial1 checkpoint, 28 November 2026
+
+This checkpoint belongs to `2.0.0-stage3-trial1`. Its PC reference image
+was `firmware/pala_note_stage3_trial/firmware.bin` under
+`C:/Git/Local-Dictation/build/pala-note-stage3-four-trials-20261128`,
+SHA-256 `a207d06974279c4ccb443f9520435ae532b3092cf6f2672d34075543edfed42a`.
 
 The dev Note locked REC and stopped with the upper button. The display
 updated the timer every five seconds. One 365.76-second recording yielded
@@ -30,24 +35,25 @@ Google Tasks passed for this checkpoint.
 
 - Use the dev Note with USB identity `70041DD816A8` and the existing paired
   dev Bridge state. Use one process at a time on the USB recorder port.
-- Use `pala_note_stage3_trial` and a Bridge from the same reviewed source
-  revision. The trial runner requires the version `2.0.0-stage3-trial1`.
-  Rebuild from the reviewed Stage 2 and Stage 3 sources before handing the
-  device over. Record the application and ELF hashes and verify the installed
-  firmware on the identified dev Note. Keep a verified flash backup.
-- The PC-built reference image is under the results directory below at
-  `firmware/pala_note_stage3_trial/firmware.bin`. Its SHA-256 is
-  `a207d06974279c4ccb443f9520435ae532b3092cf6f2672d34075543edfed42a`.
+- Use the integrated `pala_note_stage3_trial` candidate from
+  `C:/Git/Local-Dictation/build/pala-stage3-integrated-20261128`.
+  The application is `firmware/pala_note_stage3_trial/firmware.bin`;
+  the matching Bridge is in `bridge`. Verify the application and ELF
+  hashes against the [integrated PC qualification](pala-note-stage3-pc-tests.md#integrated-windows-candidate-28-november-2026).
+  Keep a verified flash backup. The live capture and card-mount commands
+  require the authenticated dev Note to report `2.0.0-stage3-trial2`.
+  Offline verification also reads earlier trial1 evidence. Before and
+  after evidence and any survivor trace must belong to one build.
 - Back up the existing 2 GB card and check it is the test card. Capture and
   playback trials can use its normal dev contents. The archive deletion trial
   requires a verified disposable fixture, so run it separately or last.
-- Use a dedicated Bridge with multipart recording support. For long and
-  interrupted REC, save a local STT transcript on the card. Use the
-  transcription-only Wi-Fi route, or the USB `sync_one` entry point for the
-  specific note ID with the Bridge's multipart callbacks. When using the USB
-  entry point, perform sync after the collector closes and before mounting
-  the card. Keep Google writes disabled for these four trials. Keep
-  automatic sync idle for the archive fixture.
+- Use the packaged Bridge with the paired development profile. Select
+  transcription-only processing for the capture, rollover and interrupt
+  trials. After the collector releases the USB port, use the normal paired
+  recorder sync to hand off the recording. After Bridge finishes
+  transcription, sync again to retrieve the result and verify the
+  transcript on the card. Keep Google writes disabled and leave automatic
+  sync idle during the archive deletion fixture.
 - Sign in to Web Companion using the device's existing password. Open it
   with both buttons held for three seconds on Home. Use the address shown
   on the Note. Leave Companion and return to Home before sending any USB
@@ -62,7 +68,7 @@ each time Windows mounts Pala Note SD.
 
 ~~~powershell
 Set-Location 'C:/Git/Local-Dictation/repo'
-$trialBuild = 'C:/Git/Local-Dictation/build/pala-note-stage3-four-trials-20261128'
+$trialBuild = 'C:/Git/Local-Dictation/build/pala-stage3-integrated-20261128'
 $trialEvidence = Join-Path $trialBuild 'physical-run-01'
 New-Item -ItemType Directory -Path $trialEvidence | Out-Null
 $env:VIRTUAL_ENV = Join-Path $env:LOCALAPPDATA 'PalaBridge/app/.venv'
@@ -112,10 +118,11 @@ py -B -X utf8 $capture verify "$trialEvidence/short.jsonl" $testCard
 
 Pass when both STOP buttons work in their respective trials, the long
 capture has exactly one archive item and download link, and the first
-WAV has 4,800,000 frames. The second part follows it without any loss or
-duplication. The sealed part index, both WAV checksums, combined frame count
-and microphone CRC agree. The joined Companion download and complete card
-transcript also agree. Listen to the six-second excerpt for both halves of
+WAV has 4,800,000 frames. The second part follows without loss or duplication.
+The sealed part index, both WAV checksums, combined frame count and microphone
+CRC agree. The joined Companion download and complete card transcript also agree.
+On trial2 the short recording must have one manifest entry matching its PCM
+length and CRC and a valid end marker. A short trial1 recording has no manifest. Listen to the six-second excerpt for both halves of
 the phrase on their respective sides of the boundary. An optional
 `--model-root` with the ASR environment independently transcribes those
 sides and flags disagreement for listening. Eject the USB volume safely
@@ -130,7 +137,8 @@ keeps the previous evidence available.
 
 ~~~powershell
 $env:VIRTUAL_ENV = 'C:/AI/PalaNote-ASR/.venv'
-py -B -X utf8 devices/kubo-note/tools/stage3_quiet_voice.py "$trialBuild/spoken.wav" "$trialEvidence/voice-controls" --model-root 'C:/AI/PalaNote-ASR/models'
+$reference = 'C:/Git/Local-Dictation/build/pala-note-stage3-four-trials-20261128/spoken.wav'
+py -B -X utf8 devices/kubo-note/tools/stage3_quiet_voice.py $reference "$trialEvidence/voice-controls" --model-root 'C:/AI/PalaNote-ASR/models'
 $env:VIRTUAL_ENV = Join-Path $env:LOCALAPPDATA 'PalaBridge/app/.venv'
 ~~~
 

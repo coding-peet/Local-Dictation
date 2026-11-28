@@ -12,6 +12,7 @@
 #include "notes.h"
 #include "record.h"
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <dirent.h>
 
@@ -21,6 +22,18 @@ constexpr size_t maxActive = 4096;
 DIR* cursor = nullptr;
 bool loaded = false;
 std::vector<int> obsolete;
+#if PALA_STAGE3
+std::atomic<bool> processingActive{false};
+// A readable user-modified status log and its original queue evidence both
+// survive until deletion of the archive month. These IDs consume no job slot.
+std::vector<int> conflictingSilenceLogs;
+
+void refreshProcessingStatus() {
+  processingActive.store(std::any_of(noteIndex.begin(), noteIndex.end(),
+      [](const NoteEntry& note) { return note.processing; }),
+      std::memory_order_relaxed);
+}
+#endif
 
 std::string workPath(int note, const char* suffix) {
   return std::string(directory) + "/" + std::to_string(note) + suffix;
@@ -40,10 +53,40 @@ auto findWork(int note) {
 }
 
 bool cleanup(int note) {
-  for (const char* suffix : {".claim", ".claim.bak", ".plan", ".plan.bak", ".plan.tmp", ".queue", ".queue.tmp", ".queue.bak", ".job"})
+  for (const char* suffix : {".claim", ".claim.bak", ".plan", ".plan.bak", ".plan.tmp", ".queue", ".queue.tmp", ".queue.bak", ".processing", ".processing.bak", ".processing.tmp", ".job"})
     if (!note_catalog::removeIfPresent(workPath(note, suffix).c_str())) return false;
   return true;
 }
+
+#if PALA_STAGE3
+std::string noSpeechPath(int note) { return archivePath(note, "wav.no-speech.log"); }
+
+bool retireNoSpeech(int note, bool boot) {
+  const auto path = noSpeechPath(note);
+  const auto status = recorder_work::readNoSpeechLog(path);
+  if (status == recorder_work::SilenceLog::Error) return false;
+  if (status == recorder_work::SilenceLog::Conflict) {
+    if (std::find(conflictingSilenceLogs.begin(), conflictingSilenceLogs.end(), note) == conflictingSilenceLogs.end())
+      conflictingSilenceLogs.push_back(note);
+    const auto at = findWork(note);
+    if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
+    refreshProcessingStatus();
+    return true;
+  }
+  return recorder_work::finishNoSpeech(path, [&] {
+    // FAT directory entries must stay stable while the boot cursor is open.
+    if (boot) {
+      obsolete.push_back(note);
+      return true;
+    }
+    if (!cleanup(note)) return false;
+    const auto at = findWork(note);
+    if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
+    refreshProcessingStatus();
+    return true;
+  });
+}
+#endif
 
 bool loadJob(int note, bool boot) {
   note_catalog::Reservation intent;
@@ -82,8 +125,18 @@ bool loadJob(int note, bool boot) {
 
   const auto at = findWork(note);
   const bool hasText = note_transcript::committed(transcript);
+#if PALA_STAGE3
+  const bool blocked = !hasText && noteQueueState(note) == "blocked";
+  if (!hasText && (recorder_work::archivedNoSpeech(noSpeechPath(note)) ||
+      (blocked && noteQueueError(note) == "no speech recognized"))) return retireNoSpeech(note, boot);
+  const bool processing = !hasText && !blocked && note_transcript::committed(
+      note_transcript::inspect(workPath(note, ".processing").c_str()));
+#endif
   if (at != noteIndex.end() && at->num == note) {
     at->hasText = hasText;
+#if PALA_STAGE3
+    at->processing = processing;
+#endif
     return true;
   }
   if (noteIndex.size() >= maxActive) return false;
@@ -91,6 +144,9 @@ bool loadJob(int note, bool boot) {
   row.num = note;
   strcpy(row.tag, "Inbox");
   row.hasText = hasText;
+#if PALA_STAGE3
+  row.processing = processing;
+#endif
   noteIndex.insert(at, row);
   return true;
 }
@@ -109,6 +165,10 @@ void startRecorderWork() {
   loaded = false;
   obsolete.clear();
   noteIndex.clear();
+#if PALA_STAGE3
+  conflictingSilenceLogs.clear();
+  refreshProcessingStatus();
+#endif
 }
 
 bool recorderWorkReady() { return loaded; }
@@ -132,6 +192,9 @@ bool scanRecorderWorkSlice() {
       for (int note : obsolete) if (!cleanup(note)) { startRecorderWork(); return false; }
       obsolete.clear();
       loaded = true;
+#if PALA_STAGE3
+      refreshProcessingStatus();
+#endif
       return true;
     }
     const int note = jobNumber(entry->d_name);
@@ -153,22 +216,81 @@ bool reserveRecorderWork(int note, const String& utc) {
   return source == note_catalog::ReservationState::Valid && prior.id == note && utc == prior.utc;
 }
 
-bool registerRecorderWork(int note) { return loaded && loadJob(note, false); }
+bool registerRecorderWork(int note) {
+  if (!loaded || !loadJob(note, false)) return false;
+#if PALA_STAGE3
+  refreshProcessingStatus();
+#endif
+  return true;
+}
 
-bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueueEntry&)>& visit) {
+bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueueEntry&)>& visit,
+                       bool includeArchived) {
   if (!loaded) return false;
   for (size_t i = 0; i < noteIndex.size(); ++i) {
     const auto& row = noteIndex[newestFirst ? noteIndex.size() - 1 - i : i];
-    if (!visit({row.num, row.hasText ? SyncQueueKind::Organization : SyncQueueKind::Audio})) break;
+    if (!visit({row.num, row.hasText ? SyncQueueKind::Organization : SyncQueueKind::Audio})) return true;
   }
+#if PALA_STAGE3
+  if (includeArchived)
+    for (int note : conflictingSilenceLogs)
+      if (!visit({note, SyncQueueKind::None})) break;
+#endif
   return true;
 }
 
 #if PALA_STAGE3
+bool markRecorderProcessing(int note) {
+  if (!loaded) return false;
+  const auto at = findWork(note);
+  if (at == noteIndex.end() || at->num != note || at->hasText) return false;
+  if (at->processing) return true;
+  if (!note_transcript::storeOnce(workPath(note, ".processing").c_str(), "accepted\n")) return false;
+  at->processing = true;
+  refreshProcessingStatus();
+  return true;
+}
+
+bool recorderArchivedNoSpeech(int note) {
+  return monthly_recordings::sequence(note) && recorder_work::archivedNoSpeech(noSpeechPath(note));
+}
+
+bool clearRecorderProcessing(int note) {
+  const auto at = findWork(note);
+  if (!loaded) return false;
+  if (at == noteIndex.end() || at->num != note)
+    return recorderArchivedNoSpeech(note) ||
+           std::find(conflictingSilenceLogs.begin(), conflictingSilenceLogs.end(), note) != conflictingSilenceLogs.end();
+  if (!at->hasText && noteQueueState(note) == "blocked" && noteQueueError(note) == "no speech recognized") {
+    if (retireNoSpeech(note, false)) return true;
+    // Revisit a failed publication or cleanup before offering new work.
+    startRecorderWork();
+    return false;
+  }
+  const auto marker = workPath(note, ".processing");
+  if (!note_catalog::removeIfPresent((marker + ".tmp").c_str()) ||
+      !note_catalog::removeIfPresent((marker + ".bak").c_str()) ||
+      !note_catalog::removeIfPresent(marker.c_str())) return false;
+  at->processing = false;
+  refreshProcessingStatus();
+  return true;
+}
+
+bool recorderHasUnsubmittedAudio() {
+  return !loaded || std::any_of(noteIndex.begin(), noteIndex.end(), [](const NoteEntry& row) {
+    return !row.hasText && !row.processing;
+  });
+}
+
+bool recorderProcessingPending() { return processingActive.load(std::memory_order_relaxed); }
+
 bool discardRecorderArchiveWork(int note) {
   if (!monthly_recordings::sequence(note) || !cleanup(note)) return false;
+  const auto conflict = std::find(conflictingSilenceLogs.begin(), conflictingSilenceLogs.end(), note);
+  if (conflict != conflictingSilenceLogs.end()) conflictingSilenceLogs.erase(conflict);
   const auto at = findWork(note);
   if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
+  refreshProcessingStatus();
   return true;
 }
 #endif

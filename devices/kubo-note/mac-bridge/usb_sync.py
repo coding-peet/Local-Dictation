@@ -38,9 +38,11 @@ REPLY_TYPES = {
     "HELLO": ("CHALLENGE",),
     "AUTH": ("OK",),
     "NEXT": ("NOTE", "PARTS", "EMPTY"),
-    "SELECT": ("NOTE","PARTS"),
+    "SELECT": ("NOTE", "PARTS", "INTAKE"),
     "PART": ("PART",),
     "PART-CACHED": ("OK",),
+    "PART-ACCEPTED": ("OK",),
+    "NO-SPEECH": ("OK",),
     "PIECE": ("OK",),
     "PIECE-END": ("OK",),
     "META": ("META",),
@@ -61,7 +63,7 @@ REPLY_TYPES = {
     "WEATHER-READ": ("FORECAST",),
     "BATCH": ("BATCH",),
     "BATCH-NEXT": ("WORK", "EMPTY"),
-    "WORK-PROTOCOL": ("WORK1", "WORK2"),
+    "WORK-PROTOCOL": ("WORK1", "WORK2", "WORK3"),
     "WORK-PLAN": ("PLAN",),
     "WORK-NEXT": ("WORK", "EMPTY"),
     "WORK-CLAIM": ("CLAIMED", "RECONCILE", "CONFLICT"),
@@ -151,6 +153,7 @@ class UsbReplyTimeout(UsbSyncError):
 class SyncedNote:
     note: int
     audio_bytes: int
+    state: str = "saved"
 
 
 class BufferedSerial:
@@ -374,11 +377,13 @@ def _paired_session(port, tokens):
 
 
 def config_exchange(port, data):
+    from note_web import SettingsMessage
+
     from note_settings import MAX_LINE, PREFIX as CONFIG, SettingsError, decode_response, encode_request
 
     wire = encode_request(data)
     if len(wire) > getattr(port, "settings_frame_limit", MAX_LINE) or port.write(wire) != len(wire):
-        raise SettingsError("The Note settings request could not be sent.")
+        raise SettingsError(SettingsMessage.ErrRequestSendFailed)
     password_save = data.get("op") == "auth.save"
     # A USB password change hashes the new password and commits it to flash
     # before acknowledging. Keep listening on that session without resending.
@@ -392,15 +397,17 @@ def config_exchange(port, data):
                 return decode_response(line)
             line.clear()
         elif len(line) >= MAX_LINE:
-            raise SettingsError("The Note settings reply exceeded its size limit.")
+            raise SettingsError(SettingsMessage.ErrReplyTooLarge)
         if not line:
             time.sleep(.01)
     if password_save:
-        raise SettingsError("The Note did not confirm the password change. Keep the Note awake and try again.")
-    raise SettingsError("The Note did not answer. Check that its firmware supports browser settings.")
+        raise SettingsError(SettingsMessage.ErrPasswordChangeUnconfirmed)
+    raise SettingsError(SettingsMessage.ErrFirmwareNoReply)
 
 
 def paired_config(port, token, request):
+    from note_web import SettingsMessage
+
     from note_settings import SettingsError
 
     _paired_session(port, (token,))
@@ -409,11 +416,11 @@ def paired_config(port, token, request):
         if reply["ok"] and request["op"] == "get" and "pageCounts" in reply:
             counts = reply["pageCounts"]
             if not isinstance(counts, dict):
-                raise SettingsError("The Note settings page list is invalid.")
+                raise SettingsError(SettingsMessage.ErrInvalidPageList)
             for section in ("wifi", "peers"):
                 count = counts.get(section)
                 if type(count) is not int or not 0 <= count <= 16:
-                    raise SettingsError("The Note settings list is too large.")
+                    raise SettingsError(SettingsMessage.ErrSettingsListTooLarge)
                 reply[section] = []
                 for index in range(count):
                     page_request = {"op": "get", "section": section, "index": index}
@@ -422,7 +429,7 @@ def paired_config(port, token, request):
                     page = config_exchange(port, page_request)
                     items = page.get(section)
                     if not page["ok"] or not isinstance(items, list) or len(items) != 1:
-                        raise SettingsError("The Note settings list could not be read.")
+                        raise SettingsError(SettingsMessage.ErrSettingsListReadFailed)
                     reply[section].extend(items)
         return reply
     finally:
@@ -674,8 +681,17 @@ def _recover_saved(port, stage_transcript, stop):
     recover(read)
 
 
+def _check_part_receipt(result, index, count, crc):
+    if (not isinstance(result, dict)
+            or any(type(result.get(name)) is not int or result[name] != expected
+                   for name, expected in (("part", index), ("count", count), ("crc", crc)))
+            or (result.get("pending") is not True and not isinstance(result.get("piece"), str))):
+        raise UsbSyncError("Invalid recording part receipt.")
+
+
 def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_transcript=None, activity=None,
-             session_open=False, organize=False, replay=None, device=None, segmented=None, cached_segment=None):
+             session_open=False, organize=False, replay=None, device=None, segmented=None, cached_segment=None,
+             intake_segment=None, legacy_ready=None):
     """Use one already-open serial port. Return None for an empty queue."""
     if note is not None:
         _require_note(note)
@@ -691,17 +707,35 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
         if note is None and reply in (["EMPTY"], ["EMPTY", "RECHECK"]):
             port.recheck_when_empty = reply == ["EMPTY", "RECHECK"]
             return None
-        if (len(reply) != 3 or reply[0] not in ("NOTE","PARTS")
-                or not all(re.fullmatch(r"[0-9]{1,10}", part) for part in reply[1:])):
+        intake = reply[:1] == ["INTAKE"]
+        if intake and (not intake_segment or not cached_segment or not device or not session_open):
+            raise UsbSyncError("Recording intake requires a paired recorder session.")
+        if (len(reply) != (5 if intake else 3) or reply[0] not in ("NOTE", "PARTS", "INTAKE")
+                or not all(re.fullmatch(r"[0-9]{1,10}", part) for part in reply[1:3])):
             raise UsbSyncError("Invalid recording selection.")
-        selected, size = map(int, reply[1:])
+        selected, size = map(int, reply[1:3])
         if not 0 < selected <= 2_147_483_647 or (note is not None and selected != note):
             raise UsbSyncError("Pala selected a different note.")
         captured = _recording_time(port) if stage_transcript is not None else None
         audio_bytes = 0
-        if reply[0] == "PARTS":
-            if segmented is None or not 1 <= size <= 448:
+        if not intake and legacy_ready is not None and not legacy_ready():
+            return None
+        if intake or reply[0] == "PARTS":
+            if not (intake or segmented) or not 1 <= size <= 448:
                 raise UsbSyncError("Unsupported segmented recording.")
+            handoff = silent = False
+            if intake:
+                if (not re.fullmatch(r"[0-9]{1,10}", reply[3]) or int(reply[3]) > 0xffffffff
+                        or reply[4] not in ("NEW", "PROCESSING")):
+                    raise UsbSyncError("Invalid recording intake header.")
+                final_crc = int(reply[3])
+                final = cached_segment(device, selected, size - 1, size, final_crc)
+                if final is not None:
+                    _check_part_receipt(final, size - 1, size, final_crc)
+                handoff = final is None or final.get("pending") is True
+                if final is not None and handoff and reply[4] == "PROCESSING":
+                    return SyncedNote(selected, 0, "processing")
+                silent = final is not None and not handoff and final.get("text") == ""
             for index in range(size):
                 _check_stop(stop)
                 info = _exchange(port, f"PART {index}")
@@ -711,17 +745,31 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                 length,crc = map(int,info[2:])
                 if not 44<length<=9_600_044 or crc>0xffffffff:
                     raise UsbSyncError("Unsupported recording part.")
-                result = cached_segment(device,selected,index,size,crc) if cached_segment else None
+                if intake and index == size - 1 and crc != final_crc:
+                    raise UsbSyncError("The final recording part checksum changed.")
+                result = cached_segment(device, selected, index, size, crc) if cached_segment else None
                 if result is not None:
-                    _expect_ok(port,f"PART-CACHED {index} {crc}")
+                    _check_part_receipt(result, index, size, crc)
+                    _expect_ok(port, f"PART-CACHED {index} {crc}")
                 else:
+                    if intake and not handoff:
+                        raise UsbSyncError("An accepted recording part is missing.")
                     with _usb_phase("receiving"), activity_step(activity,"receiving"):
                         audio = _download(port,length,stop)
                         audio_bytes += len(audio)
-                    with _usb_phase("transcribing"), activity_step(activity,"transcribing"):
-                        result = segmented(device,selected,index,size,crc,audio,transcribe_local)
-                if result.get("part")!=index or result.get("count")!=size or result.get("crc")!=crc:
-                    raise UsbSyncError("Invalid recording part receipt.")
+                    if intake:
+                        result = intake_segment(device, selected, index, size, crc, audio)
+                    else:
+                        with _usb_phase("transcribing"), activity_step(activity, "transcribing"):
+                            result = segmented(device, selected, index, size, crc, audio, transcribe_local)
+                    _check_part_receipt(result, index, size, crc)
+                if handoff or silent:
+                    if silent and result.get("piece") != "":
+                        raise UsbSyncError("Inconsistent silent recording receipt.")
+                    _check_stop(stop)
+                    command = "NO-SPEECH" if silent and index == size - 1 else "PART-ACCEPTED"
+                    _expect_ok(port, f"{command} {index} {crc}")
+                    continue
                 piece=result.get("piece")
                 if not isinstance(piece,str) or "\x00" in piece or len(piece.encode("utf-8"))>MAX_TEXT_BYTES:
                     raise UsbSyncError("Invalid recording part text.")
@@ -732,6 +780,8 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                     _check_stop(stop)
                     _expect_ok(port,f"PUT {offset} {payload[offset:offset+step].hex()}")
                 _expect_ok(port,"PIECE-END")
+            if handoff or silent:
+                return SyncedNote(selected, audio_bytes, "no-speech" if silent else "processing")
         else:
             if not 44 < size <= MAX_WAV_BYTES:
                 raise UsbSyncError("The recording has an unsupported size.")
@@ -906,9 +956,21 @@ def _transcribe_when_ready(bridge, stop, activity, audio):
     return bridge.transcribe_local(audio)
 
 
-def _recorder_protocol(link):
+def _recorder_protocol(link, *, intake=False):
+    link.recorder_intake = False
     try:
-        protocol = _exchange(link, "WORK-PROTOCOL")
+        if intake:
+            try:
+                protocol = _exchange(link, "WORK-PROTOCOL INTAKE")
+            except UsbSyncError as error:
+                if _failure(error).FirmwareCode != "COMMAND":
+                    raise
+                protocol = _exchange(link, "WORK-PROTOCOL")
+            if protocol == ["WORK3"]:
+                link.recorder_intake = link.recorder_work_plans = True
+                return True
+        else:
+            protocol = _exchange(link, "WORK-PROTOCOL")
         if protocol not in (["WORK1"], ["WORK2"]):
             raise UsbSyncError("Unknown recorder work protocol.")
         link.recorder_work_plans = protocol == ["WORK2"]
@@ -951,11 +1013,22 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
         if only_note is not None and note != only_note:
             return saved, False
         if work[2] == "AUDIO":
-            if not bridge.local_transcription_ready():
+            intake = getattr(link, "recorder_intake", False)
+            if not intake and not bridge.local_transcription_ready():
                 continue
             result = sync_one(link, (token,), lambda audio: _transcribe_when_ready(bridge, stop, activity, audio),
                               note=note, stop=stop, activity=activity, session_open=True,
-                              cached_segment=getattr(bridge,"cached_segment",None), segmented=getattr(bridge,"transcribe_segment",None), replay=bridge.replay_transcription, device=device)
+                              cached_segment=bridge.segment_status if intake else getattr(bridge, "cached_segment", None),
+                              intake_segment=bridge.intake_segment if intake else None,
+                              legacy_ready=bridge.local_transcription_ready if intake else None,
+                              segmented=getattr(bridge, "transcribe_segment", None),
+                              replay=bridge.replay_transcription, device=device)
+            if result is None or result.state != "saved":
+                if result is not None and (result.audio_bytes or result.state == "no-speech"):
+                    saved = True
+                if one:
+                    return saved, True
+                continue
             print(f"Pala saved the transcript of note {result.note}.", flush=True)
             saved = True
         _check_stop(stop)
@@ -993,14 +1066,21 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
     return saved, False
 
 
+def _supports_intake(bridge, device):
+    return (isinstance(device, str) and bool(device) and callable(getattr(bridge, "intake_segment", None))
+            and callable(getattr(bridge, "segment_status", None)))
+
+
 def _drain_link(link, token, bridge, stop, stage_transcript=None, activity=None, *, device):
     _paired_session(link, (token,))
     try:
-        if _recorder_protocol(link):
+        if _recorder_protocol(link, intake=_supports_intake(bridge, device)):
             return _drain_recorder_work(link, token, bridge, device, stop, activity)[1]
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
             _expect_ok(link, "CLOSE")
+    if not bridge.local_transcription_ready():
+        return True
     while not stop.is_set():
         result = sync_one(link, (token,), lambda audio: _transcribe_when_ready(bridge, stop, activity, audio), stop=stop,
                           stage_transcript=stage_transcript, activity=activity,
@@ -1049,15 +1129,15 @@ def _organize_bluetooth_note(link, note, bridge, device, stop):
 def drain_bluetooth_backlog(link, token, bridge, device, stop, stage_transcript=None, activity=None, retain_transcript=None):
     """Synchronize the negotiated backlog and report whether to refresh Home."""
     process = processing_config(bridge.state, bridge.config)["processing_mode"] == "kubo"
-    transcribe = bridge.local_transcription_ready()
-    if not process and not transcribe:
-        return False
-    mode = "FULL" if process and transcribe else "TEXT" if process else "AUDIO"
     _paired_session(link, (token,))
     saved = False
     try:
-        if _recorder_protocol(link):
+        if _recorder_protocol(link, intake=_supports_intake(bridge, device)):
             return _drain_recorder_work(link, token, bridge, device, stop, activity)[0]
+        transcribe = bridge.local_transcription_ready()
+        if not process and not transcribe:
+            return False
+        mode = "FULL" if process and transcribe else "TEXT" if process else "AUDIO"
         _recover_saved(link, stage_transcript or retain_transcript, stop)
         try:
             batch = _exchange(link, f"BATCH {mode}")
@@ -1103,6 +1183,8 @@ def drain_bluetooth_backlog(link, token, bridge, device, stop, stage_transcript=
 
 
 def main():
+    from note_web import SettingsMessage
+
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--port", help="Connected Pala USB port, for example COM24.")
@@ -1296,7 +1378,7 @@ def main():
                     if (port.vid, port.pid) == (0x303A, 0x1001) and serial and (allow_unpaired or serial in current):
                         attached.append((port.device, serial, current.get(serial)))
                 if len(attached) > 1:
-                    raise SettingsError("Connect only one Note by USB for settings.")
+                    raise SettingsError(SettingsMessage.ErrMultipleUsbNotes)
                 return attached[0] if attached else None
 
             def read_usb(port, request):
@@ -1314,16 +1396,16 @@ def main():
                     address = bridge_name(config)
                     certificate = certificate_path.read_text(encoding="ascii")
                     if not 0 < len(certificate) <= 2_048:
-                        raise SettingsError("The paired Bridge HTTPS certificate is invalid.")
+                        raise SettingsError(SettingsMessage.ErrInvalidBridgeCertificate)
                 return complete_pairing(job, exchange, enrollments, prefs["name"],
                                         certificate, address, attached_serial=attached_serial)
 
             def pair_usb(job):
                 port = connected_usb(allow_unpaired=True)
                 if port is None:
-                    raise SettingsError("Connect the Note by USB and open its pairing menu.")
+                    raise SettingsError(SettingsMessage.ErrUsbPairMenuRequired)
                 if not transfer_lock.acquire(timeout=1):
-                    raise SettingsError("The current Note transfer is busy. Try again shortly.")
+                    raise SettingsError(SettingsMessage.ErrTransferBusy)
                 try:
                     with usb_activity.step("settings"), _open_link(port[0]) as link:
                         enroll(job, lambda request: config_exchange(link, request), attached_serial=port[1])
@@ -1448,7 +1530,7 @@ def main():
                 web = serve_settings(STATE, web_owner, route) if web_owner else contextlib.nullcontext()
                 with web:
                     watch_paired(
-                        comports, enrollments.tokens, bridge.local_transcription_ready, drain_usb, stop,
+                        comports, enrollments.tokens, lambda: True, drain_usb, stop,
                         lambda error: report_usb_failure(STATE, error),
                         router.flush if router is not None else None,
                         prepare_attachment=locked_prepare_usb,
@@ -1469,11 +1551,9 @@ def main():
         stage = router.stager(device, staged) if router is not None else None
         with paired_link(args.port, token) as link:
             transfer_usb_clock(link, selected_tokens)
-            if not bridge.local_transcription_ready():
-                raise UsbSyncError("Local Dictation is unavailable or busy.")
             _paired_session(link, selected_tokens)
             try:
-                if _recorder_protocol(link):
+                if _recorder_protocol(link, intake=_supports_intake(bridge, device)):
                     changed, _ = _drain_recorder_work(link, token, bridge, device, stop, usb_activity,
                                                       only_note=args.note, one=True)
                     print("Pala recorder work updated." if changed else "No runnable Pala recorder work.")
@@ -1481,6 +1561,8 @@ def main():
             finally:
                 with contextlib.suppress(OSError, UsbSyncError):
                     _expect_ok(link, "CLOSE")
+            if not bridge.local_transcription_ready():
+                raise UsbSyncError("Local Dictation is unavailable or busy.")
             result = sync_one(link, selected_tokens, bridge.transcribe_local, note=args.note,
                               stage_transcript=stage, activity=usb_activity, cached_segment=getattr(bridge,"cached_segment",None), segmented=getattr(bridge,"transcribe_segment",None), replay=bridge.replay_transcription,
                               device=device)

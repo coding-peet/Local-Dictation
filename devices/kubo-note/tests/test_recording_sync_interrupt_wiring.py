@@ -30,18 +30,32 @@ class RecordingSyncInterruptWiring(unittest.TestCase):
         self.assertLess(loop.index("recordBeforeResumingSync()"), loop.index("pollUsbBacklog()"))
         self.assertIn("(bothButtonsUp() && upperButton.pressLatched))) stopBluetoothSync();", loop)
 
-    def test_only_empty_work_replies_close_a_drained_request(self):
+    def test_only_drained_or_paired_intake_sessions_finish_a_request(self):
         close = between(MAIN, "void finishDrainedRecordingSync() {", "void rememberRecordingSyncNote(")
-        for guard in ("!noteCatalogReady()", "!syncQueueReady()", "recordingRequestedDuringSync()",
-                      "queue.audio || (queue.organization && !PALA_RECORDER_FIRST)"):
-            self.assertLess(close.index(guard), close.index("recordingSync.finish()"))
+        finish = close.index("recordingSync.finish()")
+        for guard in ("!recordingSync.running()", "!noteCatalogReady()", "!syncQueueReady()",
+                      "recordingRequestedDuringSync()"):
+            self.assertLess(close.index(guard), finish)
+        checks = between(close, "#if PALA_STAGE3", "#endif").split("#else")
+        self.assertIn("if (queue.audio && recorderHasUnsubmittedAudio()) return;", checks[0])
+        self.assertIn("if (queue.audio || (queue.organization && !PALA_RECORDER_FIRST)) return;", checks[1])
+        self.assertLess(close.index("#endif"), finish)
+
         ble = between(USB, "void nextBluetoothWork()", "bool offerRecording(")
+        empty_ble = between(ble, "else if (!note) {", '} else {')
         usb = between(USB, "void selectRecording(", "void exportTranscript(")
-        self.assertIn("finishDrainedRecordingSync();", ble)
-        self.assertIn("finishDrainedRecordingSync();", usb)
+        empty_usb = between(usb, "if (selected) return;", "if (owner == Link::Bluetooth)")
         recorder = between(USB, "bool handleRecorderWork(", "void handleCommand(")
-        self.assertIn('if (syncQueueCounts().audio == 0) finishDrainedRecordingSync();', recorder)
-        self.assertEqual(USB.count("finishDrainedRecordingSync();"), 3)
+        empty_recorder = between(recorder, "if (!selected.note) {", '} else {')
+        self.assertIn("if (intakeProtocol || syncQueueCounts().audio == 0)", empty_recorder)
+        intake_close = between(USB, 'else if (command == "CLOSE"', 'else if (deliveryOnly)')
+        self.assertIn("if (intakeProtocol && intakeSelected)", intake_close)
+        allowed = [empty_ble, empty_usb, empty_recorder, intake_close]
+        source = USB
+        for block in allowed:
+            self.assertIn("finishDrainedRecordingSync();", block)
+            source = source.replace(block, "", 1)
+        self.assertNotIn("finishDrainedRecordingSync();", source)
 
     def test_common_record_entry_resumes_the_actual_schedule_only(self):
         capture = between(MAIN, "void captureMemory() {", "void askBrain() {")

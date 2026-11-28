@@ -53,6 +53,7 @@
 #include "calendar_week.h"
 #include "task_visibility.h"
 #include "viewer_i18n.h"
+#include "ui_locale.h"
 #include "memory_response.h"
 #include "http_response.h"
 #include "http_transfer.h"
@@ -426,13 +427,24 @@ void confirmWifiTranscriptReceipt(int note, const String& peer) {
 }
 #endif
 
+struct WifiRecordingParts {
+  unsigned index, count;
+  uint32_t crc;
+  String peer;
+  recording_parts::TranscriptArchive& archive;
+  bool pending = false;
+  bool checkLastOnly = false;
+};
+
 static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum = 0,
-                               unsigned part=0, unsigned count=0, uint32_t crc=0,
-                               recording_parts::TranscriptArchive* archive=nullptr) {
+                               WifiRecordingParts* parts = nullptr) {
+  const unsigned part = parts ? parts->index : 0, count = parts ? parts->count : 0;
+  const uint32_t crc = parts ? parts->crc : 0;
+  bool useIntake = false;
   permanentCloudFailure = false;
   transcriptionHadNoSpeech = false;
 #if PALA_BRIDGE_DISCOVERY
-  const auto selected = selectedWifiBridge();
+  const auto selected = parts ? notePeerById(parts->peer) : selectedWifiBridge();
   ProviderClient client(noteNum > 0 && !PALA_RECORDER_FIRST ?
       notePeerById(recordingBridge(noteNum, selected.id)) : selected);
 #else
@@ -440,16 +452,23 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
 #endif
   const String apiKey = providerCredential(client);
   if (apiKey.length() < 10) return false;
-  auto readTranscript = [&](const char* body) {
-    JsonDocument transcriptDocument;
-    if (deserializeJson(transcriptDocument,body)) return false;
+  auto readTranscript = [&](const JsonDocument& transcriptDocument) {
     if (count) {
-      if (!transcriptDocument["part"].is<unsigned>() || transcriptDocument["part"].as<unsigned>()!=part ||
-          transcriptDocument["count"].as<unsigned>()!=count || !transcriptDocument["crc"].is<uint32_t>() ||
+      if (!transcriptDocument["part"].is<unsigned>() || transcriptDocument["part"].as<unsigned>() != part ||
+          !transcriptDocument["count"].is<unsigned>() || transcriptDocument["count"].as<unsigned>() != count || !transcriptDocument["crc"].is<uint32_t>() ||
           transcriptDocument["crc"].as<uint32_t>()!=crc) return false;
-      if (!archive || !transcriptDocument["piece"].is<const char*>()) return false;
-      const auto piece=transcriptDocument["piece"].as<JsonString>();
-      if (!archive->piece(part,piece.c_str(),piece.size())) return false;
+#if PALA_STAGE3
+      if (transcriptDocument["pending"] == true) {
+        parts->pending = true;
+        return true;
+      }
+#endif
+      if (!transcriptDocument["piece"].is<const char*>()) return false;
+      // A Bridge may finish earlier parts while this upload is in flight.
+      // Rebuild from receipt zero on the next pass if any piece was pending.
+      if (parts->pending || parts->checkLastOnly) return true;
+      const auto piece = transcriptDocument["piece"].as<JsonString>();
+      if (!parts->archive.piece(part, piece.c_str(), piece.size())) return false;
       if (part+1<count) return true;
     }
     if (!transcriptDocument["text"].is<const char*>()) return false;
@@ -472,13 +491,19 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
     secureClient(client);
     JsonDocument query;
     query["note"]=noteNum; query["part"]=part; query["count"]=count; query["crc"]=crc;
+#if PALA_STAGE3
+    query["deferred"] = true;
+#endif
     String payload, reply;
     serializeJson(query,payload);
     if (!postBackgroundJson(client,"/pala/recording-part-status",apiKey,payload,reply,12000,nullptr))
       return false;
     JsonDocument status;
     if (deserializeJson(status,reply)) return false;
-    if (status["missing"]!=true) return readTranscript(reply.c_str());
+    if (status["missing"] != true) return readTranscript(status);
+    // Another paired Bridge may still need the recording. Upload in order.
+    if (parts->checkLastOnly) return true;
+    useIntake = PALA_STAGE3 && status["intake"] == true;
     client.stop();
   }
   File f = SD_MMC.open(wavPath.c_str());
@@ -512,7 +537,9 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
   if (!connectProvider(client)) { f.close(); return false; }
   const uint32_t connectedAt = millis();
 
-  String headers = String(count ? "POST /pala/recording-part HTTP/1.1\r\n" : "POST /v1/audio/transcriptions HTTP/1.1\r\n") +
+  const char* route = useIntake ? "/pala/recording-part-intake" :
+                      count ? "/pala/recording-part" : "/v1/audio/transcriptions";
+  String headers = String("POST ") + route + " HTTP/1.1\r\n" +
                    "Host: " + providerAuthority(client) + "\r\n" +
                    "Authorization: Bearer " + apiKey + "\r\n" +
                    "Content-Type: multipart/form-data; boundary=" + bnd + "\r\n" +
@@ -568,7 +595,7 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
   uint32_t firstByteAt = responseStarted;
   bool receivedAny = false;
   PalaHttpResponse response;
-  while (!response.done() && !response.failed() && millis() - responseStarted < (PALA_MAC_BRIDGE ? 250000UL : 60000UL)) {
+  while (!response.done() && !response.failed() && millis() - responseStarted < (useIntake ? 20000UL : PALA_MAC_BRIDGE ? 250000UL : 60000UL)) {
     if (palaBackgroundNetworkMode() && recordingRequestedDuringSync()) {
       client.stop();
       return false;
@@ -590,7 +617,8 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
                   response.error ? response.error : "timeout or non-success response");
     return false;
   }
-  if (!readTranscript(response.body.c_str())) return false;
+  JsonDocument receipt;
+  if (deserializeJson(receipt, response.body.c_str()) || !readTranscript(receipt)) return false;
   Serial.printf("[Whisper] tls=%lu ms upload=%lu ms model=%lu ms total=%lu ms bytes=%u body=%u\n",
                 static_cast<unsigned long>(connectedAt - startedAt),
                 static_cast<unsigned long>(uploadedAt - connectedAt),
@@ -601,8 +629,11 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
   return true;
 }
 
-bool transcribe(const String& wavPath, int noteNum) {
-  return note_transcript::useCommittedOrTranscribe(storedNoteTranscript(noteNum),
+enum class WifiTranscription { Failed, Pending, Ready };
+
+static WifiTranscription transcribeRecording(const String& wavPath, int noteNum, bool previouslyAccepted = false) {
+  bool accepted = false;
+  const bool saved = note_transcript::useCommittedOrTranscribe(storedNoteTranscript(noteNum),
       [&] { return reconcileNoteTranscript(noteNum); },
       [&] {
         String text;
@@ -613,12 +644,45 @@ bool transcribe(const String& wavPath, int noteNum) {
         if (state!=recording_parts::State::Complete && state!=recording_parts::State::Interrupted) return false;
         recording_parts::TranscriptArchive archive;
         archive.start(std::string("/sdcard")+wavPath.c_str(),"wifi");
-        for (unsigned i=0;i<parts.size();++i) {
-          const auto name=recording_parts::path(wavPath.c_str(),i);
-          if (!transcribeTextOnce(name.c_str(),text,noteNum,i,parts.size(),parts[i].crc,&archive)) return false;
+        String peer;
+#if PALA_BRIDGE_DISCOVERY
+        peer = selectedWifiBridge().id;
+        if (peer.isEmpty()) return false;
+#endif
+        WifiRecordingParts transfer{0, static_cast<unsigned>(parts.size()), 0, peer, archive};
+        if (previouslyAccepted && parts.size() > 1) {
+          // The Bridge recognizes parts in order. A pending final receipt means
+          // there is no complete transcript to collect on this sync.
+          transfer.checkLastOnly = true;
+          transfer.index = transfer.count - 1;
+          transfer.crc = parts.back().crc;
+          if (!transcribeTextOnce(wavPath, text, noteNum, &transfer)) return false;
+          if (transfer.pending) {
+            accepted = true;
+            return false;
+          }
+          transfer.checkLastOnly = false;
         }
+        for (unsigned i = 0; i < parts.size(); ++i) {
+          transfer.index = i;
+          transfer.crc = parts[i].crc;
+          const auto name = recording_parts::path(wavPath.c_str(), i);
+          if (!transcribeTextOnce(name.c_str(), text, noteNum, &transfer)) return false;
+        }
+#if PALA_STAGE3
+        if (transfer.pending) {
+          accepted = markRecorderProcessing(noteNum);
+          return false;
+        }
+#endif
         return archive.finish(parts.size(),{text.c_str(),text.length()}) && saveNoteTranscript(noteNum,text);
       });
+  if (saved) return WifiTranscription::Ready;
+  return accepted ? WifiTranscription::Pending : WifiTranscription::Failed;
+}
+
+bool transcribe(const String& wavPath, int noteNum) {
+  return transcribeRecording(wavPath, noteNum) == WifiTranscription::Ready;
 }
 
 bool transcribeQuestion(const String& wavPath, String& question) {
@@ -1763,14 +1827,26 @@ int processPendingNotes(int preferredNote, int maxNotes) {
       if (recording) recording.close();
       // One network stage per background pass keeps the device responsive
       // between transcription, organization, and semantic indexing.
-      if (!writeNoteQueueState(noteNum, "transcribing")) continue;
-      if (transcribe(String(wavPath), noteNum)) {
+#if PALA_STAGE3
+      const bool previouslyAccepted = entry->processing;
+#else
+      constexpr bool previouslyAccepted = false;
+#endif
+      if (!previouslyAccepted && !writeNoteQueueState(noteNum, "transcribing")) continue;
+      const auto result = transcribeRecording(String(wavPath), noteNum, previouslyAccepted);
+      if (result == WifiTranscription::Pending) return kWifiProcessingHandoff;
+      if (result == WifiTranscription::Ready) {
         stage2::transport("wifi", "transcribed", noteNum);
         writeNoteQueueState(noteNum, "organizing", nullptr, false, true);
         done++;
       } else if (!recordingRequestedDuringSync()) {
-        writeNoteQueueState(noteNum, permanentCloudFailure ? "blocked" : "retry",
-                            transcriptionHadNoSpeech ? "no speech recognized" : "transcription failed", !transcriptionHadNoSpeech);
+        const bool saved = writeNoteQueueState(noteNum, permanentCloudFailure ? "blocked" : "retry",
+            transcriptionHadNoSpeech ? "no speech recognized" : "transcription failed", !transcriptionHadNoSpeech);
+#if PALA_STAGE3
+        if (saved && permanentCloudFailure) clearRecorderProcessing(noteNum);
+#else
+        (void)saved;
+#endif
       }
       continue;
     }
@@ -1863,22 +1939,22 @@ static String portalCss() {
   );
 }
 
-static String viewerNamedText(const char* de, const char* en) {
-  String text(viewerText(de, en));
+static String viewerNamedText(ViewerId id) {
+  String text(viewerText(id));
   text.replace("{name}", palaNoteName());
   return text;
 }
 
 static String portalPageStart(const String& title) {
-  return "<!doctype html><html><head><meta charset='utf-8'>"
+  return String("<!doctype html><html lang='") + viewerLocale() + "'><head><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          "<title>" + htmlEscape(title) + "</title>" + portalCss() + "</head><body><div class='wrap'>";
 }
 
 static String portalNav(const String& active) {
   auto link = [&](const String& id, const String& href, const String& icon,
-                  const char* deLabel, const char* enLabel) {
-    const String label = htmlEscape(viewerText(deLabel, enLabel));
+                  ViewerId labelId) {
+    const String label = htmlEscape(viewerText(labelId));
     return "<a class='navlink " + String(active == id ? "active' aria-current='page" : "") +
            "' href='" + href + "' aria-label='" + label + "' title='" + label + "'>"
            "<span class='navicon'>" + icon + "</span><span class='navlabel'>" + label + "</span></a>";
@@ -1890,28 +1966,34 @@ static String portalNav(const String& active) {
   const String settingsIcon = "<svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='12' cy='12' r='3'/><path d='M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1A8 8 0 0 0 15 6l-.4-2.6h-4L10 6a8 8 0 0 0-1.5 1L6 6 4 9.4 6.1 11a7 7 0 0 0 0 2L4 14.6 6 18l2.5-1a8 8 0 0 0 1.5 1l.5 2.6h4L15 18a8 8 0 0 0 1.5-1l2.5 1 2-3.4-2.1-1.6a7 7 0 0 0 .1-1Z'/></svg>";
   const String name = htmlEscape(palaNoteName());
   return "<nav class='nav'><div class='brand' title='" + name + "'>" + name + "</div><div class='navlinks'>" +
-         link("today", "/", homeIcon, "Heute", "Today") +
-         link("memories", "/#memories", memoriesIcon, "Gedanken", "Memories") +
-         link("tasks", "/tasks", tasksIcon, "Aufgaben", "Tasks") +
-         link("calendar", "/calendar", calendarIcon, "Kalender", "Calendar") +
-         link("settings", "/settings", settingsIcon, "Setup", "Setup") + "</div></nav>";
+         link("today", "/", homeIcon, ViewerId::Today) +
+         link("memories", "/#memories", memoriesIcon, ViewerId::MemoriesLabel) +
+         link("tasks", "/tasks", tasksIcon, ViewerId::Tasks) +
+         link("calendar", "/calendar", calendarIcon, ViewerId::Calendar) +
+         link("settings", "/settings", settingsIcon, ViewerId::Setup) + "</div></nav>";
 }
 
 static String localizedQueueState(const String& state) {
-  if (state == "blocked") return String(viewerText("Noch nicht transkribiert.", "Not transcribed yet."));
-  if (state == "indexing") return String(viewerText("wird sortiert", "indexing"));
-  if (state == "ready") return String(viewerText("bereit", "ready"));
-  if (state == "retry") return String(viewerText("erneuter Versuch", "retry"));
-  return state;
+  if (state == "blocked") return String(viewerText(ViewerId::NotTranscribedYet));
+  if (state == "indexing") return String(viewerText(ViewerId::Indexing));
+  if (state == "ready") return String(viewerText(ViewerId::Ready));
+  if (state == "retry") return String(viewerText(ViewerId::Retry));
+  if (state == "queued") return viewerText(ViewerId::Queued);
+  if (state == "organizing") return viewerText(ViewerId::QueueOrganizing);
+  if (state == "transcribing") return viewerText(ViewerId::QueueTranscribing);
+  if (state == "usb-local") return viewerText(ViewerId::QueueLocal);
+  if (state == "storage-error") return viewerText(ViewerId::QueueStorageError);
+  if (state.isEmpty()) return {};
+  return palaUiLanguage() == "sk" ? String(viewerText(ViewerId::UnknownState)) : state;
 }
 
 static String localizedQueueError(const String& error) {
-  if (error == "upload limit exceeded") return String(viewerText("Transkription fehlgeschlagen", "Transcription failed")) + " (>25 MB)";
-  if (error == "empty recording") return String(viewerText("Transkription fehlgeschlagen", "Transcription failed")) + " (0 s)";
-  if (error == "indexing failed") return String(viewerText("Sortieren fehlgeschlagen", "Indexing failed"));
-  if (error == "transcription failed") return String(viewerText("Transkription fehlgeschlagen", "Transcription failed"));
-  if (error == "organization failed") return String(viewerText("Einordnen fehlgeschlagen", "Organization failed"));
-  return error;
+  if (error == "upload limit exceeded") return String(viewerText(ViewerId::TranscriptionFailed)) + " (>25 MB)";
+  if (error == "empty recording") return String(viewerText(ViewerId::TranscriptionFailed)) + " (0 s)";
+  if (error == "indexing failed") return String(viewerText(ViewerId::IndexingFailed));
+  if (error == "transcription failed") return String(viewerText(ViewerId::TranscriptionFailed));
+  if (error == "organization failed") return String(viewerText(ViewerId::OrganizationFailed));
+  return palaUiLanguage() == "sk" ? String(viewerText(ViewerId::ProcessingFailed)) : error;
 }
 
 // ─── Portal handlers ───────────────────────────────────────────────────────
@@ -1939,11 +2021,11 @@ static void appendMemoryPager(String& html, const MemoryPage& page, const char* 
   html += "<div class='pager'>";
   if (page.number > 1)
     html += String("<a class='btn' href='") + path + "?page=" + String(page.number - 1) + anchor + "'>" +
-            String(viewerText("Neuere", "Newer")) + "</a>";
+            String(viewerText(ViewerId::Newer)) + "</a>";
   html += "<span class='pill'>" + String(page.number) + " / " + String(page.total) + "</span>";
   if (page.number < page.total)
     html += String("<a class='btn' href='") + path + "?page=" + String(page.number + 1) + anchor + "'>" +
-            String(viewerText("Ältere", "Older")) + "</a>";
+            String(viewerText(ViewerId::Older)) + "</a>";
   html += "</div>";
 }
 
@@ -1952,16 +2034,16 @@ static void appendMemorySearch(String& html, const char* label) {
   html += "<div class='toolbar'><input id='memory-search' class='search' type='search' placeholder='" +
           escapedLabel + "' aria-label='" + escapedLabel + "'></div>"
           "<p class='empty' id='memory-search-empty' role='status' hidden>" +
-          htmlEscape(viewerText("Keine passenden Gedanken auf dieser Seite.", "No matching memories on this page.")) +
+          htmlEscape(viewerText(ViewerId::NoMatchingMemoriesOnThisPage)) +
           "</p>";
 }
 
 static String memoryPreviewTitle(int num, const String& transcript, bool hasText) {
-  if (!hasText) return String(viewerText("Gedanke ", "Memory ")) + String(num);
+  if (!hasText) return String(viewerText(ViewerId::Memory)) + String(num);
   String title = transcript;
   title.replace("\n", " ");
   title.trim();
-  if (title.isEmpty()) return String(viewerText("Gedanke ", "Memory ")) + String(num);
+  if (title.isEmpty()) return String(viewerText(ViewerId::Memory)) + String(num);
   return title.length() > 58 ? title.substring(0, 58) + "..." : title;
 }
 
@@ -1973,7 +2055,7 @@ static void appendMemoryCardHeader(String& html, int num, const String& title, c
     const String escaped = htmlEscape(capturedUtc);
     html += "<div class='date' data-utc='" + escaped + "'>" + escaped + "</div>";
   } else {
-    html += "<div class='date'>" + String(viewerText("Zeit nicht festgelegt", "time not set")) + "</div>";
+    html += "<div class='date'>" + String(viewerText(ViewerId::TimeNotSet)) + "</div>";
   }
   html += "</div>";
   if (badge.length()) html += "<span class='topic'>" + htmlEscape(badge) + "</span>";
@@ -1990,7 +2072,7 @@ static void appendMemoryBrowserScript(String& html) {
           "card.classList.toggle('hidden',!visible);if(visible)matches++;});noMatches.hidden=!q||matches>0;});}"
           "document.querySelectorAll('[data-utc]').forEach(function(el){"
           "var d=new Date(el.dataset.utc);"
-          "if(!isNaN(d)){el.textContent=d.toLocaleString([],{year:'numeric',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'});}"
+          "if(!isNaN(d)){el.textContent=d.toLocaleString(document.documentElement.lang,{year:'numeric',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'});}"
           "});"
           "</script>";
 }
@@ -1998,25 +2080,25 @@ static void appendMemoryBrowserScript(String& html) {
 static void addPortalHeapUsage(String& html, const char* label, const HeapUsage& usage) {
   if (!usage.totalBytes) return;
   html += "<div class='portal-heap'>" + String(label) + " " + String(usage.usedPercent()) +
-          "% " + viewerText("aktuell", "current") + " &middot; " + String(usage.peakPercent()) +
-          "% " + viewerText("Spitze seit Neustart", "peak since restart") + "</div>";
+          "% " + viewerText(ViewerId::Current) + " &middot; " + String(usage.peakPercent()) +
+          "% " + viewerText(ViewerId::PeakSinceRestart) + "</div>";
 }
 
 static void handlePortalRoot() {
   const BatteryReading battery = readBattery();
   const MemoryPage page = memoryPage(static_cast<int>(noteIndex.size()), 20);
 
-  String html = portalPageStart(palaNoteName() + " · " + viewerText("Heute", "Today"));
+  String html = portalPageStart(palaNoteName() + " · " + viewerText(ViewerId::Today));
 
   html += portalNav("today");
   html += "<div class='top'><div><div class='sub'>" +
-          String(viewerText("TERMINE, AUFGABEN UND GEDANKEN", "APPOINTMENTS, TASKS AND MEMORIES")) + "</div><h1>" +
-          String(viewerText("Heute.", "Today.")) + "</h1></div>"
+          String(viewerText(ViewerId::AppointmentsTasksAndMemories)) + "</div><h1>" +
+          String(viewerText(ViewerId::TodayLabel)) + "</h1></div>"
           "<div class='portal-health'><div class='pill'>" + String(battery.valid ? String(battery.percent) + "% / " +
           String(battery.millivolts / 1000.0f, 2) + " V · " : "") +
-          String(noteIndex.size()) + " " + viewerText("Gedanken", "memories") + "</div>";
+          String(noteIndex.size()) + " " + viewerText(ViewerId::Memories) + "</div>";
   const MemoryTelemetry memory = readMemoryTelemetry();
-  addPortalHeapUsage(html, viewerText("Interner RAM", "Internal RAM"), memory.internal);
+  addPortalHeapUsage(html, viewerText(ViewerId::InternalRam), memory.internal);
   addPortalHeapUsage(html, "PSRAM", memory.psram);
   html += "</div></div>";
 
@@ -2064,7 +2146,7 @@ static void handlePortalRoot() {
         page.rows += "<div class='todayitem'><form class='checkform' action='/task/status' method='post'>"
             "<input type='hidden' name='id' value='" + htmlEscape(item.id) + "'>"
             "<input type='hidden' name='done' value='1'><input type='hidden' name='return' value='/'><button "
-            "class='check' aria-label='" + String(viewerText("Erledigen", "Complete")) + "' type='submit'></button></form>"
+            "class='check' aria-label='" + String(viewerText(ViewerId::Complete)) + "' type='submit'></button></form>"
             "<span>" + htmlEscape(item.text) + "</span></div>";
       }
       return ++page.shown < 4;
@@ -2077,53 +2159,53 @@ static void handlePortalRoot() {
   if (indexReady) agendaTaskCounts(taskCount, openTasks);
   const bool eventsReady = indexReady && (!*eventsFrom || readPreview(events, eventsFrom));
   const bool tasksReady = indexReady && (!openTasks || readPreview(tasks));
-  const char* updating = viewerText("Index wird aktualisiert.", "The agenda index is updating.");
+  const char* updating = viewerText(ViewerId::TheAgendaIndexIsUpdating);
   html += "<div class='todaygrid'><section class='card lilac'><div class='num'>" +
-          String(viewerText("TERMINE HEUTE", "TODAY'S SCHEDULE")) + "</div><h2 class='title'>" +
-          String(!eventsReady || events.shown ? viewerText("Dein Tag auf einen Blick.", "Your day at a glance.")
-                                            : viewerText("Ein freier Tag.", "A clear day.")) +
+          String(viewerText(ViewerId::TodaySSchedule)) + "</div><h2 class='title'>" +
+          String(!eventsReady || events.shown ? viewerText(ViewerId::YourDayAtAGlance)
+                                            : viewerText(ViewerId::AClearDay)) +
           "</h2><div class='todaylist'>";
   if (!eventsReady)
     html += "<p class='text'>" + String(updating) + "</p>";
   else if (today.isEmpty())
-    html += "<p class='text'>" + String(viewerText("Datum fehlt.", "Date not set.")) + "</p>";
+    html += "<p class='text'>" + String(viewerText(ViewerId::DateNotSet)) + "</p>";
   else if (events.shown)
     html += events.rows;
   else
-    html += "<p class='text'>" + String(viewerText("Heute ist noch kein Termin eingetragen.", "No appointments are scheduled today.")) + "</p>";
-  html += "</div><div class='actions'><a class='btn primary' href='/calendar'>" + String(viewerText("Kalender öffnen", "Open calendar")) + "</a></div></section>";
-  html += "<section class='card sand'><div class='num'>" + String(viewerText("OFFENE AUFGABEN", "OPEN TASKS")) +
-          "</div><h2 class='title'>" + String(!tasksReady || tasks.shown ? viewerText("Als Nächstes.", "Up next.")
-                                                                        : viewerText("Alles erledigt.", "All caught up.")) +
+    html += "<p class='text'>" + String(viewerText(ViewerId::NoAppointmentsAreScheduledToday)) + "</p>";
+  html += "</div><div class='actions'><a class='btn primary' href='/calendar'>" + String(viewerText(ViewerId::OpenCalendar)) + "</a></div></section>";
+  html += "<section class='card sand'><div class='num'>" + String(viewerText(ViewerId::OpenTasks)) +
+          "</div><h2 class='title'>" + String(!tasksReady || tasks.shown ? viewerText(ViewerId::UpNext)
+                                                                        : viewerText(ViewerId::AllCaughtUp)) +
           "</h2><div class='todaylist'>";
   if (!tasksReady)
     html += "<p class='text'>" + String(updating) + "</p>";
   else if (tasks.shown)
     html += tasks.rows;
   else
-    html += "<p class='text'>" + String(viewerText("Du hast gerade keine offene Aufgabe.", "You have no open tasks right now.")) + "</p>";
-  html += "</div><div class='actions'><a class='btn' href='/tasks'>" + String(viewerText("Alle Aufgaben", "All tasks")) + "</a></div></section></div>";
+    html += "<p class='text'>" + String(viewerText(ViewerId::YouHaveNoOpenTasksRightNow)) + "</p>";
+  html += "</div><div class='actions'><a class='btn' href='/tasks'>" + String(viewerText(ViewerId::AllTasks)) + "</a></div></section></div>";
 
   const SyncQueueCounts pending = syncQueueCounts();
   html += "<div class='stats'><div class='stat'><b>" + String(noteIndex.size()) +
-          "</b><span>" + String(viewerText("Gedanken", "Memories")) + "</span></div><div class='stat'><b>" +
+          "</b><span>" + String(viewerText(ViewerId::MemoriesLabel)) + "</span></div><div class='stat'><b>" +
           (tasksReady ? String(openTasks) : String("—")) + "</b><span>" +
-          String(viewerText("Offene Aufgaben", "Open tasks")) + "</span></div><div class='stat'><b>" +
+          String(viewerText(ViewerId::OpenTasksLabel)) + "</span></div><div class='stat'><b>" +
           (syncQueueReady() ? String(pending.audio + pending.organization) : String("—")) +
-          "</b><span>" + String(viewerText("Wartet auf Sync", "Pending sync")) + "</span></div></div>";
+          "</b><span>" + String(viewerText(ViewerId::PendingSync)) + "</span></div></div>";
   html += "<form class='card ask' action='/ask' method='post'>"
-          "<input name='question' maxlength='240' placeholder='" + String(viewerText("Frag deine Gedanken…", "Ask your second brain…")) + "' required>"
-          "<button type='submit'>" + htmlEscape(viewerNamedText("{name} fragen", "Ask {name}")) + "</button></form>";
+          "<input name='question' maxlength='240' placeholder='" + String(viewerText(ViewerId::AskYourSecondBrain)) + "' required>"
+          "<button type='submit'>" + htmlEscape(viewerNamedText(ViewerId::AskName)) + "</button></form>";
 
-  html += "<div class='sectionhead' id='memories'><div><h2>" + String(viewerText("Gedanken", "Memories")) + "</h2><p>" +
-          htmlEscape(viewerNamedText("Gespeicherte Gedanken auf {name}.", "Saved memories on {name}.")) + "</p></div>"
-          "<div class='sectionactions'><a class='btn' href='/export.txt'>" + String(viewerText("Exportieren", "Export")) +
-          "</a><a class='btn' href='/trash'>" + String(viewerText("Papierkorb", "Trash")) + "</a></div></div>";
+  html += "<div class='sectionhead' id='memories'><div><h2>" + String(viewerText(ViewerId::MemoriesLabel)) + "</h2><p>" +
+          htmlEscape(viewerNamedText(ViewerId::SavedMemoriesOnName)) + "</p></div>"
+          "<div class='sectionactions'><a class='btn' href='/export.txt'>" + String(viewerText(ViewerId::Export)) +
+          "</a><a class='btn' href='/trash'>" + String(viewerText(ViewerId::Trash)) + "</a></div></div>";
 
   if (noteIndex.empty()) {
-    html += "<div class='empty'>" + String(viewerText("Noch keine Gedanken gespeichert. Halte REC gedrückt, um etwas festzuhalten.", "No memories saved yet. Hold REC to capture a thought.")) + "</div>";
+    html += "<div class='empty'>" + String(viewerText(ViewerId::NoMemoriesSavedYetHoldRecTo)) + "</div>";
   } else {
-    appendMemorySearch(html, viewerText("Gedanken durchsuchen…", "Search memories…"));
+    appendMemorySearch(html, viewerText(ViewerId::SearchMemories));
     html += "<div class='grid'>";
     for (int v = page.begin; v < page.end; v++) {
       int i = (int)noteIndex.size() - 1 - v;
@@ -2138,26 +2220,26 @@ static void handlePortalRoot() {
       BrainMemory memory = loadBrainMemory(num);
       if (transcript.length() == 0)
         transcript = noteIndex[i].hasText
-          ? String(viewerText("(leeres Transkript)", "(empty transcript)"))
-          : String(viewerText("Noch nicht transkribiert.", "Not transcribed yet."));
+          ? String(viewerText(ViewerId::EmptyTranscript))
+          : String(viewerText(ViewerId::NotTranscribedYet));
 
       const String title = memory.valid ? memory.title : memoryPreviewTitle(num, transcript, noteIndex[i].hasText);
       appendMemoryCardHeader(html, num, title, noteCreatedUtc(num), localizedQueueState(noteQueueState(num)));
       const String queueError = noteQueueError(num);
       if (queueError.length()) {
-        html += "<div class='status'><span class='pill missing'>Retry " + String(noteQueueRetries(num)) +
+        html += "<div class='status'><span class='pill missing'>" + String(viewerText(ViewerId::RetryLabel)) + " " + String(noteQueueRetries(num)) +
                 " · " + htmlEscape(localizedQueueError(queueError)) + "</span></div>";
       }
       if (memory.valid) {
         html += "<p class='text'>" + htmlEscape(memory.summary) + "</p>";
         if (!memory.topics.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Themen", "Topics")) + "</div><div class='actions'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::Topics)) + "</div><div class='actions'>";
           for (const String& topic : memory.topics)
             html += "<span class='topic'>" + htmlEscape(topic) + "</span>";
           html += "</div>";
         }
         if (!memory.people.empty() || !memory.projects.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Verbindungen", "Connections")) + "</div><div class='actions'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::Connections)) + "</div><div class='actions'>";
           for (const String& person : memory.people)
             html += "<span class='topic'>@ " + htmlEscape(person) + "</span>";
           for (const String& project : memory.projects)
@@ -2165,22 +2247,22 @@ static void handlePortalRoot() {
           html += "</div>";
         }
         if (!memory.tasks.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Aufgaben", "Actions")) + "</div><div class='text'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::Actions)) + "</div><div class='text'>";
           for (const String& task : memory.tasks) html += "☐ " + htmlEscape(task) + "<br>";
           html += "</div>";
         }
         if (!memory.decisions.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Entscheidungen", "Decisions")) + "</div><div class='text'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::Decisions)) + "</div><div class='text'>";
           for (const String& decision : memory.decisions) html += "• " + htmlEscape(decision) + "<br>";
           html += "</div>";
         }
         if (!memory.facts.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Gemerktes", "Remembered facts")) + "</div><div class='text'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::RememberedFacts)) + "</div><div class='text'>";
           for (const String& fact : memory.facts) html += "• " + htmlEscape(fact) + "<br>";
           html += "</div>";
         }
         if (!memory.questions.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Offene Fragen", "Open questions")) + "</div><div class='text'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::OpenQuestions)) + "</div><div class='text'>";
           for (const String& question : memory.questions) html += "? " + htmlEscape(question) + "<br>";
           html += "</div>";
         }
@@ -2190,7 +2272,7 @@ static void handlePortalRoot() {
       if (SD_MMC.exists(wavPath)) {
         html += "<audio id='audio-" + String(num) + "' controls preload='metadata' src='/audio?num=" + String(num) + "'></audio>";
         if (!moments.empty()) {
-          html += "<div class='eyebrow'>" + String(viewerText("Momente", "Moments")) + "</div><div class='moments'>";
+          html += "<div class='eyebrow'>" + String(viewerText(ViewerId::Moments)) + "</div><div class='moments'>";
           for (size_t m = 0; m < moments.size(); m++) {
             html += "<button class='moment' type='button' onclick='jumpTo(" + String(num) + "," +
                     String(moments[m]) + ")'>" + String(m + 1) + " · " + formatMoment(moments[m]) + "</button>";
@@ -2199,14 +2281,14 @@ static void handlePortalRoot() {
         }
       }
       html += "<div class='actions'>";
-      html += "<a class='btn primary' href='/txt?num=" + String(num) + "'>" + String(viewerText("TXT herunterladen", "Download TXT")) + "</a>";
+      html += "<a class='btn primary' href='/txt?num=" + String(num) + "'>" + String(viewerText(ViewerId::DownloadTxt)) + "</a>";
       if (SD_MMC.exists(wavPath))
-        html += "<a class='btn' href='/wav?num=" + String(num) + "'>" + String(viewerText("WAV herunterladen", "Download WAV")) + "</a>";
+        html += "<a class='btn' href='/wav?num=" + String(num) + "'>" + String(viewerText(ViewerId::DownloadWav)) + "</a>";
       html += "<form method='post' action='/note/delete' style='margin-left:auto' data-confirm='" +
-              htmlEscape(viewerText("Diesen Gedanken in den Papierkorb verschieben?", "Move this memory to Trash?")) +
+              htmlEscape(viewerText(ViewerId::MoveThisMemoryToTrash)) +
               "' onsubmit='return confirm(this.dataset.confirm)'><input type='hidden' name='num' value='" + String(num) +
               "'><button type='submit' class='btn destructive'>" +
-              String(viewerText("In den Papierkorb", "Move to Trash")) + "</button></form>";
+              String(viewerText(ViewerId::MoveToTrash)) + "</button></form>";
       html += "</div></article>";
     }
     html += "</div>";
@@ -2264,11 +2346,16 @@ static void handlePortalJson() {
   transferServer.send(200, "application/json", json);
 }
 
+static String viewerTag(const String& tag) {
+  return tag == "Inbox" ? String(viewerText(ViewerId::Inbox)) : tag;
+}
+
 static void handleExportTxt() {
   String filter = "All";
   if (transferServer.hasArg("tag")) filter = transferServer.arg("tag");
 
-  String exportText = palaNoteName() + " · Note export\nFilter: " + filter + "\n------------------------------\n\n";
+  String exportText = palaNoteName() + " · " + viewerText(ViewerId::NoteExport) + "\n" + viewerText(ViewerId::Filter) + ": " +
+                      (filter == "All" ? String(viewerText(ViewerId::AllTags)) : viewerTag(filter)) + "\n------------------------------\n\n";
 
   for (int v = 0; v < (int)noteIndex.size(); v++) {
     int i = (int)noteIndex.size() - 1 - v;
@@ -2279,12 +2366,12 @@ static void handleExportTxt() {
     String transcript = readSmallFile(txtPath, 4000);
     if (transcript.length() == 0)
       transcript = noteIndex[i].hasText
-        ? String(viewerText("(leeres Transkript)", "(empty transcript)"))
-        : String(viewerText("Noch nicht transkribiert.", "Not transcribed yet."));
+        ? String(viewerText(ViewerId::EmptyTranscript))
+        : String(viewerText(ViewerId::NotTranscribedYet));
     exportText += "#";
     if (num < 100) exportText += "0";
     if (num < 10)  exportText += "0";
-    exportText += String(num) + " · " + String(noteIndex[i].tag) + "\n";
+    exportText += String(num) + " · " + viewerTag(noteIndex[i].tag) + "\n";
     String createdUtc = noteCreatedUtc(num);
     if (createdUtc.length() > 0) exportText += createdUtc + "\n";
     exportText += "\n" + transcript + "\n\n------------------------------\n\n";
@@ -2308,9 +2395,9 @@ static recording_parts::State readArchiveParts(const char* path,std::vector<reco
 }
 
 static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
-  if (!transferServer.hasArg("num")) { transferServer.send(400, "text/plain", "Missing num"); return; }
+  if (!transferServer.hasArg("num")) { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::MissingNum)); return; }
   int num = transferServer.arg("num").toInt();
-  if (num <= 0) { transferServer.send(400, "text/plain", "Invalid num"); return; }
+  if (num <= 0) { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidNum)); return; }
 #if PALA_RECORDER_FIRST
   RecordingWindow microphone;
   const bool live = monthly_recordings::sequence(num) > 0;
@@ -2318,7 +2405,7 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   const bool live = std::any_of(noteIndex.begin(), noteIndex.end(),
       [num](const NoteEntry& note) { return note.num == num; });
 #endif
-  if (!live || noteIsTrashed(num)) { transferServer.send(404, "text/plain", "File not found"); return; }
+  if (!live || noteIsTrashed(num)) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
   char path[64];
   monthly_recordings::path(path, sizeof(path), NOTES_DIR, num, ext);
   String selectedPath=path;
@@ -2329,7 +2416,7 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
     if (SD_MMC.exists(full)) selectedPath=full;
   }
   File f = SD_MMC.open(selectedPath);
-  if (!f) { transferServer.send(404, "text/plain", "File not found"); return; }
+  if (!f) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
   if (attachment) {
     String filename = String("note_") + String(num) + "." + String(ext);
     transferServer.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
@@ -2340,13 +2427,13 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
     const auto state=readArchiveParts(path,parts);
     if (state!=recording_parts::State::Single) {
       if (state!=recording_parts::State::Complete && state!=recording_parts::State::Interrupted) {
-        transferServer.send(503,"text/plain","Recording recovery pending"); return;
+        transferServer.send(503,"text/plain; charset=utf-8", viewerText(ViewerId::RecordingRecoveryPending)); return;
       }
       uint64_t total=0;
       for (const auto& row:parts) total+=row.bytes;
       uint8_t header[44];
       if (total>UINT32_MAX-44 || f.read(header,sizeof(header))!=sizeof(header)) {
-        transferServer.send(503,"text/plain","Invalid recording"); return;
+        transferServer.send(503,"text/plain; charset=utf-8", viewerText(ViewerId::InvalidRecording)); return;
       }
       capture_wav::putSize(header+4,total+36);
       capture_wav::putSize(header+40,total);
@@ -2413,10 +2500,12 @@ static bool streamArchiveText(File& file) {
 }
 
 static void handleRecorderArchive() {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  auto labelText = [language](note_ui::TextId id) { return note_ui::text(language, id); };
   RecordingWindow microphone;
   const String month = transferServer.arg("month");
   if (!month.isEmpty() && !validArchiveMonth({month.c_str(), month.length()})) {
-    transferServer.send(400, "text/plain", "Invalid archive month");
+    transferServer.send(400, "text/plain; charset=utf-8", labelText(note_ui::TextId::InvalidMonth));
     return;
   }
   const bool monthView = !month.isEmpty();
@@ -2434,7 +2523,7 @@ static void handleRecorderArchive() {
   String path = "/sdcard" + archiveRoot;
   if (monthView) path += "/" + month;
   DIR* directory = opendir(path.c_str());
-  if (!directory) { transferServer.send(404, "text/plain", "Archive month unavailable"); return; }
+  if (!directory) { transferServer.send(404, "text/plain; charset=utf-8", labelText(note_ui::TextId::MonthUnavailable)); return; }
 
   transferServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   if (exporting) transferServer.sendHeader("Content-Disposition",
@@ -2442,19 +2531,19 @@ static void handleRecorderArchive() {
   if (logs) transferServer.sendHeader("X-Content-Type-Options", "nosniff");
   transferServer.send(200, exporting || logs ? "text/plain; charset=utf-8" : "text/html; charset=utf-8", "");
   if (!exporting && !logs) {
-    transferServer.sendContent(portalPageStart("Archive recordings") +
-        "<div class='top'><h1>Archive recordings</h1><a class='btn' href='/settings'>Settings</a></div>");
+    transferServer.sendContent(portalPageStart(labelText(note_ui::TextId::Archive)) +
+        "<div class='top'><h1>" + String(labelText(note_ui::TextId::Archive)) + "</h1><a class='btn' href='/settings'>" + String(labelText(note_ui::TextId::Settings)) + "</a></div>");
     if (monthView) transferServer.sendContent("<div class='actions'><a class='btn' href='" + monthsUrl +
-        "'>Months</a><a class='btn' href='" + monthParam + month +
-        "&amp;export=1'>Download month transcripts</a></div>");
+        "'>" + String(labelText(note_ui::TextId::Months)) + "</a><a class='btn' href='" + monthParam + month +
+        "&amp;export=1'>" + String(labelText(note_ui::TextId::MonthTranscripts)) + "</a></div>");
     else transferServer.sendContent(legacy ?
-        "<p><a class='btn' href='/archive'>Current recordings</a></p>" :
-        "<p><a class='btn' href='/archive?legacy=1'>Earlier recordings</a></p>");
+        "<p><a class='btn' href='/archive'>" + String(labelText(note_ui::TextId::CurrentRecordings)) + "</a></p>" :
+        "<p><a class='btn' href='/archive?legacy=1'>" + String(labelText(note_ui::TextId::EarlierRecordings)) + "</a></p>");
 #if PALA_STAGE3
     if (monthView) {
       transferServer.sendContent("<div class='actions'><a class='btn' href='" + monthParam + month +
-          "&amp;logs=1'>View logs</a><a class='btn' href='/archive/delete?month=" + month +
-          (legacy ? "&amp;legacy=1" : "") + "'>Delete month...</a></div>");
+          "&amp;logs=1'>" + String(labelText(note_ui::TextId::ViewLogs)) + "</a><a class='btn' href='/archive/delete?month=" + month +
+          (legacy ? "&amp;legacy=1" : "") + "'>" + String(labelText(note_ui::TextId::DeleteMonth)) + "</a></div>");
     }
 #endif
   }
@@ -2469,7 +2558,7 @@ static void handleRecorderArchive() {
     const std::string_view name(entry->d_name);
     if (!monthView) {
       if (!validArchiveMonth(name)) continue;
-      const String label = name == "000000" ? "Time not set" : String(entry->d_name);
+      const String label = name == "000000" ? labelText(note_ui::TextId::Undated) : String(entry->d_name);
       transferServer.sendContent("<p><a class='btn' href='" + monthParam +
           String(entry->d_name) + "'>" + label + "</a></p>");
       continue;
@@ -2491,7 +2580,7 @@ static void handleRecorderArchive() {
         const int note = archivedNote(name, month.toInt(), ".wav");
         if (note && monthly_recordings::inRecordings(note) != legacy) {
           const String captured = noteCreatedUtc(note);
-          transferServer.sendContent((captured.isEmpty() ? String("Time not set") : captured) + " #" +
+          transferServer.sendContent((captured.isEmpty() ? String(labelText(note_ui::TextId::Undated)) : captured) + " #" +
               String(note) + (noteHasCommittedTranscript(note) ? " Transcript saved\n" : " Recording saved\n"));
         }
       }
@@ -2515,17 +2604,17 @@ static void handleRecorderArchive() {
     const String number(id);
     const String date = noteCreatedUtc(id);
     transferServer.sendContent("<section class='card'><h2 class='title'>" +
-        htmlEscape(date.isEmpty() ? String("Time not set") : date) + "</h2>"
+        htmlEscape(date.isEmpty() ? String(labelText(note_ui::TextId::Undated)) : date) + "</h2>"
         "<audio controls preload='none' src='/audio?num=" + number + "'></audio>"
-        "<div class='actions'><a class='btn' href='/wav?num=" + number + "'>Download WAV</a>" +
-        (noteHasCommittedTranscript(id) ? "<a class='btn' href='/txt?num=" + number + "'>Transcript</a>" : "") +
+        "<div class='actions'><a class='btn' href='/wav?num=" + number + "'>" + String(labelText(note_ui::TextId::DownloadWav)) + "</a>" +
+        (noteHasCommittedTranscript(id) ? "<a class='btn' href='/txt?num=" + number + "'>" + String(labelText(note_ui::TextId::Transcript)) + "</a>" : "") +
         "</div></section>");
   }
   readError |= closedir(directory) != 0;
   if (readError || pendingPriorityRecording()) { transferServer.client().stop(); return; }
   if (!exporting && !logs) {
     if (more) transferServer.sendContent("<p><a class='btn' href='" + monthParam + month +
-        "&amp;offset=" + String(skip + 40) + "'>Next recordings</a></p>");
+        "&amp;offset=" + String(skip + 40) + "'>" + String(labelText(note_ui::TextId::NextRecordings)) + "</a></p>");
     transferServer.sendContent("</div></body></html>");
   }
   transferServer.sendContent("");
@@ -2545,58 +2634,60 @@ static bool positiveFormValue(const char* name, int& value) {
 
 #if PALA_STAGE3
 static void handleArchiveMonthDeletion(bool submit) {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  auto labelText = [language](note_ui::TextId id) { return note_ui::text(language, id); };
   const String key = transferServer.arg("month");
   const bool legacy = transferServer.arg("legacy") == "1";
   if (archiveMonthDeletionFailed()) {
-    transferServer.send(503, "text/plain; charset=utf-8", "Archive deletion stopped because its saved journal could not be read.");
+    transferServer.send(503, "text/plain; charset=utf-8", labelText(note_ui::TextId::JournalFailed));
     return;
   }
   const auto month = archive_month::parseMonth({key.c_str(), key.length()}, legacy);
   if (!month) {
-    transferServer.send(400, "text/plain", "Invalid archive month");
+    transferServer.send(400, "text/plain; charset=utf-8", labelText(note_ui::TextId::InvalidMonth));
     return;
   }
   const String back = "/archive?month=" + key + (legacy ? "&amp;legacy=1" : "");
-  const String label = month->key == 0 ? String("Time not set") : key.substring(0, 4) + "-" + key.substring(4);
+  const String label = month->key == 0 ? String(labelText(note_ui::TextId::Undated)) : key.substring(0, 4) + "-" + key.substring(4);
   if (submit) {
     const String token = transferServer.arg("confirmation");
     const auto result = confirmArchiveMonthDeletion(*month, {token.c_str(), token.length()});
     if (result != archive_month::Stage::Accepted) {
       const bool changed = result == archive_month::Stage::Changed;
       transferServer.send(changed ? 409 : 503, "text/plain; charset=utf-8",
-          changed ? "The confirmation expired or the month changed. Open it again to review the counts."
-                  : "Storage or delivery is busy. Try again after it reaches a safe point.");
+          changed ? labelText(note_ui::TextId::ConfirmExpired)
+                  : labelText(note_ui::TextId::StorageBusy));
       return;
     }
-    transferServer.send(202, "text/html; charset=utf-8", portalPageStart("Archive deletion scheduled") +
-        "<h1>Archive deletion scheduled</h1><p>The Note will process this month in the background.</p>"
-        "<p><a href='/archive'>Archive</a></p></div></body></html>");
+    transferServer.send(202, "text/html; charset=utf-8", portalPageStart(labelText(note_ui::TextId::DeletionScheduled)) +
+        "<h1>" + String(labelText(note_ui::TextId::DeletionScheduled)) + "</h1><p>" + String(labelText(note_ui::TextId::BackgroundDeletion)) + "</p>"
+        "<p><a href='/archive'>" + String(labelText(note_ui::TextId::Archive)) + "</a></p></div></body></html>");
     return;
   }
   const auto approval = prepareArchiveMonthDeletion(*month);
   if (!approval) {
-    transferServer.send(503, "text/plain; charset=utf-8", "This month is unavailable while storage or delivery is busy.");
+    transferServer.send(503, "text/plain; charset=utf-8", labelText(note_ui::TextId::MonthBusy));
     return;
   }
   const auto& counts = approval->inventory;
-  transferServer.send(200, "text/html; charset=utf-8", portalPageStart("Confirm archive deletion") +
-      "<h1>Delete " + label + (legacy ? " (earlier recordings)" : "") +
-      "?</h1><p>Pending audio: " + String(counts.audio) + "</p><p>Pending delivery: " +
-      String(counts.delivery) + "</p><p>This removes the selected month's local files and pending work.</p>"
-      "<p>Items already delivered to Google stay there.</p>"
+  transferServer.send(200, "text/html; charset=utf-8", portalPageStart(labelText(note_ui::TextId::ConfirmDeletion)) +
+      "<h1>" + String(labelText(note_ui::TextId::DeletePrefix)) + label + (legacy ? labelText(note_ui::TextId::EarlierSuffix) : "") +
+      "?</h1><p>" + String(labelText(note_ui::TextId::PendingAudio)) + String(counts.audio) + "</p><p>" + String(labelText(note_ui::TextId::PendingDelivery)) +
+      String(counts.delivery) + "</p><p>" + String(labelText(note_ui::TextId::MonthDeleteWarning)) + "</p>"
+      "<p>" + String(labelText(note_ui::TextId::GoogleUnaffected)) + "</p>"
       "<form method='post' action='/archive/delete'><input type='hidden' name='month' value='" + key +
       "'><input type='hidden' name='legacy' value='" + (legacy ? "1" : "0") +
       "'><input type='hidden' name='confirmation' value='" + approval->token.c_str() +
-      "'><button type='submit'>Delete this month</button> <a href='" + back +
-      "'>Cancel</a></form></div></body></html>");
+      "'><button type='submit'>" + String(labelText(note_ui::TextId::DeleteThisMonth)) + "</button> <a href='" + back +
+      "'>" + String(labelText(note_ui::TextId::Cancel)) + "</a></form></div></body></html>");
 }
 #endif
 
 static void handleNoteDelete() {
   int num = 0;
-  if (!positiveFormValue("num", num)) { transferServer.send(400, "text/plain", "Invalid memory number"); return; }
+  if (!positiveFormValue("num", num)) { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidMemoryNumber)); return; }
   if (!deleteNote(num)) {
-    transferServer.send(500, "text/plain", "The memory could not be moved to Trash. Check the SD card.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::TheMemoryCouldNotBeMovedTo));
     return;
   }
   if (lastRecNum == num) lastRecNum = -1;
@@ -2617,7 +2708,7 @@ static void handleRecap() {
   String prefix = period == "month" ? localNow.substring(0, min(7, (int)localNow.length()))
                                       : localNow.substring(0, min(10, (int)localNow.length()));
   int latest = noteIndex.empty() ? 0 : noteIndex.back().num;
-  String cacheKey = period + "|" + prefix + "|" + String(noteIndex.size()) + "|" + String(latest);
+  String cacheKey = palaUiLanguage() + "|" + period + "|" + prefix + "|" + String(noteIndex.size()) + "|" + String(latest);
   String recap;
   String cachePath = recapCachePath(period);
   File cached = SD_MMC.open(cachePath);
@@ -2636,14 +2727,14 @@ static void handleRecap() {
       String localCreated = utcToLocalDeviceLabel(memory.createdUtc);
       if (prefix.length() && !localCreated.startsWith(prefix)) continue;
       context += "\n[" + memory.createdUtc + "] " + memory.title + "\n" + memory.summary;
-      for (const String& decision : memory.decisions) context += "\nDecision: " + decision;
-      for (const String& task : memory.tasks) context += "\nTask: " + task;
+      for (const String& decision : memory.decisions) context += "\n" + String(viewerText(ViewerId::Decision)) + ": " + decision;
+      for (const String& task : memory.tasks) context += "\n" + String(viewerText(ViewerId::Task)) + ": " + task;
       included++;
     }
     if (included > 0 && WiFi.status() == WL_CONNECTED) {
       JsonDocument request;
       request["model"] = "gpt-4o-mini"; request["store"] = false; request["max_output_tokens"] = 500;
-      request["instructions"] = "Create a concise private second-brain recap in the language of the memories. Cover progress, decisions, open loops, patterns, and next actions. Use only supplied memories. Use short sections and bullets. Always address the user informally: use du/dein in German, never Sie/Ihr.";
+      request["instructions"] = String("Write the recap in this interface language: ") + palaUiLanguage() + ". Create a concise private second-brain recap. Cover progress, decisions, open loops, patterns, and next actions. Use only supplied memories. Use short sections and bullets. Always address the user informally: use du/dein in German, never Sie/Ihr.";
       request["input"] = String("Period: ") + period + "\nMemories:" + context;
       String payload, response; serializeJson(request, payload);
       if (openAiJsonPost("/v1/responses", payload, response)) recap = responseOutputText(response);
@@ -2662,13 +2753,13 @@ static void handleRecap() {
     }
   }
 
-  String html = portalPageStart(palaNoteName() + " · " + viewerText("Rückblick", "Recap"));
+  String html = portalPageStart(palaNoteName() + " · " + viewerText(ViewerId::Recap));
   const String recapTitle = period == "month"
-    ? String(viewerText("dieser Monat.", "this month."))
-    : String(viewerText("heute erinnert.", "today, recalled."));
+    ? String(viewerText(ViewerId::ThisMonth))
+    : String(viewerText(ViewerId::TodayRecalled));
   html += "<div class='top'><div><h1>" + recapTitle + "</h1>"
-          "<div class='sub'>" + String(included) + " " + String(viewerText("Gedanken in diesem Rückblick", "memories in this recap")) + "</div></div><a class='btn' href='/'>" + String(viewerText("Zurück", "Back")) + "</a></div>";
-  html += "<div class='card'><p class='text'>" + htmlEscape(recap.length() ? recap : String(viewerText("In diesem Zeitraum gibt es noch keine verstandenen Gedanken.", "No understood memories in this period yet."))) + "</p></div>";
+          "<div class='sub'>" + String(included) + " " + String(viewerText(ViewerId::MemoriesInThisRecap)) + "</div></div><a class='btn' href='/'>" + String(viewerText(ViewerId::Back)) + "</a></div>";
+  html += "<div class='card'><p class='text'>" + htmlEscape(recap.length() ? recap : String(viewerText(ViewerId::NoUnderstoodMemoriesInThisPeriodYet))) + "</p></div>";
   html += "</div></body></html>";
   transferServer.send(200, "text/html", html);
 }
@@ -2677,11 +2768,11 @@ static void handleDeleteAllNotes() {
   String confirmation = transferServer.arg("confirmation");
   confirmation.trim();
   if (confirmation != "MOVE ALL" && confirmation != "DELETE ALL") {
-    transferServer.send(400, "text/plain", "Confirmation did not match. Enter MOVE ALL.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::ConfirmationDidNotMatchEnterMoveAll));
     return;
   }
   if (!deleteAllNotes()) {
-    transferServer.send(500, "text/plain", "Could not move every memory. Review Trash before retrying.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotMoveEveryMemoryReviewTrash));
     return;
   }
   lastRecNum = -1;
@@ -2699,9 +2790,9 @@ static void redirectToTrash(bool keepPage = false) {
 static void handleTrashRestore() {
   int num = 0;
   if (!positiveFormValue("num", num)) {
-    transferServer.send(400, "text/plain", "Invalid memory number.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidMemoryNumberLabel));
   } else if (!restoreTrashedNote(num)) {
-    transferServer.send(500, "text/plain", "Could not restore this memory. Check the SD card.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotRestoreThisMemoryCheckThe));
   } else {
     redirectToTrash(true);
   }
@@ -2710,9 +2801,9 @@ static void handleTrashRestore() {
 static void handleTrashRetention() {
   int days = 0;
   if (!positiveFormValue("days", days) || days > 3650) {
-    transferServer.send(400, "text/plain", "Enter a retention between 1 and 3650 days.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::EnterARetentionBetween1And3650));
   } else if (!setTrashRetentionDays(days)) {
-    transferServer.send(500, "text/plain", "Could not save Trash retention.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotSaveTrashRetention));
   } else {
     redirectToTrash(true);
   }
@@ -2720,13 +2811,13 @@ static void handleTrashRetention() {
 
 static void handleTrashEmpty() {
   if (transferServer.arg("confirmation") != "EMPTY TRASH") {
-    transferServer.send(400, "text/plain", "Confirmation did not match. Enter EMPTY TRASH.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::ConfirmationDidNotMatchEnterEmptyTrash));
     return;
   }
   bool more = false;
   do {
     if (!emptyTrash(more)) {
-      transferServer.send(500, "text/plain", "Trash could not be fully emptied. Check the SD card.");
+      transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::TrashCouldNotBeFullyEmptiedCheck));
       return;
     }
     if (more) delay(1);
@@ -2735,27 +2826,27 @@ static void handleTrashEmpty() {
 }
 
 static void appendTrashSettings(String& html, int page, bool hasEntries) {
-  html += "<details class='card memory-management'><summary>" + String(viewerText("Papierkorb verwalten", "Manage Trash")) +
+  html += "<details class='card memory-management'><summary>" + String(viewerText(ViewerId::ManageTrash)) +
           "</summary><div class='settingsgrid'><form action='/trash/retention' method='post'>"
           "<input type='hidden' name='page' value='" + String(page) + "'>"
-          "<div class='field'><label for='trash-days'>" + String(viewerText("Aufbewahrung (Tage)", "Keep items in Trash (days)")) +
+          "<div class='field'><label for='trash-days'>" + String(viewerText(ViewerId::KeepItemsInTrashDays)) +
           "</label><input id='trash-days' name='days' type='number' min='1' max='3650' required value='" +
           String(trashRetentionDays()) + "'></div><button type='submit' class='btn'>" +
-          String(viewerText("Aufbewahrung speichern", "Save retention")) + "</button></form>";
+          String(viewerText(ViewerId::SaveRetention)) + "</button></form>";
   html += "<form action='/memories/delete-all' method='post' data-confirm='" +
-          htmlEscape(viewerText("Alle Gedanken in den Papierkorb verschieben?", "Move all memories to Trash?")) +
+          htmlEscape(viewerText(ViewerId::MoveAllMemoriesToTrash)) +
           "' onsubmit='return confirm(this.dataset.confirm)'><div class='field'><label for='move-confirm'>" +
-          String(viewerText("MOVE ALL eingeben, um alle Gedanken in den Papierkorb zu verschieben", "Type MOVE ALL to move all memories to Trash")) +
+          String(viewerText(ViewerId::TypeMoveAllToMoveAllMemories)) +
           "</label><input id='move-confirm' name='confirmation' autocomplete='off' required pattern='MOVE ALL'></div>"
-          "<button class='btn' type='submit'>" + String(viewerText("Alle Gedanken verschieben", "Move all memories to Trash")) +
+          "<button class='btn' type='submit'>" + String(viewerText(ViewerId::MoveAllMemoriesToTrashLabel)) +
           "</button></form>";
   if (hasEntries) {
     html += "<form action='/trash/empty' method='post' class='card danger wide' data-confirm='" +
-            htmlEscape(viewerText("Papierkorb endgültig leeren?", "Permanently empty Trash?")) +
+            htmlEscape(viewerText(ViewerId::PermanentlyEmptyTrash)) +
             "' onsubmit='return confirm(this.dataset.confirm)'><div class='field'><label for='trash-confirm'>" +
-            String(viewerText("EMPTY TRASH eingeben, um den Papierkorb endgültig zu leeren", "Type EMPTY TRASH to permanently remove the items in Trash")) +
+            String(viewerText(ViewerId::TypeEmptyTrashToPermanentlyRemoveThe)) +
             "</label><input id='trash-confirm' name='confirmation' autocomplete='off' required pattern='EMPTY TRASH'></div>"
-            "<button class='btn destructive' type='submit'>" + String(viewerText("Papierkorb leeren", "Empty Trash")) + "</button></form>";
+            "<button class='btn destructive' type='submit'>" + String(viewerText(ViewerId::EmptyTrash)) + "</button></form>";
   }
   html += "</div></details>";
 }
@@ -2763,30 +2854,30 @@ static void appendTrashSettings(String& html, int page, bool hasEntries) {
 static void handleTrashPage() {
   std::vector<TrashedNote> entries;
   const bool listed = listTrashedNotes(entries);
-  const String heading = viewerText("Papierkorb", "Trash");
+  const String heading = viewerText(ViewerId::Trash);
   String html = portalPageStart(palaNoteName() + " · " + heading);
   html += portalNav("");
   html += "<div class='top'><div><h1>" + heading + "</h1></div><a class='btn' href='/#memories'>" +
-          String(viewerText("Zu den Gedanken", "Back to memories")) + "</a></div>";
+          String(viewerText(ViewerId::BackToMemories)) + "</a></div>";
 
   const MemoryPage page = memoryPage(listed ? static_cast<int>(entries.size()) : 0, 12);
   if (!listed || entries.empty()) {
-    html += "<div class='empty'>" + String(listed ? viewerText("Der Papierkorb ist leer.", "Trash is empty.")
-                                                 : viewerText("Papierkorb konnte nicht gelesen werden.", "Could not read Trash.")) +
+    html += "<div class='empty'>" + String(listed ? viewerText(ViewerId::TrashIsEmpty)
+                                                 : viewerText(ViewerId::CouldNotReadTrash)) +
             "</div>";
   } else {
     std::sort(entries.begin(), entries.end(), [](const TrashedNote& a, const TrashedNote& b) {
       return a.trashedAt != b.trashedAt ? a.trashedAt > b.trashedAt : a.num > b.num;
     });
-    appendMemorySearch(html, viewerText("Diesen Papierkorb-Abschnitt durchsuchen…", "Search this page of Trash…"));
+    appendMemorySearch(html, viewerText(ViewerId::SearchThisPageOfTrash));
     html += "<div class='grid'>";
     for (int i = page.begin; i < page.end; ++i) {
       const TrashedNote& entry = entries[i];
       const String num = String(entry.num);
       const String transcript = readSmallFile(openParkedNoteFile(entry.num, ParkedNoteFile::Transcript), 1200);
       appendMemoryCardHeader(html, entry.num, memoryPreviewTitle(entry.num, transcript, !transcript.isEmpty()),
-                             entry.capturedUtc, entry.tag);
-      html += "<p class='text'>" + (transcript.isEmpty() ? String(viewerText("Kein Transkript.", "No transcript."))
+                             entry.capturedUtc, viewerTag(entry.tag));
+      html += "<p class='text'>" + (transcript.isEmpty() ? String(viewerText(ViewerId::NoTranscript))
                                                          : htmlEscape(transcript)) + "</p>";
       if (openParkedNoteFile(entry.num, ParkedNoteFile::Audio)) {
         html += "<audio controls preload='none' src='/trash/audio?num=" + num + "'></audio>";
@@ -2794,7 +2885,7 @@ static void handleTrashPage() {
       html += "<form class='actions' action='/trash/restore' method='post'>"
               "<input type='hidden' name='num' value='" + num + "'>"
               "<input type='hidden' name='page' value='" + String(page.number) + "'>"
-              "<button class='btn primary' type='submit'>" + String(viewerText("Wiederherstellen", "Restore")) +
+              "<button class='btn primary' type='submit'>" + String(viewerText(ViewerId::Restore)) +
               "</button></form></article>";
     }
     html += "</div>";
@@ -2814,12 +2905,12 @@ static void handleTrashPage() {
 static void handleTrashAudio() {
   int num = 0;
   if (!positiveFormValue("num", num)) {
-    transferServer.send(400, "text/plain", "Invalid memory number.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidMemoryNumberLabel));
     return;
   }
   File file = openParkedNoteFile(num, ParkedNoteFile::Audio);
   if (!file) {
-    transferServer.send(404, "text/plain", "File not found");
+    transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound));
     return;
   }
   transferServer.sendHeader("Cache-Control", "no-store");
@@ -2831,24 +2922,24 @@ static void handleBrainAsk() {
   String question = transferServer.arg("question");
   question.trim();
   if (question.length() == 0 || question.length() > 240) {
-    transferServer.send(400, "text/plain", "Invalid question");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidQuestion));
     return;
   }
   String answer;
   std::vector<int> sources;
   bool ok = WiFi.status() == WL_CONNECTED && answerFromBrain(question, answer, sources);
-  const String title = viewerNamedText("{name} fragen", "Ask {name}");
+  const String title = viewerNamedText(ViewerId::AskName);
   String html = portalPageStart(title);
-  html += "<div class='top'><div><h1>" + htmlEscape(title) + "</h1><div class='sub'>" + String(viewerText("FRAGEN AN DEINE GESPEICHERTEN GEDANKEN", "ASK QUESTIONS ABOUT YOUR SAVED MEMORIES")) + "</div></div>"
-          "<a class='btn' href='/'>" + String(viewerText("Zurück", "Back")) + "</a></div>";
-  html += "<div class='card'><div class='num'>" + String(viewerText("Deine Frage", "Your question")) + "</div><h2 class='title'>" + htmlEscape(question) + "</h2>";
+  html += "<div class='top'><div><h1>" + htmlEscape(title) + "</h1><div class='sub'>" + String(viewerText(ViewerId::AskQuestionsAboutYourSavedMemories)) + "</div></div>"
+          "<a class='btn' href='/'>" + String(viewerText(ViewerId::Back)) + "</a></div>";
+  html += "<div class='card'><div class='num'>" + String(viewerText(ViewerId::YourQuestion)) + "</div><h2 class='title'>" + htmlEscape(question) + "</h2>";
   if (ok) {
-    html += "<div class='eyebrow'>" + htmlEscape(viewerNamedText("{name} erinnert sich", "{name} remembers")) + "</div><p class='text'>" + htmlEscape(answer) + "</p>";
-    html += "<div class='eyebrow'>" + String(viewerText("Quellen", "Memory sources")) + "</div><div class='actions'>";
+    html += "<div class='eyebrow'>" + htmlEscape(viewerNamedText(ViewerId::NameRemembers)) + "</div><p class='text'>" + htmlEscape(answer) + "</p>";
+    html += "<div class='eyebrow'>" + String(viewerText(ViewerId::MemorySources)) + "</div><div class='actions'>";
     for (int noteNum : sources) html += "<span class='pill'>#" + String(noteNum) + "</span>";
     html += "</div>";
   } else {
-    html += "<p class='text'>" + htmlEscape(viewerNamedText("{name} konnte nicht antworten. Verbinde das Gerät mit WLAN, hinterlege einen API-Key und synchronisiere zuerst mindestens einen verstandenen Gedanken.", "{name} could not answer. Connect the device to Wi-Fi, add an API key, and sync at least one Smart Memory first.")) + "</p>";
+    html += "<p class='text'>" + htmlEscape(viewerNamedText(ViewerId::NameCouldNotAnswerConnectTheDevice)) + "</p>";
   }
   html += "</div></div></body></html>";
   transferServer.send(ok ? 200 : 503, "text/html", html);
@@ -2856,37 +2947,36 @@ static void handleBrainAsk() {
 
 #if !PALA_BRIDGE_DISCOVERY
 void handleSettingsPage() {
-  const bool de = palaUiLanguage() == "de";
   String speechVoice = palaSpeechVoice();
   String uiLanguage = palaUiLanguage();
-  String html = portalPageStart(palaNoteName() + " · " + viewerText("Setup", "Setup"));
+  String html = portalPageStart(palaNoteName() + " · " + viewerText(ViewerId::Setup));
   html += portalNav("settings");
-  html += "<div class='top'><div><div class='sub'>" + String(viewerText("WLAN, SPRACHE UND KI EINSTELLEN", "MANAGE WI-FI, LANGUAGE AND AI")) +
-          "</div><h1>" + String(viewerText("Setup.", "Setup")) + "</h1></div></div>";
+  html += "<div class='top'><div><div class='sub'>" + String(viewerText(ViewerId::ManageWiFiLanguageAndAi)) +
+          "</div><h1>" + String(viewerText(ViewerId::SetupLabel)) + "</h1></div></div>";
   html += "<div class='status'><span class='pill " + String(palaHasWifi() ? "ok" : "missing") + "'>" +
-          String(palaHasWifi() ? (viewerText("WLAN gespeichert", "Wi-Fi saved")) : (viewerText("WLAN fehlt", "Wi-Fi missing"))) + "</span>";
+          String(palaHasWifi() ? (viewerText(ViewerId::WiFiSaved)) : (viewerText(ViewerId::WiFiMissing))) + "</span>";
   html += "<span class='pill " + String((PALA_MAC_BRIDGE || palaHasOpenAiKey()) ? "ok" : "missing") + "'>" +
-          String(PALA_MAC_BRIDGE ? "Bridge" : palaHasOpenAiKey() ? (viewerText("API-Key gespeichert", "API key saved")) : (viewerText("API-Key fehlt", "API key missing"))) + "</span></div>";
-  if (transferServer.hasArg("saved")) html += "<div class='card ok'>" + String(viewerText("Einstellungen gespeichert.", "Settings saved.")) + "</div>";
-  if (transferServer.hasArg("wifiRemoved")) html += "<div class='card ok'>" + String(viewerText("WLAN entfernt.", "Wi-Fi removed.")) + "</div>";
+          String(PALA_MAC_BRIDGE ? "Bridge" : palaHasOpenAiKey() ? (viewerText(ViewerId::ApiKeySaved)) : (viewerText(ViewerId::ApiKeyMissing))) + "</span></div>";
+  if (transferServer.hasArg("saved")) html += "<div class='card ok'>" + String(viewerText(ViewerId::SettingsSaved)) + "</div>";
+  if (transferServer.hasArg("wifiRemoved")) html += "<div class='card ok'>" + String(viewerText(ViewerId::WiFiRemoved)) + "</div>";
   html += "<div class='settingsgrid'><section class='card'><div class='settingintro'><div><div class='num'>" +
-          String(viewerText("GESPEICHERTE NETZWERKE", "SAVED NETWORKS")) + "</div><h2 class='title'>" +
-          String(viewerText("Automatisch verbunden.", "Connected automatically.")) + "</h2></div></div>";
+          String(viewerText(ViewerId::SavedNetworks)) + "</div><h2 class='title'>" +
+          String(viewerText(ViewerId::ConnectedAutomatically)) + "</h2></div></div>";
   const String connectedSsid = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : "";
   for (int i = 0; i < palaWifiProfileCount(); i++) {
     const PalaWifiProfile profile = palaWifiProfile(i);
     html += "<div class='networkrow'><div><b>" + htmlEscape(profile.ssid) +
-            "</b>" + String(profile.ssid == connectedSsid ? " <span class='pill ok'>" + String(viewerText("Verbunden", "Connected")) + "</span>" : "") +
+            "</b>" + String(profile.ssid == connectedSsid ? " <span class='pill ok'>" + String(viewerText(ViewerId::Connected)) + "</span>" : "") +
             "</div><form action='/settings/wifi/remove' method='post' "
-            "onsubmit=\"return confirm(this.dataset.confirm)\" data-confirm='" + htmlEscape(viewerNamedText("Dieses WLAN von {name} entfernen?", "Remove this Wi-Fi from {name}?")) + "'>"
+            "onsubmit=\"return confirm(this.dataset.confirm)\" data-confirm='" + htmlEscape(viewerNamedText(ViewerId::RemoveThisWiFiFromName)) + "'>"
             "<input type='hidden' name='ssid' value='" + htmlEscape(profile.ssid) + "'>"
-            "<button class='moment' type='submit'>" + String(viewerText("Entfernen", "Remove")) + "</button></form></div>";
+            "<button class='moment' type='submit'>" + String(viewerText(ViewerId::Remove)) + "</button></form></div>";
   }
-  if (!palaWifiProfileCount()) html += "<p class='text'>" + String(viewerText("Noch kein WLAN gespeichert.", "No Wi-Fi saved yet.")) + "</p>";
-  html += "<p class='helper'>" + htmlEscape(viewerNamedText("{name} nutzt automatisch das stärkste erreichbare Netzwerk. Bis zu fünf WLANs können gespeichert werden.", "{name} automatically uses the strongest available network. Up to five networks can be stored.")) + "</p></section>";
+  if (!palaWifiProfileCount()) html += "<p class='text'>" + String(viewerText(ViewerId::NoWiFiSavedYet)) + "</p>";
+  html += "<p class='helper'>" + htmlEscape(viewerNamedText(ViewerId::NameAutomaticallyUsesTheStrongestAvailableNetwork)) + "</p></section>";
   html += "<form class='card' action='/settings/language' method='post'><div class='settingintro'><div><div class='num'>" +
-          String(viewerText("SPRACHE", "LANGUAGE")) + "</div><h2 class='title'>" + htmlEscape(viewerNamedText("So spricht {name}.", "How {name} speaks.")) + "</h2></div></div>"
-          "<div class='field'><label>" + String(viewerText("Gerätesprache", "Interface language")) + "</label><select name='uiLanguage'>"
+          String(viewerText(ViewerId::Language)) + "</div><h2 class='title'>" + htmlEscape(viewerNamedText(ViewerId::HowNameSpeaks)) + "</h2></div></div>"
+          "<div class='field'><label>" + String(viewerText(ViewerId::InterfaceLanguage)) + "</label><select name='uiLanguage'>"
           "<option value='en'" + String(uiLanguage == "en" ? " selected" : "") + ">English</option>"
           "<option value='de'" + String(uiLanguage == "de" ? " selected" : "") + ">Deutsch</option>"
           "<option value='fr'" + String(uiLanguage == "fr" ? " selected" : "") + ">Fran&ccedil;ais</option>"
@@ -2900,30 +2990,30 @@ void handleSettingsPage() {
           "<option value='nl'" + String(uiLanguage == "nl" ? " selected" : "") + ">Nederlands</option>"
           "<option value='pt'" + String(uiLanguage == "pt" ? " selected" : "") + ">Portugu&ecirc;s</option>"
           "</select></div>"
-          "<p class='helper'>" + String(viewerText("Gilt für Display, Antworten und Briefings. Gedanken darfst du weiterhin in jeder Sprache aufnehmen.", "Sets display, answers and briefings. You can still capture thoughts in any language.")) + "</p>"
-          "<div class='savebar'><button class='moment' type='submit'>" + String(viewerText("Sprache speichern", "Save language")) + "</button></div></form>";
+          "<p class='helper'>" + String(viewerText(ViewerId::SetsDisplayAnswersAndBriefingsYouCan)) + "</p>"
+          "<div class='savebar'><button class='moment' type='submit'>" + String(viewerText(ViewerId::SaveLanguage)) + "</button></div></form>";
   html += "<form class='card wide' action='/settings/save' method='post'><div class='settingintro'><div><div class='num'>" +
-          String(viewerText("VERBINDUNG & KI", "CONNECTION & AI")) + "</div><h2 class='title'>" + String(viewerText("Neues WLAN hinzufügen.", "Add a new network.")) + "</h2></div></div>"
-          "<div class='settingsgrid'><div><div class='field'><label>" + String(viewerText("WLAN-Name", "Wi-Fi name")) + "</label><input name='ssid' maxlength='32' autocomplete='username' required></div>"
-          "<div class='field'><label>" + String(viewerText("WLAN-Passwort", "Wi-Fi password")) + "</label><input name='password' maxlength='63' type='password' autocomplete='current-password' placeholder='" +
-          String(viewerText("Leer lassen, um das vorhandene zu behalten", "Leave empty to keep the existing password")) + "'></div></div>"
+          String(viewerText(ViewerId::ConnectionAi)) + "</div><h2 class='title'>" + String(viewerText(ViewerId::AddANewNetwork)) + "</h2></div></div>"
+          "<div class='settingsgrid'><div><div class='field'><label>" + String(viewerText(ViewerId::WiFiName)) + "</label><input name='ssid' maxlength='32' autocomplete='username' required></div>"
+          "<div class='field'><label>" + String(viewerText(ViewerId::WiFiPassword)) + "</label><input name='password' maxlength='63' type='password' autocomplete='current-password' placeholder='" +
+          String(viewerText(ViewerId::LeaveEmptyToKeepTheExistingPassword)) + "'></div></div>"
 #if PALA_MAC_BRIDGE
           "<input type='hidden' name='speechVoice' value='cedar'></div>"
 #else
-          "<div><div class='field'><label>OpenAI API Key</label><input name='apiKey' maxlength='200' type='password' autocomplete='off' placeholder='" +
-          String(palaHasOpenAiKey() ? (viewerText("Gespeichert — nur zum Ersetzen eingeben", "Saved — enter only to replace")) : "sk-...") + "'></div>"
-          "<div class='field'><label>" + String(viewerText("Stimme", "Voice")) + "</label><select name='speechVoice'>"
-          "<option value='cedar'" + String(speechVoice == "cedar" ? " selected" : "") + ">" + String(viewerText("Männlich", "Male")) + "</option>"
-          "<option value='coral'" + String(speechVoice == "coral" ? " selected" : "") + ">" + String(viewerText("Weiblich", "Female")) + "</option></select></div></div></div>"
-          "<p class='helper'>" + String(viewerText("Der API-Key bleibt im privaten Gerätespeicher und wird auf dieser Seite nie angezeigt.", "The API key stays in private device storage and is never shown on this page.")) + "</p>"
+          "<div><div class='field'><label>" + String(viewerText(ViewerId::OpenaiApiKey)) + "</label><input name='apiKey' maxlength='200' type='password' autocomplete='off' placeholder='" +
+          String(palaHasOpenAiKey() ? (viewerText(ViewerId::SavedEnterOnlyToReplace)) : "sk-...") + "'></div>"
+          "<div class='field'><label>" + String(viewerText(ViewerId::Voice)) + "</label><select name='speechVoice'>"
+          "<option value='cedar'" + String(speechVoice == "cedar" ? " selected" : "") + ">" + String(viewerText(ViewerId::Male)) + "</option>"
+          "<option value='coral'" + String(speechVoice == "coral" ? " selected" : "") + ">" + String(viewerText(ViewerId::Female)) + "</option></select></div></div></div>"
+          "<p class='helper'>" + String(viewerText(ViewerId::TheApiKeyStaysInPrivateDevice)) + "</p>"
 #endif
-          "<div class='savebar'><button class='moment' type='submit'>" + String(viewerText("Verbindung speichern", "Save connection")) + "</button></div></form>";
+          "<div class='savebar'><button class='moment' type='submit'>" + String(viewerText(ViewerId::SaveConnection)) + "</button></div></form>";
   if (!PALA_MAC_BRIDGE && palaHasOpenAiKey()) {
     html += "<form action='/settings/key/clear' method='post' class='actions'>"
-            "<button class='moment' type='submit' onclick=\"return confirm('" + String(viewerText("API-Key vom Gerät entfernen?", "Remove the API key from this device?")) + "')\">" + String(viewerText("API-Key entfernen", "Remove API key")) + "</button></form>";
+            "<button class='moment' type='submit' onclick=\"return confirm('" + String(viewerText(ViewerId::RemoveTheApiKeyFromThisDevice)) + "')\">" + String(viewerText(ViewerId::RemoveApiKey)) + "</button></form>";
   }
-  html += "<section class='card wide' id='trash'><h2 class='title'>" + String(viewerText("Papierkorb", "Trash")) +
-          "</h2><a class='btn' href='/trash'>" + String(viewerText("Papierkorb öffnen", "Open Trash")) + "</a></section>";
+  html += "<section class='card wide' id='trash'><h2 class='title'>" + String(viewerText(ViewerId::Trash)) +
+          "</h2><a class='btn' href='/trash'>" + String(viewerText(ViewerId::OpenTrash)) + "</a></section>";
   html += "</div></div></body></html>";
   transferServer.send(200, "text/html", html);
 }
@@ -2934,7 +3024,7 @@ void handleLanguageSave() {
   String language = transferServer.arg("uiLanguage");
   language.trim();
   if (!palaSetUiLanguage(language)) {
-    transferServer.send(400, "text/plain", "Invalid language");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidLanguage));
     return;
   }
   transferServer.sendHeader("Location", "/settings?saved=1");
@@ -2944,7 +3034,7 @@ void handleLanguageSave() {
 #if PALA_BRIDGE_DISCOVERY
 static void handleBridgeAddressSave() {
   if (!transferServer.hasArg("bridgeIp")) {
-    transferServer.send(400, "text/plain", "Missing Bridge address");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::MissingBridgeAddress));
     return;
   }
   String address = transferServer.arg("bridgeIp");
@@ -2953,11 +3043,11 @@ static void handleBridgeAddressSave() {
   uint16_t port = 0;
   if (address.length() && (strlen(address.c_str()) != address.length() ||
                            !parseBridgeEndpoint(address.c_str(), octets, port))) {
-    transferServer.send(400, "text/plain", "Enter a private IPv4 address with an optional port, or leave the field empty.");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::EnterAPrivateIpv4AddressWithAn));
     return;
   }
   if (!palaSetBridgeAddress(address)) {
-    transferServer.send(500, "text/plain", "Could not save the Bridge address.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotSaveTheBridgeAddress));
     return;
   }
   resetBridgeAddressCache();
@@ -2980,7 +3070,7 @@ void handleSettingsSave() {
     }
   }
   if (!palaSaveSettings(ssid, password, apiKey, speechVoice)) {
-    transferServer.send(400, "text/plain", "Invalid settings");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidSettings));
     return;
   }
   transferServer.sendHeader("Location", "/settings?saved=1");
@@ -2991,7 +3081,7 @@ void handleWifiRemove() {
   String ssid = transferServer.arg("ssid");
   ssid.trim();
   if (!palaRemoveWifiProfile(ssid)) {
-    transferServer.send(400, "text/plain", "Unknown Wi-Fi");
+    transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::UnknownWiFi));
     return;
   }
   transferServer.sendHeader("Location", "/settings?wifiRemoved=1");
@@ -3000,7 +3090,7 @@ void handleWifiRemove() {
 
 void handleKeyClear() {
   if (!palaClearOpenAiKey()) {
-    transferServer.send(500, "text/plain", "Could not clear the API key. Please try again.");
+    transferServer.send(500, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotClearTheApiKeyPlease));
     return;
   }
   transferServer.sendHeader("Location", "/settings");
@@ -3046,9 +3136,9 @@ void setupTransferServer() {
                                  (settings || archiveDelete || (trash && PALA_BRIDGE_DISCOVERY));
         if (!correctHost || (checkOrigin && server.header("Origin") != "http://" + host)) {
           if (settings) {
-            server.send(403, "application/json", F("{\"ok\":false,\"error\":\"Open the address shown on the Note.\"}"));
+            server.send(403, "application/json", F("{\"ok\":false,\"errorCode\":\"ErrOpenNoteAddress\",\"error\":\"Open the address shown on the Note.\"}"));
           } else {
-            server.send(403, "text/plain", "Open the address shown on the Note.");
+            server.send(403, "text/plain; charset=utf-8", viewerText(ViewerId::OpenNoteAddress));
           }
           return true;
         }
@@ -3056,7 +3146,7 @@ void setupTransferServer() {
       if (server.method() == HTTP_POST && !viewerWriteAllowed(server.hostHeader().c_str(),
             server.header("Origin").c_str(), server.header("Referer").c_str(),
             server.header("Sec-Fetch-Site").c_str())) {
-        server.send(403, "text/plain", "Open Web Companion directly to change settings or memories.");
+        server.send(403, "text/plain; charset=utf-8", viewerText(ViewerId::OpenCompanionDirect));
         return true;
       }
 #if PALA_BRIDGE_DISCOVERY
@@ -3122,7 +3212,7 @@ void setupTransferServer() {
   transferServer.on("/wav",   HTTP_GET, [](){ sendFileByNum("wav", "audio/wav",  true); });
   transferServer.on("/audio", HTTP_GET, [](){ sendFileByNum("wav", "audio/wav",  false); });
   transferServer.onNotFound([](){
-    transferServer.send(404, "text/plain", "Not found");
+    transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::NotFound));
   });
 }
 

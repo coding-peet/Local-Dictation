@@ -72,9 +72,12 @@ void expirePair() {
   if (!pending.ticket.isEmpty() && millis() - pending.opened >= kPairTimeout) pending = {};
 }
 
-void fillResult(JsonDocument& result, const char* error = nullptr) {
+void fillResult(JsonDocument& result, const note_error::Message* error = nullptr) {
   result["ok"] = !error;
-  if (error) result["error"] = error;
+  if (error) {
+    result["error"] = error->english;
+    result["errorCode"] = error->code;
+  }
 }
 
 bool matchesTicket(JsonVariantConst request, NoteConfigTransport link, uint32_t attachment) {
@@ -111,7 +114,7 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
   const int wifiCount = palaWifiProfileCount();
   const int peerCount = notePeerCount();
   if (!section.isEmpty()) {
-    if (!request["index"].is<int>()) { fillResult(result, "Invalid page index."); return; }
+    if (!request["index"].is<int>()) { fillResult(result, &note_error::ErrInvalidPageIndex); return; }
     const int index = request["index"].as<int>();
     if (section == "wifi" && index >= 0 && index < wifiCount) {
       addWifi(result["wifi"].to<JsonArray>(), index);
@@ -121,7 +124,7 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
       addPeer(result["peers"].to<JsonArray>(), index);
       return;
     }
-    fillResult(result, "Invalid settings page.");
+    fillResult(result, &note_error::ErrInvalidPage);
     return;
   }
 
@@ -195,7 +198,7 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
 void startPair(JsonVariantConst request, NoteConfigTransport link, uint32_t attachment,
                JsonDocument& result) {
   if (!pending.ticket.isEmpty() && !pending.saved && pending.approval != Approval::Declined) {
-    fillResult(result, "A pairing request is already pending.");
+    fillResult(result, &note_error::ErrPairPending);
     return;
   }
   NotePeer peer;
@@ -205,22 +208,22 @@ void startPair(JsonVariantConst request, NoteConfigTransport link, uint32_t atta
   peer.host = request["host"] | "";
   peer.host.toLowerCase();
   if (!peer.host.isEmpty() && !request["port"].is<uint16_t>()) {
-    fillResult(result, "A valid Bridge port is required.");
+    fillResult(result, &note_error::ErrBridgePortRequired);
     return;
   }
   peer.port = request["port"] | static_cast<uint16_t>(0);
   if (!notePeerIdValid(peer.id) || peer.id == "legacy" || !notePeerNameValid(peer.name) ||
       (!peer.host.isEmpty() && (!notePeerHostValid(peer.host) || !peer.port)) ||
       (peer.host.isEmpty() && peer.port)) {
-    fillResult(result, "Invalid peer id, name or Bridge address.");
+    fillResult(result, &note_error::ErrInvalidPeer);
     return;
   }
   if (notePeerCount() >= kNoteMaxPeers || !notePeerById(peer.id).id.isEmpty()) {
-    fillResult(result, "Peer id already exists or all five slots are in use.");
+    fillResult(result, &note_error::ErrPeerSlotsUnavailable);
     return;
   }
   const String ticket = randomHex(16);
-  if (ticket.length() != 32) { fillResult(result, "Could not create a pairing ticket."); return; }
+  if (ticket.length() != 32) { fillResult(result, &note_error::ErrCreateTicketFailed); return; }
   pending = {};
   pending.source = link;
   pending.attachment = attachment;
@@ -236,7 +239,7 @@ void writeCertificate(JsonVariantConst request, JsonDocument& result) {
   if (pending.peer.host.isEmpty() || pending.approval != Approval::Approved || pending.saved ||
       !request["offset"].is<unsigned>() || !request["chunk"].is<const char*>() ||
       !request["final"].is<bool>()) {
-    fillResult(result, "Certificate upload is unavailable.");
+    fillResult(result, &note_error::ErrCertificateUploadUnavailable);
     return;
   }
   const unsigned offset = request["offset"].as<unsigned>();
@@ -246,24 +249,24 @@ void writeCertificate(JsonVariantConst request, JsonDocument& result) {
   String& cert = pending.peer.cert;
   if (chunk.length() != bytes.size() || chunk.isEmpty() || chunk.length() > kCertificateChunk ||
       offset > cert.length() || offset > kNoteMaxPeerCertificate - chunk.length()) {
-    fillResult(result, "Invalid certificate chunk.");
+    fillResult(result, &note_error::ErrInvalidCertificateChunk);
     return;
   }
   for (char c : chunk) if (c != '\r' && c != '\n' && (c < 32 || c > 126)) {
-    fillResult(result, "Certificate must use PEM text.");
+    fillResult(result, &note_error::ErrCertificateNeedsPem);
     return;
   }
   if (offset == cert.length()) {
     if (pending.certDone || !cert.concat(chunk)) {
-      fillResult(result, "Could not store certificate chunk.");
+      fillResult(result, &note_error::ErrCertificateWriteFailed);
       return;
     }
   } else if (offset + chunk.length() > cert.length() || cert.substring(offset, offset + chunk.length()) != chunk) {
-    fillResult(result, "Unexpected certificate offset.");
+    fillResult(result, &note_error::ErrCertificateOffset);
     return;
   }
   if (final) {
-    if (offset + chunk.length() != cert.length()) { fillResult(result, "Invalid certificate ending."); return; }
+    if (offset + chunk.length() != cert.length()) { fillResult(result, &note_error::ErrInvalidCertificateEnding); return; }
     pending.certDone = true;
   }
   result["offset"] = cert.length();
@@ -282,7 +285,7 @@ void pairStatus(JsonDocument& result) {
     pending.peer.token = randomHex(32);
     if (pending.peer.token.length() != 64 || !noteAddPeer(pending.peer)) {
       pending.approval = Approval::Declined;
-      fillResult(result, "Unable to save the peer or its Bridge certificate.");
+      fillResult(result, &note_error::ErrPeerSaveFailed);
       return;
     }
     pending.saved = true;
@@ -298,7 +301,7 @@ void trashSettings(const String& op, JsonVariantConst request, JsonDocument& res
   if (op == "trash.status" || op == "trash.entry") {
     std::vector<TrashedNote> entries;
     if (!listTrashedNotes(entries)) {
-      fillResult(result, "Could not read the Note's Trash.");
+      fillResult(result, &note_error::ErrReadTrashFailed);
       return;
     }
     if (op == "trash.status") {
@@ -308,12 +311,12 @@ void trashSettings(const String& op, JsonVariantConst request, JsonDocument& res
     }
 
     if (!request["index"].is<int>()) {
-      fillResult(result, "Invalid Trash entry index.");
+      fillResult(result, &note_error::ErrInvalidTrashIndex);
       return;
     }
     const int index = request["index"].as<int>();
     if (index < 0 || static_cast<size_t>(index) >= entries.size()) {
-      fillResult(result, "This Trash entry has changed. Refresh Trash.");
+      fillResult(result, &note_error::ErrTrashEntryChanged);
       return;
     }
     const TrashedNote& entry = entries[index];
@@ -325,24 +328,24 @@ void trashSettings(const String& op, JsonVariantConst request, JsonDocument& res
   } else if (op == "trash.restore") {
     if (!request["num"].is<int>() || request["num"].as<int>() <= 0 ||
         !restoreTrashedNote(request["num"].as<int>()))
-      fillResult(result, "The recording could not be restored.");
+      fillResult(result, &note_error::ErrRestoreFailed);
   } else if (op == "trash.retention") {
     const int days = request["days"].is<int>() ? request["days"].as<int>() : 0;
     if (days < 1 || days > 3650 || !setTrashRetentionDays(days))
-      fillResult(result, "Could not save Trash retention. Choose 1 to 3650 days.");
+      fillResult(result, &note_error::ErrRetentionSaveFailed);
   } else if (op == "trash.empty") {
     constexpr char confirmation[] = "EMPTY TRASH";
     const JsonString typed = request["confirmation"].as<JsonString>();
     if (typed.isNull() || typed.size() != sizeof(confirmation) - 1 ||
         memcmp(typed.c_str(), confirmation, sizeof(confirmation) - 1) != 0) {
-      fillResult(result, "Type EMPTY TRASH to permanently delete trashed recordings.");
+      fillResult(result, &note_error::ErrConfirmEmptyTrash);
       return;
     }
     bool more = false;
-    if (!emptyTrash(more)) fillResult(result, "Could not empty Trash. Refresh to see what remains.");
+    if (!emptyTrash(more)) fillResult(result, &note_error::ErrEmptyTrashFailed);
     else result["more"] = more;
   } else {
-    fillResult(result, "Unsupported Trash operation.");
+    fillResult(result, &note_error::ErrUnsupportedTrashOp);
   }
 }
 
@@ -359,20 +362,20 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
   if (op == "pair.start" || op == "pair.status" || op == "pair.certificate") {
     if (!attachment || !(link == NoteConfigTransport::Usb ? usbPresent && usbAttachment == attachment : enrollment) ||
         link == NoteConfigTransport::Web) {
-      fillResult(result, "Enrollment requires the current physical USB or approved Bluetooth connection.");
+      fillResult(result, &note_error::ErrEnrollmentNeedsApproval);
     } else if (op == "pair.start") startPair(request, link, attachment, result);
-    else if (!matchesTicket(request, link, attachment)) fillResult(result, "Pairing request expired.");
+    else if (!matchesTicket(request, link, attachment)) fillResult(result, &note_error::ErrDeviceTicketExpired);
     else if (op == "pair.certificate") writeCertificate(request, result);
     else pairStatus(result);
     return;
   }
-  if (!authenticated) { fillResult(result, "Authenticate the Note connection first."); return; }
+  if (!authenticated) { fillResult(result, &note_error::ErrAuthenticateFirst); return; }
   const bool localUsb = link == NoteConfigTransport::Usb && usbPresent && attachment == usbAttachment && attachment;
   if (op == "auth.policy") {
-    if (!localUsb) { fillResult(result, "Connect the paired Note by USB to change password protection."); return; }
+    if (!localUsb) { fillResult(result, &note_error::ErrUsbRequiredForPolicy); return; }
     const auto required = request["required"];
-    if (!required.is<bool>()) { fillResult(result, "Choose whether a password is required."); return; }
-    const char* error = noteAccessSetPasswordRequired(required.as<bool>());
+    if (!required.is<bool>()) { fillResult(result, &note_error::ErrInvalidPasswordPolicy); return; }
+    const auto* error = noteAccessSetPasswordRequired(required.as<bool>());
     fillResult(result, error);
     if (!error) csrf = "";
     return;
@@ -381,24 +384,25 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
   if (link == NoteConfigTransport::Bluetooth && passwordRequired) {
     if (op == "auth.login") {
       String token;
-      const char* error = noteAccessLogin(link, accessField(request["password"]), token);
+      const auto* error = noteAccessLogin(link, accessField(request["password"]), token);
       fillResult(result, error);
       if (!error) result["session"] = token;
       return;
     }
     if (!noteAccessSessionValid(link, accessField(request["session"]))) {
       const bool configured = noteAccessConfigured();
-      fillResult(result, configured ? "Enter the Note password." : "Set the Note password over USB.");
+      fillResult(result, configured ? &note_error::ErrPasswordRequired : &note_error::ErrSetupPasswordUsb);
       result["access"] = configured ? "locked" : "setup";
+      result["language"] = palaUiLanguage();
       return;
     }
   }
   if (op == "auth.save") {
     if (!localUsb && (link == NoteConfigTransport::Usb || !passwordRequired)) {
-      fillResult(result, "Connect the Note by USB to change its password.");
+      fillResult(result, &note_error::ErrUsbRequiredForPassword);
       return;
     }
-    const char* error = noteAccessSave(localUsb, accessField(request["old"]),
+    const auto* error = noteAccessSave(localUsb, accessField(request["old"]),
                                         accessField(request["password"]), accessField(request["repeat"]));
     fillResult(result, error);
     if (!error) csrf = "";
@@ -414,13 +418,13 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
     const String mode = accessField(request["mode"]);
     const auto restart = mode == "restart" ? NoteRestartMode::Restart
         : !PALA_RECORDER_FIRST && mode == "audit" ? NoteRestartMode::Audit : NoteRestartMode::None;
-    if (restart == NoteRestartMode::None) fillResult(result, "Choose a supported restart.");
+    if (restart == NoteRestartMode::None) fillResult(result, &note_error::ErrInvalidRestartMode);
     else {
       const uint32_t ticket = state == STATE_IDLE || state == STATE_TRANSFER ? requestNoteRestart(restart) : 0;
       if (ticket) {
         result["pending"] = true;
         result["ticket"] = ticket;
-      } else fillResult(result, "Finish the current activity or confirmation first.");
+      } else fillResult(result, &note_error::ErrDeviceBusy);
     }
   }
   else if (op == "pair.enableBle" && link == NoteConfigTransport::Web && bluetoothEnrollmentAvailable()) {
@@ -439,24 +443,24 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
       }
     }
     if (!palaSaveWifiProfile(ssid, password))
-      fillResult(result, "Could not save this Wi-Fi profile.");
+      fillResult(result, &note_error::ErrWifiSaveFailed);
   } else if (op == "wifi.remove") {
-    if (!palaRemoveWifiProfile(request["ssid"] | "")) fillResult(result, "Wi-Fi profile was not removed.");
+    if (!palaRemoveWifiProfile(request["ssid"] | "")) fillResult(result, &note_error::ErrRemoveWifiFailed);
   } else if (op == "peers.remove") {
-    if (!noteRemovePeer(request["id"] | "")) fillResult(result, "Bridge was not removed.");
+    if (!noteRemovePeer(request["id"] | "")) fillResult(result, &note_error::ErrRemoveBridgeFailed);
   } else if (op == "bridge.order") {
     const JsonArrayConst ids = request["ids"].as<JsonArrayConst>();
-    if (ids.isNull() || ids.size() > kNoteMaxPeers) { fillResult(result, "Invalid Bridge order."); return; }
+    if (ids.isNull() || ids.size() > kNoteMaxPeers) { fillResult(result, &note_error::ErrInvalidBridgeOrder); return; }
     String desired[kNoteMaxPeers];
     int index = 0;
     for (JsonVariantConst id : ids) desired[index++] = id | "";
-    if (!noteOrderPeers(desired, index)) fillResult(result, "Invalid or unsaved Bridge order.");
+    if (!noteOrderPeers(desired, index)) fillResult(result, &note_error::ErrBridgeOrderSaveFailed);
 #if PALA_BRIDGE_DISCOVERY
   } else if (op == "bridge.address") {
     const JsonString raw = request["address"].as<JsonString>();
     if (raw.isNull() || strlen(raw.c_str()) != raw.size() ||
         !palaSetBridgeAddress(String(raw.c_str()))) {
-      fillResult(result, "Enter a private IPv4 address with an optional port, or leave the field empty.");
+      fillResult(result, &note_error::ErrInvalidPrivateAddress);
     } else {
       resetBridgeAddressCache();
     }
@@ -464,18 +468,18 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
   } else if (op == "sync.save") {
     const JsonVariantConst value = request["mode"];
     if (!value.is<int>() || !validSyncTiming(value.as<int>())) {
-      fillResult(result, "Choose a supported sync timing.");
+      fillResult(result, &note_error::ErrInvalidSyncMode);
     } else if (!palaSetSyncTiming(static_cast<SyncTiming>(value.as<int>()))) {
-      fillResult(result, "Could not save the sync timing.");
+      fillResult(result, &note_error::ErrSyncSaveFailed);
     } else {
       resetActivity();
     }
   } else if (op == "sleep.save") {
     const JsonVariantConst value = request["minutes"];
     if (!value.is<int>() || !validIdleSleepMinutes(value.as<int>())) {
-      fillResult(result, "Enter a timeout from 1 to 99 minutes or use Default.");
+      fillResult(result, &note_error::ErrInvalidSleepTimeout);
     } else if (!palaSetIdleSleepMinutes(value.as<int>())) {
-      fillResult(result, "Could not save the sleep timeout.");
+      fillResult(result, &note_error::ErrSleepSaveFailed);
     } else {
       resetActivity();
     }
@@ -485,12 +489,12 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
     const auto bluetooth = request["bluetoothEnabled"];
     if (!wifi.is<bool>() || !bluetooth.is<bool>() ||
         !palaSetWirelessRadios(wifi.as<bool>(), bluetooth.as<bool>())) {
-      fillResult(result, "Could not save the radio settings.");
+      fillResult(result, &note_error::ErrRadioSaveFailed);
     }
   } else if (op == "wireless.save") {
     const auto preferred = request["preferBluetooth"];
     if (!preferred.is<bool>() || !palaSetPreferBluetooth(preferred.as<bool>())) {
-      fillResult(result, "Could not save wireless sync priority.");
+      fillResult(result, &note_error::ErrPrioritySaveFailed);
     }
 #endif
   } else if (op == "pages.save") {
@@ -498,19 +502,19 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
     const auto wrap = request["wrap"];
     if (order.size() != kDisplayPageCount || !validDisplayPages(order.c_str(), order.size()) ||
         (request.containsKey("wrap") && !wrap.is<bool>())) {
-      fillResult(result, "Invalid display page settings.");
+      fillResult(result, &note_error::ErrInvalidDisplayPages);
     } else if (!palaSetDisplayPages(String(order.c_str()), wrap | palaDisplayPagesWrap())) {
-      fillResult(result, "Could not save the display pages.");
+      fillResult(result, &note_error::ErrPageSaveFailed);
     }
   } else if (op == "settings.save") {
     const auto weekly = request["weeklyCodexLimit"];
     if (!weekly.isNull() && !weekly.is<bool>()) {
-      fillResult(result, "Invalid Codex limit selection.");
+      fillResult(result, &note_error::ErrInvalidCodexLimit);
     } else if (!palaSaveLocalNoteSettings(request["name"] | "", request["language"] | "",
                                           weekly | palaPrefersWeeklyCodexLimit())) {
-      fillResult(result, "Could not save the Note settings.");
+      fillResult(result, &note_error::ErrDeviceSaveFailed);
     }
-  } else fillResult(result, "Unsupported Note settings operation.");
+  } else fillResult(result, &note_error::ErrUnsupportedDeviceOp);
 }
 
 void sendJson(WebServer& server, int status, const String& payload) {
@@ -543,7 +547,7 @@ String noteConfigRequest(const String& json, NoteConfigTransport transport, bool
   JsonDocument result;
   JsonDocument request;
   if (json.length() > kConfigRequestLimit || deserializeJson(request, json) ||
-      !request.is<JsonObject>()) fillResult(result, "Invalid Note settings request.");
+      !request.is<JsonObject>()) fillResult(result, &note_error::ErrInvalidDeviceRequest);
   else dispatch(request.as<JsonVariantConst>(), transport, authenticated, attachment, enrollment, result);
   String response;
   serializeJson(result, response);
@@ -565,7 +569,7 @@ void noteSettingsHttp(WebServer& server) {
   server.on("/note-settings", HTTP_GET, servePage);
   server.on("/api/note-settings", HTTP_GET, [&server]() {
     if (server.header("X-Pala-Settings") != "1") {
-      sendJson(server, 403, F("{\"ok\":false,\"error\":\"Missing settings request header.\"}"));
+      sendJson(server, 403, F("{\"ok\":false,\"errorCode\":\"ErrMissingRequestHeader\",\"error\":\"Missing settings request header.\"}"));
       return;
     }
     if (csrf.isEmpty()) csrf = randomHex(16);
@@ -573,7 +577,7 @@ void noteSettingsHttp(WebServer& server) {
   });
   server.on("/api/note-settings", HTTP_POST, [&server]() {
     if (csrf.length() != 32 || server.header("X-Pala-Settings") != "1" || server.header("X-Pala-CSRF") != csrf) {
-      sendJson(server, 403, F("{\"ok\":false,\"error\":\"Invalid settings request signature.\"}"));
+      sendJson(server, 403, F("{\"ok\":false,\"errorCode\":\"ErrInvalidRequestSignature\",\"error\":\"Invalid settings request signature.\"}"));
       return;
     }
     sendJson(server, 200, noteConfigRequest(server.arg("plain"), NoteConfigTransport::Web, true, 0));

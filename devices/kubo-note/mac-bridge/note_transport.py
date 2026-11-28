@@ -4,6 +4,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from note_web import SettingsMessage
 from note_settings import SettingsError
 
 
@@ -32,7 +33,7 @@ class SettingsTransport:
         device = device.casefold()
         payload = dict(body)
         if payload.get("op") != "get" and payload.pop("_target", self.device) != device:
-            raise SettingsError("Refresh Note settings before changing this device.")
+            raise SettingsError(SettingsMessage.ErrRefreshDeviceIdentity)
         reply = exchange(payload)
         if body["op"] == "get" and (reply["ok"] or reply.get("access") in ("locked", "setup")):
             self.device = device
@@ -41,39 +42,39 @@ class SettingsTransport:
 
     def request(self, body):
         if self.stop.is_set():
-            raise SettingsError("The local Note watcher is stopping.")
+            raise SettingsError(SettingsMessage.ErrWatcherStopping)
         port = self.connected_usb()
         if port is not None:
             timeout = 10 if body["op"] in ("get", "auth.save") else .3
             if not self.lock.acquire(timeout=timeout):
-                raise SettingsError("The current Note transfer is busy. Try again shortly.")
+                raise SettingsError(SettingsMessage.ErrTransferBusy)
             try:
                 if self.stop.is_set():
-                    raise SettingsError("The local Note watcher is stopping.")
+                    raise SettingsError(SettingsMessage.ErrWatcherStopping)
                 port = self.connected_usb()
                 if port is None:
-                    raise SettingsError("The USB connection changed. Reconnect the Note and refresh its settings.")
+                    raise SettingsError(SettingsMessage.ErrUsbAttachmentChanged)
                 reply = self._exchange(body, port[1], lambda data: self.read_usb(port, data))
                 return reply, "USB"
             finally:
                 self.lock.release()
         if not self.bluetooth_available:
-            raise SettingsError("Connect the paired Note by USB. Bluetooth Bridge is unavailable.")
+            raise SettingsError(SettingsMessage.ErrBluetoothUnavailable)
         if not self.known_devices():
-            raise SettingsError("Pair a Note first or connect the paired Note by USB.")
+            raise SettingsError(SettingsMessage.ErrPairedDeviceRequired)
         request = BluetoothRequest(body)
         try:
             self.bluetooth.put_nowait(request)
         except queue.Full as error:
-            raise SettingsError("The current Note settings request is busy.") from error
+            raise SettingsError(SettingsMessage.ErrSettingsBusy) from error
         if not request.done.wait(BLUETOOTH_SETTINGS_TIMEOUT):
             request.cancelled = True
             with self.bluetooth.mutex:
                 if request in self.bluetooth.queue:
                     self.bluetooth.queue.remove(request)
                     self.bluetooth.not_full.notify()
-                    raise SettingsError("Wake the paired Note and retry, or connect it by USB.")
-            raise SettingsError("The Note did not finish in time. Refresh its settings before retrying.")
+                    raise SettingsError(SettingsMessage.ErrWakePairedNote)
+            raise SettingsError(SettingsMessage.ErrRequestTimeout)
         if request.error:
             raise SettingsError(request.error)
         return request.result, "BLE"
@@ -107,7 +108,7 @@ class SettingsTransport:
             except SettingsError as error:
                 request.error = str(error)
             except (OSError, ValueError, RuntimeError):
-                request.error = "Bluetooth settings transfer failed. Wake the Note and try again."
+                request.error = SettingsMessage.ErrBluetoothTransferFailed
                 return
             finally:
                 request.done.set()

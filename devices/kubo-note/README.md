@@ -549,6 +549,27 @@ is outside the approved set. Google items stay in the account. The Note
 resamples SD usage after deletion once recording and sync are idle. Settings
 reads the cached totals.
 
+### Recording handoff and later sync
+
+During a configured sync, a paired Stage 3 Bridge checks the WAV length
+and PCM checksum and stores the audio locally before acknowledging it.
+Once the Bridge has the recording, Home shows **Processing**
+(**Spracovanie**) while the Bridge transcribes its parts in order. The
+Note keeps the original audio on the SD card. The Bridge resumes queued
+work when it restarts with the same profile.
+
+On the next configured sync, USB, Bluetooth and Wi-Fi can pick up the
+result from that Bridge profile. The Note queries each part by recording
+ID, position and checksum. It transfers missing audio and retrieves the
+completed text in order. A different Bridge with its own empty profile
+may need the audio. Older single WAVs without a part index retain their
+existing transcription path.
+
+After the Note saves the transcript, Home shows the Google delivery
+status. The stopwatch shows pending deliveries. The check mark and time
+show the last confirmed delivery. A recording with a verified empty
+transcript stays in the archive and leaves the delivery queue.
+
 The smaller `pala_note_workspace_calendar` environment is available for
 Calendar-only qualification.
 

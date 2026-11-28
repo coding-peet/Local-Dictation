@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const settings = fs.readFileSync(path.join(__dirname, '..', 'pala_note', 'src', 'app', 'note_settings_page.inc'), 'utf8');
-const script = settings.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
+
 
 class Element {
   constructor(tag = '') {
@@ -30,10 +30,11 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
 }
 
-function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, hash = '', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false } = {}) {
+function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet } = {}, { html = settings, remoteFetch } = {}) {
+  const script = html.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
   const elements = new Map();
   const buttons = [];
-  for (const match of settings.matchAll(/<([a-z][a-z0-9]*)\b[^<>]*\bid="([^"]+)"[^<>]*>/g)) {
+  for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b[^<>]*\bid="([^"]+)"[^<>]*>/g)) {
     const element = new Element(match[1]);
     element.hidden = /\shidden[\s>]/.test(match[0]);
     element.type = /\btype="([^"]+)"/.exec(match[0])?.[1] || '';
@@ -41,6 +42,11 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
     elements.set(match[2], element);
   }
 
+  const labels = [...html.matchAll(/data-note-text="(\w+)"/g)].map(match => {
+    const node = new Element();
+    node.dataset.noteText = match[1];
+    return node;
+  });
   let connected = true;
   let targetKey = 'note-a';
   let writePermission = 'synthetic-nonce';
@@ -60,11 +66,20 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
         if (tag === 'button') buttons.push(element);
         return element;
       },
-      querySelectorAll: () => buttons,
+      documentElement: {},
+      querySelectorAll: selector => {
+        if (selector === '[data-note-text]') return labels;
+        if (selector.startsWith('[data-note-')) return [];
+        return buttons;
+      },
     },
-    fetch: async (_url, options) => {
+    fetch: remoteFetch ?? (async (_url, options) => {
       assert.equal(options.headers['X-Pala-Settings'], '1');
       const data = options.body ? JSON.parse(options.body) : { op: 'get' };
+      if (data.op === 'get' && failGet) {
+        const failure = failGet();
+        if (failure) return { ok: false, headers: { get: () => 'application/json' }, json: async () => failure };
+      }
       if (options.body && options.headers['X-Pala-CSRF'] !== writePermission) {
         return { ok: false, headers: { get: () => 'application/json' },
           json: async () => ({ ok: false, error: 'Refresh the Note settings page.' }) };
@@ -74,14 +89,14 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
       switch (data.op) {
         case 'get':
           if (locked && connected) {
-            reply = { ok: false, access: 'locked', transport, csrf: writePermission, bridge,
+            reply = { ok: false, access: 'locked', language, transport, csrf: writePermission, bridge,
               capabilities: { pair: true, enableBlePairing: true }, error: 'Enter the Note password.' };
             break;
           }
           reply = {
             ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal },
             targetKey: connected ? targetKey : undefined,
-            device: connected ? { name, language: 'en', memoryTrash, displayPages, sleepMinutes, syncTiming,
+            device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming,
               pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled,
               r: storageAudit ? 1 : undefined, ...health } : undefined,
             wifi: [], peers: [], bridge,
@@ -92,7 +107,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
             locked = false;
             reply.session = 'fixture-session';
           } else {
-            reply = { ok: false, access: 'locked', transport, error: 'Incorrect password.' };
+            reply = { ok: false, access: 'locked', transport, errorCode: 'ErrIncorrectPassword', error: 'Incorrect password.' };
           }
           break;
         case 'auth.logout':
@@ -103,6 +118,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
           break;
         case 'settings.save':
           name = data.name;
+          language = data.language;
           if ('weeklyCodexLimit' in data) weeklyCodexLimit = data.weeklyCodexLimit;
           break;
         case 'auth.policy':
@@ -157,12 +173,13 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
           throw new Error('Unexpected fixture operation: ' + data.op);
       }
       return { ok: true, headers: { get: () => 'application/json' }, json: async () => reply };
-    },
+    }),
   });
   vm.runInContext(script, context);
   const el = id => elements.get(id);
   return {
     calls, el,
+    label: key => labels.find(node => node.dataset.noteText === key).textContent,
     title: () => vm.runInContext('document.title', context),
     disconnect() { connected = false; },
     selectOtherNote() { targetKey = 'note-b'; },
@@ -553,7 +570,7 @@ test('Empty Trash needs exact input and waits for the last batch', async () => {
 });
 
 test('display pages run upwards from fixed Home and save that order', async () => {
-  assert.match(settings, /<ul id="display-pages-list"><\/ul>\s*<div class="row display-home"><strong>Home<\/strong><span class="muted">Always on bottom<\/span>/);
+  assert.match(settings, /<ul id="display-pages-list"><\/ul>\s*<div class="row display-home"><strong data-note-text="Home">Home<\/strong><span class="muted" data-note-text="BottomPage">Always on bottom<\/span>/);
   const page = fixture({ displayPages: 'TECN' });
   await page.refresh();
   assert.equal(page.el('display-pages').hidden, false);
@@ -726,3 +743,81 @@ test('Settings reflects new cached SD usage after a month deletion', async () =>
   assert.equal(page.el('note-sd').textContent, '');
   assert.equal(page.el('note-sd-row').hidden, true);
 });
+
+test('the saved device language selects labels and status across refreshes', async () => {
+  const page = fixture({ name: 'Kubo', language: 'sk' });
+  for (const [code, label, title] of [
+    ['sk', 'Jazyk rozhrania', 'Nastavenia · Kubo'],
+    ['en', 'Interface language', 'Kubo settings'],
+    ['sk', 'Jazyk rozhrania', 'Nastavenia · Kubo'],
+  ]) {
+    await page.refresh();
+    if (page.el('note-language').value !== code) {
+      page.el('note-language').value = code;
+      await page.dispatch('note-form', 'change');
+      await page.dispatch('note-form', 'submit');
+      assert.equal(page.calls.filter(call => call.op === 'settings.save').at(-1).language, code);
+      await page.refresh();
+    }
+    assert.equal(page.title(), title);
+    assert.equal(page.label('LanguageMenu'), label);
+    assert.equal(page.el('note-name').value, 'Kubo');
+  }
+});
+
+test('locked Note advertises its language before login and keeps failed login localized', async () => {
+  const page = fixture({ language: 'sk', locked: true });
+  await page.refresh();
+  assert.equal(page.el('status').textContent, 'Zadaj heslo pre Note.');
+  page.el('access-password').value = 'wrong-fixture-password';
+  await page.dispatch('access-login-form', 'submit');
+  assert.equal(page.el('status').textContent, 'Nesprávne heslo.');
+});
+
+test('Bridge codes, older untyped failures and lost connections respect the Note language', async () => {
+  let failure;
+  const page = fixture({ language: 'sk', failGet: () => {
+    if (failure instanceof Error) throw failure;
+    return failure;
+  } });
+  await page.refresh();
+  for (const [reply, expected] of [
+    [{ok: false, errorCode: 'ErrTransferBusy', error: 'raw diagnostic'}, 'Prebieha prenos údajov z Note. Skús to o chvíľu.'],
+    [{ok: false, error: 'old Bridge diagnostic'}, 'Nastavenia sa nepodarilo načítať. Obnov stránku.'],
+    [new Error('Failed to fetch'), 'Note je nedostupný.'],
+  ]) {
+    failure = reply;
+    await page.refresh();
+    assert.equal(page.el('status').textContent, expected);
+  }
+});
+
+if (process.env.PALA_TEST_PACKAGED_ORIGIN) {
+  test('packaged Bridge serves the saved Slovak and English form over loopback', async () => {
+    const origin = process.env.PALA_TEST_PACKAGED_ORIGIN;
+    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const response = await fetch(origin + '/settings');
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    const remoteFetch = (endpoint, options) => fetch(new URL(endpoint, origin), {
+      ...options, headers: { ...options.headers, Origin: origin },
+    });
+    const page = fixture({}, { html, remoteFetch });
+    for (const [code, label, title] of [
+      ['sk', 'Jazyk rozhrania', 'Nastavenia · Kubo'],
+      ['en', 'Interface language', 'Kubo settings'],
+      ['sk', 'Jazyk rozhrania', 'Nastavenia · Kubo'],
+    ]) {
+      await page.refresh();
+      if (page.el('note-language').value !== code) {
+        page.el('note-language').value = code;
+        await page.dispatch('note-form', 'change');
+        await page.dispatch('note-form', 'submit');
+        await page.refresh();
+      }
+      assert.equal(page.el('note-language').value, code);
+      assert.equal(page.label('LanguageMenu'), label);
+      assert.equal(page.title(), title);
+    }
+  });
+}

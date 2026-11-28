@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import struct
 import tempfile
+import time
 import wave
 import zlib
 
@@ -60,9 +61,101 @@ class SegmentedTranscription:
     def __init__(self, state):
         self.state = Path(state)
         self.database = self.state / "recording-parts.sqlite"
+        self.intake = self.state / "recording-parts-intake.sqlite"
 
-    def receive(self, device, note, index, count, crc, audio, recognize):
+    @contextlib.contextmanager
+    def _intake_db(self):
+        with contextlib.closing(sqlite3.connect(self.intake)) as db, db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("""CREATE TABLE IF NOT EXISTS pending (
+                device TEXT, note INTEGER, idx INTEGER, total INTEGER, digest TEXT,
+                crc INTEGER, audio BLOB, retry_at REAL DEFAULT 0,
+                PRIMARY KEY(device, note, idx))""")
+            yield db
+
+    def enqueue(self, device, note, index, count, crc, audio):
         key = recording_key(device, note, index, count, crc)
+        pcm = self._validate(index, count, crc, audio)
+        digest = hashlib.sha256(pcm).hexdigest()
+        with self._intake_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ready = self.cached(*key, index, count, crc, digest=digest)
+            if ready is not None:
+                return ready
+            row = db.execute(
+                "SELECT total,digest FROM pending WHERE device=? AND note=? AND idx=?", (*key, index)
+            ).fetchone()
+            if row is not None:
+                if row != (count, digest):
+                    raise ValueError("Queued recording segment changed.")
+            else:
+                if index:
+                    previous = db.execute(
+                        "SELECT total FROM pending WHERE device=? AND note=? AND idx=?", (*key, index - 1)
+                    ).fetchone()
+                    if previous is None:
+                        previous = self._stored_count(key, index - 1)
+                    if previous != (count,):
+                        raise ValueError("Previous recording segment missing.")
+                db.execute("INSERT INTO pending(device,note,idx,total,digest,crc,audio) VALUES(?,?,?,?,?,?,?)",
+                           (*key, index, count, digest, crc, audio))
+        return {"pending": True, "part": index, "count": count, "crc": crc}
+
+    def status(self, device, note, index, count, crc):
+        key = recording_key(device, note, index, count, crc)
+        row = None
+        if self.intake.exists():
+            with self._intake_db() as db:
+                row = db.execute(
+                    "SELECT total,crc FROM pending WHERE device=? AND note=? AND idx=?", (*key, index)
+                ).fetchone()
+        ready = self.cached(*key, index, count, crc)
+        if row is None or ready is not None:
+            return ready
+        if row != (count, crc):
+            raise ValueError("Queued recording part identity changed.")
+        return {"pending": True, "part": index, "count": count, "crc": crc}
+
+    def has_pending(self):
+        if not self.intake.exists():
+            return False
+        with self._intake_db() as db:
+            return db.execute("SELECT 1 FROM pending LIMIT 1").fetchone() is not None
+
+    def process_next(self, recognize):
+        if not self.intake.exists():
+            return False
+        with self._intake_db() as db:
+            row = db.execute("""SELECT device,note,idx,total,crc,audio FROM pending AS part
+                WHERE retry_at <= ? AND NOT EXISTS (
+                    SELECT 1 FROM pending AS prior WHERE prior.device=part.device
+                    AND prior.note=part.note AND prior.idx<part.idx)
+                ORDER BY rowid LIMIT 1""", (time.time(),)).fetchone()
+        if row is None:
+            return False
+        try:
+            self.receive(*row, recognize)
+        except Exception:
+            with self._intake_db() as db:
+                db.execute("UPDATE pending SET retry_at=? WHERE device=? AND note=? AND idx=?",
+                           (time.time() + 30, *row[:3]))
+            raise
+        with self._intake_db() as db:
+            db.execute("DELETE FROM pending WHERE device=? AND note=? AND idx=?", row[:3])
+        return True
+
+    def _stored_count(self, key, index):
+        if not self.database.exists():
+            return None
+        with contextlib.closing(sqlite3.connect(self.database)) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='parts'").fetchone():
+                return db.execute("SELECT total FROM parts WHERE device=? AND note=? AND idx=?",
+                                  (*key, index)).fetchone()
+        return None
+
+    @staticmethod
+    def _validate(index, count, crc, audio):
         with wave.open(io.BytesIO(audio), "rb") as wav:
             if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
                 raise ValueError("Invalid segment format.")
@@ -73,6 +166,12 @@ class SegmentedTranscription:
         final = index == count - 1
         if len(pcm) > PART_BYTES or (not final and len(pcm) != PART_BYTES) or zlib.crc32(pcm) != crc:
             raise ValueError("WAV segment length or checksum mismatch.")
+        return pcm
+
+    def receive(self, device, note, index, count, crc, audio, recognize):
+        key = recording_key(device, note, index, count, crc)
+        pcm = self._validate(index, count, crc, audio)
+        final = index + 1 == count
         digest = hashlib.sha256(pcm).hexdigest()
 
         with contextlib.closing(sqlite3.connect(self.database, timeout=300)) as db, db:
@@ -109,7 +208,7 @@ class SegmentedTranscription:
                 db.execute("UPDATE parts SET tail=X'' WHERE device=? AND note=? AND idx=?", (*key, index - 1))
             return self._receipt(db, key, index, count, crc, piece)
 
-    def cached(self, device, note, index, count, crc):
+    def cached(self, device, note, index, count, crc, *, digest=None):
         key = recording_key(device, note, index, count, crc)
         if not self.database.exists():
             return None
@@ -117,11 +216,11 @@ class SegmentedTranscription:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='parts'").fetchone():
                 return None
             row = db.execute(
-                "SELECT total,crc,text FROM parts WHERE device=? AND note=? AND idx=?", (*key, index)
+                "SELECT total,crc,text,digest FROM parts WHERE device=? AND note=? AND idx=?", (*key, index)
             ).fetchone()
             if not row:
                 return None
-            if row[:2] != (count, crc):
+            if row[:2] != (count, crc) or (digest is not None and digest != row[3]):
                 raise ValueError("Stored recording part identity changed.")
             return self._receipt(db, key, index, count, crc, row[2])
 

@@ -3,8 +3,7 @@ constexpr uint32_t kPortalAgendaPageSize = 16;
 constexpr uint32_t kPortalKeyBudget = 128;
 
 String agendaRetryMessage() {
-  return "<p role='status'>" + String(viewerText("Index wird aktualisiert. Diese Seite wird erneut geladen.",
-      "Updating the index. This page will reload.")) + "</p>";
+  return "<p role='status'>" + String(viewerText(ViewerId::UpdatingTheIndexThisPageWillReload)) + "</p>";
 }
 
 void sendAgendaUpdating(const String& html) {
@@ -24,7 +23,7 @@ void finishAgendaHtml(const String& navigation) {
       "<script>window.addEventListener('pageshow',function(e){if(e.persisted)location.reload();});"
       "document.querySelectorAll('[data-utc]').forEach(function(el){"
       "var dayOnly=el.dataset.dayOnly==='1',d=new Date(dayOnly?el.dataset.day+'T12:00:00':el.dataset.utc);"
-      "if(!isNaN(d))el.textContent=dayOnly?d.toLocaleDateString():d.toLocaleString();});"
+      "if(!isNaN(d))el.textContent=dayOnly?d.toLocaleDateString(document.documentElement.lang):d.toLocaleString(document.documentElement.lang);});"
       "</script></div></body></html>");
   transferServer.sendContent(String());
 }
@@ -42,9 +41,9 @@ bool useAgendaPage(AgendaIndexCursor& cursor, uint32_t firstPosition) {
 
 String agendaPageNavigation(const String& base, bool paged, bool more, uint32_t next, uint32_t revision) {
   String html = "<nav class='monthnav'>";
-  if (paged) html += "<a class='pill' href='" + base + "'>" + viewerText("Erste Seite", "First page") + "</a>";
+  if (paged) html += "<a class='pill' href='" + base + "'>" + viewerText(ViewerId::FirstPage) + "</a>";
   if (more) html += "<a class='pill' href='" + base + (base.indexOf('?') < 0 ? "?" : "&amp;") +
-      "start=" + String(next) + "&amp;rev=" + String(revision) + "'>" + viewerText("Weiter", "Next page") + "</a>";
+      "start=" + String(next) + "&amp;rev=" + String(revision) + "'>" + viewerText(ViewerId::NextPage) + "</a>";
   return html + "</nav>";
 }
 
@@ -117,9 +116,8 @@ String calendarMonthGrid(const AgendaMonthMarks& marks, const String& today) {
   const int last = weekMonthDays(year, month);
   const int highlighted = today.substring(0, 7) == marks.month ? today.substring(8, 10).toInt() : 0;
   String html = "<section class='calendar'><div class='calhead'>";
-  const char* weekdaysDe[] = {"Mo","Di","Mi","Do","Fr","Sa","So"};
-  const char* weekdaysEn[] = {"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
-  for (int i = 0; i < 7; ++i) html += "<span>" + String(viewerText(weekdaysDe[i], weekdaysEn[i])) + "</span>";
+  constexpr ViewerId weekdays[] = {ViewerId::Mon, ViewerId::Tue, ViewerId::Wed, ViewerId::Thu, ViewerId::Fri, ViewerId::Sat, ViewerId::Sun};
+  for (auto weekday : weekdays) html += "<span>" + String(viewerText(weekday)) + "</span>";
   html += "</div><div class='calgrid'>";
   for (int i = 0; i < first; ++i) html += "<div class='calday blank'></div>";
   for (int day = 1; day <= last; ++day) {
@@ -142,10 +140,10 @@ bool emitAgendaTask(const BrainTaskRecord& task, void* context) {
       String(task.done ? "done" : "") + "' type='submit'>" + String(task.done ? "&#10003;" : "") +
       "</button></form><div class='taskcopy'><b>" + htmlEscape(task.text) + "</b><div class='taskmeta'>";
   if (!task.dueUtc.isEmpty())
-    html += String(viewerText("Fällig ", "Due ")) + taskDateHtml(task, due.substring(0, 10)) + " · ";
-  html += String(viewerText("Gedanke #", "Memory #")) + String(task.noteNum) +
+    html += String(viewerText(ViewerId::Due)) + taskDateHtml(task, due.substring(0, 10)) + " · ";
+  html += String(viewerText(ViewerId::MemoryLabel)) + String(task.noteNum) +
       "</div></div><span class='badge'>" +
-      String(task.done ? viewerText("Erledigt", "Done") : viewerText("Offen", "Open")) + "</span></article>";
+      String(task.done ? viewerText(ViewerId::Done) : viewerText(ViewerId::Open)) + "</span></article>";
   transferServer.sendContent(html);
   ++page.emitted;
   page.next = page.cursor.next;
@@ -161,8 +159,8 @@ bool emitCalendarTask(const BrainTaskRecord& task, void* context) {
   if (month != page.month) return month < page.month;
   if (page.emitted == kPortalAgendaPageSize) { page.more = true; return false; }
   const bool event = task.type == "event";
-  const String kind = event ? viewerText("Termin", "Event") : viewerText("Aufgabe", "Task");
-  const String completion = event ? "" : task.done ? viewerText("Erledigt", "Done") : viewerText("Offen", "Open");
+  const String kind = event ? viewerText(ViewerId::Event) : viewerText(ViewerId::Task);
+  const String completion = event ? "" : task.done ? viewerText(ViewerId::Done) : viewerText(ViewerId::Open);
   transferServer.sendContent("<article class='agendarow agenda-item" + String(!event && task.done ? " completed" : "") +
       "'><div class='agendadate'>" +
       taskDateHtml(task, due.substring(0, 10)) + "</div><div class='agendacopy'><b>" + htmlEscape(task.text) +
@@ -176,7 +174,7 @@ bool emitCalendarTask(const BrainTaskRecord& task, void* context) {
 
 static void handleTasksPage() {
   transferServer.sendHeader("Cache-Control", "no-store");
-  const String title = viewerText("Aufgaben", "Tasks");
+  const String title = viewerText(ViewerId::Tasks);
   String html = portalPageStart(palaNoteName() + " · " + title) + portalNav("tasks") +
       "<div class='top'><div><h1>" + title + "</h1></div></div>";
   AgendaIndexCursor cursor;
@@ -188,8 +186,8 @@ static void handleTasksPage() {
   const bool paged = useAgendaPage(cursor, cursor.next);
   uint32_t total, open;
   agendaTaskCounts(total, open);
-  html += "<div class='pill'>" + String(open) + " " + viewerText("offen", "open") + " · " +
-      String(total) + " " + viewerText("gesamt", "total") + "</div><div class='tasklist'>";
+  html += "<div class='pill'>" + String(open) + " " + viewerText(ViewerId::OpenLabel) + " · " +
+      String(total) + " " + viewerText(ViewerId::Total) + "</div><div class='tasklist'>";
   beginAgendaHtml(html);
   AgendaWebPage page{cursor, ""};
   bool moreKeys = false;
@@ -198,19 +196,18 @@ static void handleTasksPage() {
   } else if (moreKeys) {
     page.more = true;
     page.next = cursor.next;
-    if (!page.emitted) transferServer.sendContent("<p>" + String(viewerText("Weitere Einträge auf der nächsten Seite.",
-        "Continue to the next page for more entries.")) + "</p>");
+    if (!page.emitted) transferServer.sendContent("<p>" + String(viewerText(ViewerId::ContinueToTheNextPageForMore)) + "</p>");
   } else if (!page.emitted)
     transferServer.sendContent("<div class='empty'>" +
-        String(paged ? viewerText("Keine weiteren Aufgaben.", "No further tasks.") :
-                       viewerText("Noch keine Aufgaben gespeichert.", "No tasks remembered yet.")) + "</div>");
+        String(paged ? viewerText(ViewerId::NoFurtherTasks) :
+                       viewerText(ViewerId::NoTasksRememberedYet)) + "</div>");
   transferServer.sendContent("</div>");
   finishAgendaHtml(agendaPageNavigation("/tasks", paged, page.more, page.next, cursor.generation));
 }
 
 static void handleCalendarPage() {
   transferServer.sendHeader("Cache-Control", "no-store");
-  const String title = viewerText("Kalender", "Calendar");
+  const String title = viewerText(ViewerId::Calendar);
   String html = portalPageStart(palaNoteName() + " · " + title) + portalNav("calendar") +
       "<div class='top'><div><h1>" + title + "</h1></div>";
   const String today = utcToLocalDeviceLabel(currentUtcIso()).substring(0, 10);
@@ -218,17 +215,17 @@ static void handleCalendarPage() {
   if (!validCalendarMonthKey(month)) month = today.substring(0, 7);
   if (!validCalendarMonthKey(month)) {
     transferServer.send(200, "text/html", html + "</div><div class='empty'>" +
-        viewerText("Datum fehlt.", "Date not set.") + "</div></div></body></html>");
+        viewerText(ViewerId::DateNotSet) + "</div></div></body></html>");
     return;
   }
   const int y = month.substring(0, 4).toInt(), m = month.substring(5, 7).toInt();
   const String previous = calendarMonthKey(y - (m == 1), m == 1 ? 12 : m - 1);
   const String next = calendarMonthKey(y + (m == 12), m == 12 ? 1 : m + 1);
   html += "<nav class='monthnav'>";
-  if (validCalendarMonthKey(previous)) html += "<a class='monthnav-button' aria-label='Previous month' href='/calendar?month=" + previous + "'>&lsaquo;</a>";
+  if (validCalendarMonthKey(previous)) html += "<a class='monthnav-button' aria-label='" + String(viewerText(ViewerId::PreviousMonth)) + "' href='/calendar?month=" + previous + "'>&lsaquo;</a>";
   html += "<div class='pill'>" + month + "</div>";
-  if (validCalendarMonthKey(next)) html += "<a class='monthnav-button' aria-label='Next month' href='/calendar?month=" + next + "'>&rsaquo;</a>";
-  html += "<a class='pill' href='/calendar'>" + String(viewerText("Heute", "This month")) + "</a></nav></div>";
+  if (validCalendarMonthKey(next)) html += "<a class='monthnav-button' aria-label='" + String(viewerText(ViewerId::NextMonth)) + "' href='/calendar?month=" + next + "'>&rsaquo;</a>";
+  html += "<a class='pill' href='/calendar'>" + String(viewerText(ViewerId::ThisMonthLabel)) + "</a></nav></div>";
   // UTC boundaries for a local month can lie on either side of midnight.
   const String monthStartUtc = previous + "-" +
       String(weekMonthDays(y - (m == 1), m == 1 ? 12 : m - 1));
@@ -244,14 +241,14 @@ static void handleCalendarPage() {
   cursor.next = monthMarks.first == UINT32_MAX ? 0 : monthMarks.first;
   cursor.end = monthMarks.end;
   const bool paged = useAgendaPage(cursor, cursor.next);
-  html += calendarMonthGrid(monthMarks, today) + "<div class='sectionhead'><div><h2>Agenda</h2></div></div><div class='agenda'>";
+  html += calendarMonthGrid(monthMarks, today) + "<div class='sectionhead'><div><h2>" + String(viewerText(ViewerId::Agenda)) + "</h2></div></div><div class='agenda'>";
   beginAgendaHtml(html);
   AgendaWebPage page{cursor, month};
   if (!visitAgendaIndex(cursor, emitCalendarTask, &page))
     transferServer.sendContent(agendaRetryMessage() + "<script>setTimeout(function(){location.reload()},2000)</script>");
   else if (!page.emitted)
     transferServer.sendContent("<div class='empty'>" +
-        String(viewerText("Keine Termine in diesem Monat.", "No appointments or dated tasks in this month.")) + "</div>");
+        String(viewerText(ViewerId::NoAppointmentsOrDatedTasksInThis)) + "</div>");
   transferServer.sendContent("</div>");
   finishAgendaHtml(agendaPageNavigation("/calendar?month=" + month, paged, page.more, page.next, cursor.generation));
 }
@@ -265,13 +262,13 @@ void maintainCompanionAgenda() {
 static void handleTaskStatus() {
   transferServer.sendHeader("Cache-Control", "no-store");
   const String value = transferServer.arg("done");
-  if (value != "0" && value != "1") { transferServer.send(400, "text/plain", "Invalid task status"); return; }
-  if (!noteCatalogReady()) { transferServer.send(503, "text/plain", "Storage is updating. Please retry the edit."); return; }
+  if (value != "0" && value != "1") { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidTaskStatus)); return; }
+  if (!noteCatalogReady()) { transferServer.send(503, "text/plain; charset=utf-8", viewerText(ViewerId::StorageIsUpdatingPleaseRetryTheEdit)); return; }
   const auto result = editBrainTask(transferServer.arg("id"), value == "1");
   if (result != TaskEdit::Saved) {
-    if (result == TaskEdit::Invalid) transferServer.send(400, "text/plain", "Invalid task");
-    else if (result == TaskEdit::Missing) transferServer.send(404, "text/plain", "Task not found");
-    else transferServer.send(503, "text/plain", "Could not save the task on the SD card. Please retry the edit.");
+    if (result == TaskEdit::Invalid) transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::InvalidTask));
+    else if (result == TaskEdit::Missing) transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::TaskNotFound));
+    else transferServer.send(503, "text/plain; charset=utf-8", viewerText(ViewerId::CouldNotSaveTheTaskOnThe));
     return;
   }
   String returnTo = transferServer.arg("return");

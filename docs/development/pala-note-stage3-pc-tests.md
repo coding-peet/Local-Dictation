@@ -27,6 +27,105 @@ with an SD and HTTP fixture and builds the existing speech worker with button
 and I2S stand-ins. If the archive functions move, update the extraction
 anchors to the new definitions.
 
+## Integrated Windows candidate, 28 November 2026
+
+PC qualification of `2.0.0-stage3-trial2` finished on 29 November. All
+428 Python tests, 35 standalone browser tests and the native Stage 3 host
+suite passed. The isolated 31-file Bridge also served the shared settings
+page and persisted Slovak, English and Slovak in sequence on loopback.
+
+The ESP32-S3 application image occupies 2,804,304 bytes of the 3,342,336-byte
+application partition. Esptool verified the image checksum and validation
+hash. The embedded ELF digest matched the built ELF. SHA-256 fingerprints:
+
+~~~text
+firmware.bin    ef6acdbced7d87cd56b2438f319445c0472b7b1c315d81e6ec7731015b83326b
+firmware.elf    f9e893cd6e601e5f23f3b1e89c0539cc1f8641738ceb42652263f76856afbdaa
+bridge/SHA256SUMS    c01a04860153db08b338cc93e86ca010412664dc2ed3edaad2321ee4e375debc
+~~~
+
+The native power-loss fixture recovered the first audio part before a
+normal stop and kept older WAV files readable. A completed silent recording
+released its active job slot and kept the WAV. Archive cleanup recovered
+after interruption and preserved a conflicting user log while independent
+jobs continued. Hardware acceptance on the original 2 GB FAT32 card and
+live Calendar/Docs writes remain open.
+
+Run from the repository root. Use the build directory containing the
+integrated trial firmware and its ArduinoJson dependency. The native runner
+creates its test programs and a fresh recording fixture under `host`.
+
+~~~powershell
+$build = 'C:/Git/Local-Dictation/build/pala-stage3-integrated-20261128'
+$headers = Join-Path $build 'libdeps/pala_note_stage3_trial/ArduinoJson/src'
+& devices/kubo-note/tests/Invoke-Stage3HostTests.ps1 -OutputDir (Join-Path $build 'host') -ArduinoJsonInclude $headers
+
+$env:PALA_TEST_OWNER_HELPER = Join-Path $build 'host/test_recording_owner.exe'
+$env:PALA_TEST_MCP_NOTE_HELPER = Join-Path $build 'host/stage3_mcp_note_helper.exe'
+$env:VIRTUAL_ENV = Join-Path $env:LOCALAPPDATA 'PalaBridge/app/.venv'
+$env:PYTHONPATH = 'devices/kubo-note/tests;devices/kubo-note/mac-bridge'
+py -B -X utf8 -m unittest discover -s devices/kubo-note/tests -p 'test_*.py'
+
+py -B devices/kubo-note/tools/generate_settings_translations.py --check
+node --test --test-isolation=none devices/kubo-note/tests/test_note_trash_web.js
+~~~
+
+The native run exercised the Saved items and Calendar packet, SK/EN labels,
+Companion Calendar and task pages, Ask Kubo speech interruption, Archive HTTP
+and deletion recovery. An interrupted manual sync resumed the selected item
+with 1,000 existing pending entries and a newly queued recording. A separate
+sparse queue test used 500 pending entries spanning 100,000 recording IDs.
+The single-part check verified the sealed manifest of a short recording.
+The one-hour capture recovered all 57,600,000 PCM frames across 12 WAV
+parts. Source and readback CRC32 both equalled `2f6f41f8`.
+
+The translation generator's consistency check and all 35 standalone browser
+tests passed.
+
+The Bridge accepted the next part while recognition of an earlier part
+was busy. In a paired transport test, following a simulated USB disconnect,
+Bluetooth resumed the transfer. Later pickup retrieved the transcript
+without reading the accepted audio a second time from the device. Wi-Fi
+tests exercised pending, ready, silent and invalid receipts.
+
+A separate offline speech check used the packaged Bridge storage code and
+the installed Slovak Whisper model. One process submitted two parts and
+exited before recognition. A new process picked them up from disk, ran
+recognition and retrieved the exact two expected Slovak sentences. The
+synthetic voice crossed the five-minute WAV boundary. See `offline-speech.log`
+in the build directory.
+
+### Stage and check the Bridge package
+
+The packager copies the Windows runtime modules and the shared settings page
+into a new or empty directory. It writes a SHA-256 list of the copied files.
+It uses an explicit file list and leaves local accounts, pairing profiles,
+recordings, certificates and installed software outside the package.
+
+To build another copy, choose an empty output directory.
+
+~~~powershell
+$candidate = Join-Path $build 'bridge-rebuilt'
+py -B devices/kubo-note/tools/prepare_stage3_bridge.py $candidate
+~~~
+
+To check the current candidate, use the existing Bridge environment and the
+Windows Bluetooth dependencies used by the managed launcher.
+
+~~~powershell
+$env:VIRTUAL_ENV = Join-Path $env:LOCALAPPDATA 'PalaBridge/app/.venv'
+$env:PYTHONPATH = 'C:/Git/Local-Dictation/bridge-dependencies'
+$candidate = Join-Path $build 'bridge'
+py -B devices/kubo-note/tests/test_stage3_packaged_bridge.py $candidate
+~~~
+
+The package check verifies its manifest, imports the packaged Bridge and
+transport modules and runs the real settings HTTP server on loopback with a
+synthetic paired device. The browser script comes from the served page.
+It reads Slovak, saves English and switches back to Slovak. Each step checks
+the returned language, browser title and language selector label. The
+transaction makes two authenticated settings writes to the fixture.
+
 ## Verification on 2026-11-27
 
 - All 376 Python tests passed with the recording-owner helper enabled.

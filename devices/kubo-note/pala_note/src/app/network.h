@@ -28,6 +28,8 @@ bool buildDailyBriefing(String& answer, int& taskCount, int& eventCount);
 bool buildWeeklyBriefing(String& answer, int& taskCount, int& eventCount);
 bool synthesizeBrainSpeech(const String& text, const char* outputPath, bool fast = true);
 bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCount, bool fast = true);
+// No transcript was committed. Bridge has durable audio for every part.
+constexpr int kWifiProcessingHandoff = -1;
 int processPendingNotes(int preferredNote = -1, int maxNotes = 1);
 bool recordingRequestedDuringSync();
 

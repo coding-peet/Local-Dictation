@@ -10,7 +10,7 @@ $vcvars = (Get-Item -LiteralPath $VsEnvironment).FullName
 $stage3Output = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $include = Join-Path $stage3Output 'stage3_archive_handlers.inc'
 
-py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include --recording-screen (Join-Path $stage3Output 'recording_screen_host.inc')
+py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include --recording-screen (Join-Path $stage3Output 'recording_screen_host.inc') --wifi-intake (Join-Path $stage3Output 'stage3_wifi_intake.inc') --silent-work (Join-Path $stage3Output 'stage3_silent_work.inc')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $viewTests = ''
@@ -22,6 +22,11 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_workspace_view.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 Workspace view cases passed.
+cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"$jsonHeaders" /I"$note\pala_note\src\app" "$note\tests\test_stage3_wifi_intake.cpp" /Fe:test_stage3_wifi_intake.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_stage3_wifi_intake.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 Wi-Fi intake receipt and queue cases passed.
 "@
 }
 $captureFixture = Join-Path $stage3Output ("long-recording-" + [Guid]::NewGuid().ToString("N"))
@@ -52,6 +57,17 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_archive_month_job.exe "%CD%\archive-month-fixture.job"
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 archive deletion job cases passed.
+cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_silent_work.cpp" /Fe:test_stage3_silent_work.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_stage3_silent_work.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+for %%T in (test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file) do (
+  cl /nologo /EHsc /O2 /std:c++20 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\%%T.cpp" /Fe:%%T.exe
+  if errorlevel 1 exit /b 1
+  %%T.exe
+  if errorlevel 1 exit /b 1
+)
+echo Stage 3 localization, Companion, manual sync and backlog cases passed.
 $viewTests
 cl /nologo /EHsc /std:c++17 /utf-8 "%NOTE%\tests\stage3_mcp_note_helper.cpp" /Fe:stage3_mcp_note_helper.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%

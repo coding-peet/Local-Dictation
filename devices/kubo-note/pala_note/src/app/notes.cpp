@@ -565,6 +565,9 @@ String noteQueueState(int num) {
   std::string stored;
   if (!note_transcript::readField((String("/sdcard") + queuePath(num)).c_str(), "state=", stored))
     return "storage-error";
+#if PALA_STAGE3
+  if (stored.empty() && recorderArchivedNoSpeech(num)) return "blocked";
+#endif
   const String state(stored.c_str());
   if (state == "usb-local") {
     // A local-route marker intentionally reaches the card before the text.
@@ -586,7 +589,13 @@ int pendingTranscriptionCount() {
   return syncQueueCounts().audio;
 }
 
-String noteQueueError(int num) { return readQueueValue(num, "error"); }
+String noteQueueError(int num) {
+  String error = readQueueValue(num, "error");
+#if PALA_STAGE3
+  if (error.isEmpty() && recorderArchivedNoSpeech(num)) return "no speech recognized";
+#endif
+  return error;
+}
 int noteQueueRetries(int num) { return readQueueValue(num, "retries").toInt(); }
 int noteQueueFailureCount(int num) { return readQueueValue(num, "failures").toInt(); }
 String noteQueueUpdatedUtc(int num) { return readQueueValue(num, "updated_utc"); }

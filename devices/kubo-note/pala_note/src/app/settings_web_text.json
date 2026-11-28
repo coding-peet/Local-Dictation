@@ -1,0 +1,1454 @@
+{
+  "Refresh": [
+    "Obnoviť",
+    "Refresh"
+  ],
+  "SignInToNote": [
+    "Prihlásiť sa do Note",
+    "Sign in to Note"
+  ],
+  "SetupPasswordUsb": [
+    "Heslo pre Note nastav cez spárované USB pripojenie.",
+    "Set the Note password over a paired USB connection."
+  ],
+  "NotePassword": [
+    "Heslo pre Note",
+    "Note password"
+  ],
+  "ArchiveRecordings": [
+    "Archív nahrávok",
+    "Archive recordings"
+  ],
+  "SdCard": [
+    "SD karta",
+    "SD card"
+  ],
+  "InternalRam": [
+    "Interná RAM",
+    "Internal RAM"
+  ],
+  "WeatherIcons": [
+    "Symboly počasia",
+    "Weather icons"
+  ],
+  "ForecastHelp": [
+    "Vľavo na domovskej obrazovke je predpoveď s dnešnou najnižšou a najvyššou teplotou. Vpravo je Mesiac. Pri splne je kruh prázdny, pri nove čierny. Biela označuje osvetlenú časť.",
+    "The forecast appears on the left of Home beside today's low and high. The Moon is on the right. A full Moon is an empty circle and a new Moon is solid black. White shows the illuminated part."
+  ],
+  "ClearSky": [
+    "Jasno",
+    "Clear"
+  ],
+  "PartlyCloudy": [
+    "Polooblačno",
+    "Partly cloudy"
+  ],
+  "Overcast": [
+    "Zamračené",
+    "Overcast"
+  ],
+  "Fog": [
+    "Hmla",
+    "Fog"
+  ],
+  "Rain": [
+    "Dážď",
+    "Rain"
+  ],
+  "Snow": [
+    "Sneženie",
+    "Snow"
+  ],
+  "Thunderstorm": [
+    "Búrka",
+    "Thunderstorm"
+  ],
+  "RainHelp": [
+    "Mrholenie, mrznúci dážď a prehánky majú rovnaký symbol ako dážď. Ak chýba dnešná predpoveď, symbol aj teploty ostanú prázdne.",
+    "Drizzle, freezing rain and rain showers use Rain. Without a forecast for today, the weather icon and temperatures are blank."
+  ],
+  "Wireless": [
+    "Bezdrôtové pripojenia",
+    "Wireless connections"
+  ],
+  "EnableWifi": [
+    "Zapnúť Wi-Fi",
+    "Enable Wi-Fi"
+  ],
+  "EnableBt": [
+    "Zapnúť Bluetooth",
+    "Enable Bluetooth"
+  ],
+  "RadioHelp": [
+    "Vypnutím používaného pripojenia sa spojenie ukončí. Cez USB ho môžeš znova zapnúť.",
+    "Turning off the current connection closes it. USB can turn either radio back on."
+  ],
+  "SaveWireless": [
+    "Uložiť bezdrôtové pripojenia",
+    "Save wireless connections"
+  ],
+  "SyncPriority": [
+    "Poradie pripojení pri synchronizácii",
+    "Sync connection priority"
+  ],
+  "PreferredWireless": [
+    "Uprednostnené bezdrôtové pripojenie",
+    "Preferred wireless connection"
+  ],
+  "WifiFirst": [
+    "Najprv Wi-Fi",
+    "Wi-Fi first"
+  ],
+  "BtFirst": [
+    "Najprv Bluetooth",
+    "Bluetooth first"
+  ],
+  "PriorityHelp": [
+    "USB má vždy prednosť. Toto nastavenie platí pre bezdrôtovú synchronizáciu nahrávok.",
+    "USB has first priority. This setting controls wireless recording sync."
+  ],
+  "SavePriority": [
+    "Uložiť poradie",
+    "Save priority"
+  ],
+  "WifiNetworks": [
+    "Siete Wi-Fi",
+    "Wi-Fi networks"
+  ],
+  "ConnectForWifi": [
+    "Pripoj Note a vyber Obnoviť. Potom môžeš upraviť siete Wi-Fi.",
+    "Connect the Note and select Refresh to manage its Wi-Fi networks."
+  ],
+  "NoNetworks": [
+    "Žiadne uložené siete.",
+    "No saved networks."
+  ],
+  "NetworkName": [
+    "Názov siete (SSID)",
+    "Network name (SSID)"
+  ],
+  "Password": [
+    "Heslo",
+    "Password"
+  ],
+  "KeepPassword": [
+    "Ak chceš zachovať uložené heslo siete, nechaj pole prázdne.",
+    "Leave the password blank when editing a network to keep its saved password."
+  ],
+  "SaveNetwork": [
+    "Uložiť sieť",
+    "Save network"
+  ],
+  "Strength": [
+    "Sila hesla",
+    "Strength"
+  ],
+  "PairedDevices": [
+    "Spárované zariadenia",
+    "Paired devices"
+  ],
+  "NoPairedDevices": [
+    "Žiadne spárované zariadenia.",
+    "No paired devices."
+  ],
+  "FollowNotePrompt": [
+    "Postupuj podľa pokynov na displeji Note.",
+    "Follow the confirmation shown on the Note."
+  ],
+  "PairUsb": [
+    "Spárovať cez USB",
+    "Pair over USB"
+  ],
+  "PairBt": [
+    "Spárovať cez Bluetooth",
+    "Pair over Bluetooth"
+  ],
+  "EnablePairing": [
+    "Zapnúť párovanie cez Bluetooth",
+    "Enable Bluetooth pairing"
+  ],
+  "RecordingSync": [
+    "Synchronizácia nahrávok",
+    "Recording sync"
+  ],
+  "AutoSync": [
+    "Automatická synchronizácia",
+    "Automatic sync"
+  ],
+  "BeforeSleep": [
+    "Pred uspaním (predvolené)",
+    "Before sleep (default)"
+  ],
+  "OnWake": [
+    "Hneď po prebudení",
+    "Immediately on wake"
+  ],
+  "AfterRecording": [
+    "Po nahrávaní",
+    "After recording"
+  ],
+  "ManualOnly": [
+    "Iba ručne",
+    "Manual only"
+  ],
+  "ManualSyncHelp": [
+    "Na ručnú synchronizáciu stlač na domovskej obrazovke trikrát horné tlačidlo.",
+    "To sync manually, tap the upper button three times on Home."
+  ],
+  "SaveTiming": [
+    "Uložiť čas synchronizácie",
+    "Save sync timing"
+  ],
+  "RestartDevice": [
+    "Reštart Note",
+    "Restart Note"
+  ],
+  "AuditHelp": [
+    "Kontrola úložiska môže trvať dlhšie. Nahrávať sa dá až po jej skončení.",
+    "The storage check may take a long time. Recording is unavailable until it finishes."
+  ],
+  "Restart": [
+    "Reštartovať",
+    "Restart"
+  ],
+  "RestartAudit": [
+    "Reštartovať a skontrolovať úložisko",
+    "Restart and check storage"
+  ],
+  "DisplayPages": [
+    "Obrazovky",
+    "Display pages"
+  ],
+  "NavigationHelp": [
+    "Horným tlačidlom prechádzaš zapnuté obrazovky nahor. Dolné tlačidlo ťa z ktorejkoľvek obrazovky vráti domov.",
+    "Tap the upper button to move up through enabled pages. Tap the lower button to return to Home from any display page."
+  ],
+  "BottomPage": [
+    "Vždy naspodku",
+    "Always on bottom"
+  ],
+  "WrapHome": [
+    "Po poslednej obrazovke prejsť domov",
+    "Return to Home after the top page"
+  ],
+  "SavePages": [
+    "Uložiť obrazovky",
+    "Save display pages"
+  ],
+  "SleepTimeout": [
+    "Čas do uspania",
+    "Sleep timeout"
+  ],
+  "IdleMinutes": [
+    "Minúty nečinnosti",
+    "Idle minutes"
+  ],
+  "SaveTimeout": [
+    "Uložiť čas",
+    "Save timeout"
+  ],
+  "Default": [
+    "Predvolené",
+    "Default"
+  ],
+  "BridgeName": [
+    "Názov Bridge",
+    "Bridge name"
+  ],
+  "WeatherLocation": [
+    "Miesto pre predpoveď počasia",
+    "Weather location"
+  ],
+  "HolidayCountry": [
+    "Krajina pre sviatky",
+    "Holiday country"
+  ],
+  "Slovakia": [
+    "Slovensko",
+    "Slovakia"
+  ],
+  "Czechia": [
+    "Česko",
+    "Czechia"
+  ],
+  "SaveBridge": [
+    "Uložiť nastavenia Bridge",
+    "Save Bridge settings"
+  ],
+  "DeliverTranscripts": [
+    "Doručovať prepisy",
+    "Deliver transcripts"
+  ],
+  "RoutingHelp": [
+    "Odosiela uložené prepisy do Google Tasks. Miestny prepis a archív fungujú samostatne.",
+    "Route saved transcripts to Google Tasks. Local transcription and the archive work independently."
+  ],
+  "DefaultTasksList": [
+    "Predvolený zoznam Google Tasks",
+    "Default Google Tasks list"
+  ],
+  "CalendarId": [
+    "ID osobného kalendára Google",
+    "Personal Google Calendar ID"
+  ],
+  "RunCommand": [
+    "Spusti",
+    "Run"
+  ],
+  "CodexReason": [
+    "na rozpoznávanie a triedenie poznámok.",
+    "for note recognition and sorting."
+  ],
+  "CheckCodex": [
+    "Overiť prihlásenie do Codexu",
+    "Check Codex sign-in"
+  ],
+  "SaveProcessing": [
+    "Uložiť parametre spracovania",
+    "Save processing parameters"
+  ],
+  "FallbackIp": [
+    "Záložná adresa IPv4",
+    "Fallback IPv4 address"
+  ],
+  "IpHelp": [
+    "Prázdne pole zapne automatické vyhľadávanie. Pre starší alebo jediný Wi-Fi Bridge zadaj jeho súkromnú adresu IPv4. V prípade potreby pridaj port, napríklad 192.168.1.31:8443.",
+    "Leave blank to use automatic discovery. Enter the private IPv4 address of the legacy or sole Wi-Fi Bridge. Include a port if needed, for example 192.168.1.31:8443."
+  ],
+  "SaveAddress": [
+    "Uložiť adresu",
+    "Save address"
+  ],
+  "BridgeOrderHelp": [
+    "Note najprv skúsi naposledy použité spojenie s Bridge, potom toto poradie.",
+    "The Note tries the last working Bridge first, then this order."
+  ],
+  "SaveOrder": [
+    "Uložiť poradie",
+    "Save order"
+  ],
+  "ProtectionOff": [
+    "Ochrana heslom je vypnutá.",
+    "Password protection is off."
+  ],
+  "RequirePassword": [
+    "Vyžadovať heslo",
+    "Require password"
+  ],
+  "ProtectionScope": [
+    "Platí pre Web Companion a nastavenia cez Bluetooth.",
+    "Applies to Web Companion and Bluetooth settings."
+  ],
+  "SaveProtection": [
+    "Uložiť ochranu",
+    "Save protection"
+  ],
+  "CurrentPassword": [
+    "Aktuálne heslo",
+    "Current password"
+  ],
+  "NewPassword": [
+    "Nové heslo",
+    "New password"
+  ],
+  "RepeatPassword": [
+    "Zopakuj nové heslo",
+    "Repeat new password"
+  ],
+  "SavePassword": [
+    "Uložiť heslo",
+    "Save password"
+  ],
+  "SignOut": [
+    "Odhlásiť sa",
+    "Sign out"
+  ],
+  "Trash": [
+    "Kôš",
+    "Trash"
+  ],
+  "ReadingTrash": [
+    "Načítavam kôš…",
+    "Reading Trash…"
+  ],
+  "ShowMore": [
+    "Zobraziť viac",
+    "Show more"
+  ],
+  "EmptyTrash": [
+    "Vyprázdniť kôš…",
+    "Empty Trash…"
+  ],
+  "RetentionDays": [
+    "Uchovanie (dni)",
+    "Retention (days)"
+  ],
+  "SaveRetention": [
+    "Uložiť dobu uchovania",
+    "Save retention"
+  ],
+  "MoveAllHeading": [
+    "Presunúť všetky nahrávky do koša",
+    "Move all recordings to Trash"
+  ],
+  "MoveAllHelp": [
+    "Presunie všetky nahrávky, ich prepisy a súvisiace spomienky na Note do koša.",
+    "Move all recordings, their transcripts and associated memories to Trash on the Note."
+  ],
+  "TypeMove": [
+    "Na potvrdenie napíš MOVE ALL",
+    "Type MOVE ALL to confirm"
+  ],
+  "MoveAll": [
+    "Presunúť všetko do koša",
+    "Move all to Trash"
+  ],
+  "EmptyQuestion": [
+    "Vyprázdniť kôš?",
+    "Empty Trash?"
+  ],
+  "DeleteHelp": [
+    "Nahrávky v koši, ich prepisy a súvisiace spomienky sa z Note natrvalo odstránia.",
+    "Trashed recordings, transcripts and associated memories will be permanently deleted from this Note."
+  ],
+  "TypeEmpty": [
+    "Na potvrdenie napíš EMPTY TRASH",
+    "Type EMPTY TRASH to confirm"
+  ],
+  "PermanentDelete": [
+    "Natrvalo odstrániť",
+    "Permanently delete"
+  ],
+  "PairNote": [
+    "Spárovať Note",
+    "Pair Note"
+  ],
+  "CodesMatch": [
+    "Kódy sa zhodujú",
+    "Codes match"
+  ],
+  "RemoveQuestion": [
+    "Odstrániť?",
+    "Remove?"
+  ],
+  "Remove": [
+    "Odstrániť",
+    "Remove"
+  ],
+  "Weak": [
+    "Slabé",
+    "Weak"
+  ],
+  "Fair": [
+    "Stredné",
+    "Fair"
+  ],
+  "Strong": [
+    "Silné",
+    "Strong"
+  ],
+  "HidePassword": [
+    "Skryť heslo",
+    "Hide password"
+  ],
+  "ShowPassword": [
+    "Zobraziť heslo",
+    "Show password"
+  ],
+  "TaskList": [
+    "Úlohy",
+    "Tasks"
+  ],
+  "EventList": [
+    "Termíny",
+    "Events"
+  ],
+  "CurrentMonth": [
+    "Tento mesiac",
+    "Current month"
+  ],
+  "NextMonth": [
+    "Budúci mesiac",
+    "Next month"
+  ],
+  "FollowingMonth": [
+    "O dva mesiace",
+    "Month after next"
+  ],
+  "UnexpectedResponse": [
+    "Služba nastavení vrátila neočakávanú odpoveď.",
+    "The settings service returned an unexpected response."
+  ],
+  "SaveFailed": [
+    "Nastavenie sa nepodarilo uložiť.",
+    "The setting could not be saved."
+  ],
+  "MoveUp": [
+    "Posunúť nahor",
+    "Move up"
+  ],
+  "MoveDown": [
+    "Posunúť nadol",
+    "Move down"
+  ],
+  "Edit": [
+    "Upraviť",
+    "Edit"
+  ],
+  "RemoveNetwork": [
+    "Odstrániť sieť Wi-Fi?",
+    "Remove Wi-Fi network?"
+  ],
+  "NetworkRemoved": [
+    "Sieť je odstránená.",
+    "Network removed."
+  ],
+  "RemovePeer": [
+    "Odstrániť spárované zariadenie?",
+    "Remove paired device?"
+  ],
+  "PairRemoved": [
+    "Párovanie je odstránené.",
+    "Pairing removed."
+  ],
+  "ProcessTranscripts": [
+    "Spracovať prepisy",
+    "Process transcripts"
+  ],
+  "TranscriptDeliveryInfo": [
+    "O doručovaní prepisov",
+    "About transcript delivery"
+  ],
+  "TranscriptProcessingInfo": [
+    "O spracovaní prepisov",
+    "About transcript processing"
+  ],
+  "ProcessHelp": [
+    "Spracuje prepisy pre nastavené ciele. Miestne prepisy sa ukladajú na Note.",
+    "Process transcripts for configured destinations. Local transcripts are saved on the Note."
+  ],
+  "Restore": [
+    "Obnoviť",
+    "Restore"
+  ],
+  "Restored": [
+    "Nahrávka je obnovená.",
+    "Recording restored."
+  ],
+  "EmptyBin": [
+    "V koši nie sú nahrávky.",
+    "No recordings in Trash."
+  ],
+  "OneTrashed": [
+    "V koši je jedna nahrávka.",
+    "1 recording in Trash."
+  ],
+  "TrashReadError": [
+    "Kôš sa nepodarilo načítať. Vyber Obnoviť a skús to znova.",
+    "Could not read Trash. Select Refresh to retry."
+  ],
+  "Emptying": [
+    "Vyprázdňujem kôš…",
+    "Emptying Trash…"
+  ],
+  "Emptied": [
+    "Kôš je prázdny.",
+    "Trash emptied."
+  ],
+  "TrashRefresh": [
+    "Kôš je prázdny. Aktuálny stav načítaš cez Obnoviť.",
+    "Trash emptied. Select Refresh to read its current state."
+  ],
+  "EmptyPartial": [
+    "Kôš sa nepodarilo úplne vyprázdniť. Zvyšok zobrazíš cez Obnoviť.",
+    "Trash did not finish emptying. Select Refresh to see what remains."
+  ],
+  "EmptyFailed": [
+    "Kôš sa nepodarilo vyprázdniť.",
+    "Trash could not be emptied."
+  ],
+  "FirstAudit": [
+    "Trvanie sa zmeria pri prvej kontrole.",
+    "The first check will measure its duration."
+  ],
+  "NoIssues": [
+    "Bez zistených problémov.",
+    "No issues found."
+  ],
+  "AuditUnavailable": [
+    "Stav kontroly úložiska je nedostupný.",
+    "Storage check status unavailable."
+  ],
+  "PromptInactive": [
+    "Potvrdenie už nie je aktívne. Skontroluj Note.",
+    "Confirmation is no longer active. Check the Note."
+  ],
+  "RestartExpired": [
+    "Čas vypršal. Note sa nereštartoval.",
+    "Confirmation expired. The Note did not restart."
+  ],
+  "RestartCancelled": [
+    "Reštart bol na Note zrušený.",
+    "Restart cancelled on the Note."
+  ],
+  "RestartConfirmed": [
+    "Reštart bol na Note potvrdený.",
+    "Restart confirmed on the Note."
+  ],
+  "ReconnectStatus": [
+    "Note je nedostupný. Znova ho pripoj a skontroluj stav.",
+    "Note unavailable. Reconnect to check its status."
+  ],
+  "RestartPromptMissing": [
+    "Na Note sa nezobrazilo potvrdenie reštartu.",
+    "The Note did not open the restart confirmation."
+  ],
+  "RestartPromptHelp": [
+    "Do 30 sekúnd od zobrazenia výzvy potvrď alebo zruš reštart na displeji Note.",
+    "Confirm or cancel on the Note display within 30 seconds of the prompt appearing."
+  ],
+  "NoteUnreachable": [
+    "Note je nedostupný.",
+    "Could not reach Note."
+  ],
+  "ReadingSettings": [
+    "Načítavam nastavenia…",
+    "Reading settings…"
+  ],
+  "ConnectOrPair": [
+    "Ak chceš pokračovať, pripoj alebo spáruj Note.",
+    "Connect or pair the Note to continue."
+  ],
+  "SigningIn": [
+    "Prihlasujem…",
+    "Signing in…"
+  ],
+  "SavingSettings": [
+    "Ukladám…",
+    "Saving…"
+  ],
+  "CheckUsb": [
+    "Prebuď Note a skontroluj USB pripojenie.",
+    "Wake the Note and check its USB connection."
+  ],
+  "PasswordAgain": [
+    "Zariadenie alebo pripojenie sa zmenilo. Zadaj heslo znova.",
+    "The Note or its connection changed. Enter the password again."
+  ],
+  "ConnectCable": [
+    "Pripoj Note dátovým káblom a postupuj podľa výzvy na displeji.",
+    "Connect the Note with a data cable and follow the confirmation on its display."
+  ],
+  "PairButtons": [
+    "Krátko stlač obe tlačidlá na Note. Potom porovnaj kódy.",
+    "Briefly press both buttons on the Note to enable Bluetooth, then compare the codes."
+  ],
+  "BtRefresh": [
+    "Krátko stlač obe tlačidlá na Note a vyber Obnoviť.",
+    "To connect over Bluetooth, briefly press both buttons on the Note, then select Refresh."
+  ],
+  "PairStartFailed": [
+    "Bridge nespustil párovanie.",
+    "The Bridge did not start pairing."
+  ],
+  "PairCancelRequested": [
+    "Žiadosť o zrušenie párovania je odoslaná.",
+    "Pairing cancellation requested."
+  ],
+  "ConfirmIfPrompted": [
+    "Ak sa zobrazí výzva, potvrď ju na Note.",
+    "Confirm on the Note if prompted."
+  ],
+  "PairAdded": [
+    "Zariadenie je spárované.",
+    "Pairing added."
+  ],
+  "PairCancelled": [
+    "Párovanie je zrušené.",
+    "Pairing cancelled."
+  ],
+  "PairFailed": [
+    "Párovanie zlyhalo.",
+    "Pairing failed."
+  ],
+  "InvalidCode": [
+    "Bridge nevrátil platný porovnávací kód.",
+    "The Bridge did not return a valid comparison code."
+  ],
+  "ConfirmCode": [
+    "Potvrď iba vtedy, ak sa kód zhoduje s kódom na Note.",
+    "Confirm only if this code matches the code on the Note."
+  ],
+  "PairTimeout": [
+    "Čas na párovanie vypršal.",
+    "Pairing timed out."
+  ],
+  "PagesSaved": [
+    "Obrazovky sú uložené.",
+    "Display pages saved."
+  ],
+  "PrioritySaved": [
+    "Poradie synchronizácie je uložené.",
+    "Sync priority saved."
+  ],
+  "WirelessSavedReconnect": [
+    "Pripojenia sú uložené. Bezdrôtové pripojenie znova zapneš cez USB.",
+    "Wireless connections saved. Reconnect by USB to turn the radio back on."
+  ],
+  "WirelessSaved": [
+    "Bezdrôtové pripojenia sú uložené.",
+    "Wireless connections saved."
+  ],
+  "TimingSaved": [
+    "Čas synchronizácie je uložený.",
+    "Sync timing saved."
+  ],
+  "SleepSaved": [
+    "Čas uspania je uložený.",
+    "Sleep timeout saved."
+  ],
+  "SleepRestored": [
+    "Predvolený čas uspania je obnovený.",
+    "Default sleep timeout restored."
+  ],
+  "SignedIn": [
+    "Prihlásenie prebehlo úspešne.",
+    "Signed in."
+  ],
+  "ProtectionSaved": [
+    "Ochrana heslom je uložená.",
+    "Password protection saved."
+  ],
+  "PasswordSaved": [
+    "Heslo pre Note je uložené.",
+    "Note password saved."
+  ],
+  "SignedOut": [
+    "Odhlásenie prebehlo úspešne.",
+    "Signed out."
+  ],
+  "UpdatePassword": [
+    "Na zmenu tejto siete zadaj heslo.",
+    "Enter the password to update this saved network."
+  ],
+  "NetworkSaved": [
+    "Sieť je uložená.",
+    "Network saved."
+  ],
+  "BridgeSaved": [
+    "Nastavenia Bridge sú uložené.",
+    "Bridge settings saved."
+  ],
+  "BridgeProcessingSaved": [
+    "Parametre spracovania sú uložené.",
+    "Bridge processing parameters saved."
+  ],
+  "CheckingCodex": [
+    "Overujem prihlásenie do Codexu…",
+    "Checking Codex sign-in…"
+  ],
+  "CodexSignedIn": [
+    "Codex CLI je prihlásený cez ChatGPT.",
+    "Codex CLI is signed in with ChatGPT."
+  ],
+  "AddressSaved": [
+    "Adresa Bridge je uložená.",
+    "Bridge address saved."
+  ],
+  "RetentionSaved": [
+    "Doba uchovania v koši je uložená.",
+    "Trash retention saved."
+  ],
+  "OrderSaved": [
+    "Poradie Bridge je uložené.",
+    "Bridge order saved."
+  ],
+  "PairingWindow": [
+    "Párovanie cez Bluetooth je zapnuté na 90 sekúnd.",
+    "Bluetooth pairing is enabled for 90 seconds."
+  ],
+  "WeatherLegend": [
+    "Vysvetlivky k symbolom počasia",
+    "Weather icon legend"
+  ],
+  "AboutPriority": [
+    "O poradí pripojení",
+    "About sync priority"
+  ],
+  "AboutStrength": [
+    "Ako sa odhaduje sila hesla",
+    "How password strength is estimated"
+  ],
+  "AboutSync": [
+    "O synchronizácii nahrávok",
+    "About recording sync"
+  ],
+  "AboutFallback": [
+    "O záložnej adrese Bridge",
+    "About the fallback Bridge address"
+  ],
+  "Unsaved": [
+    "Zmeny pre {name} nie sú uložené. Vyber Uložiť.",
+    "Changes are not saved to {name}. Select Save."
+  ],
+  "UpNamed": [
+    "Posunúť {name} nahor",
+    "Move {name} up"
+  ],
+  "DownNamed": [
+    "Posunúť {name} nadol",
+    "Move {name} down"
+  ],
+  "Usage": [
+    "Teraz {now} % · maximum od reštartu {peak} %",
+    "{now}% current · {peak}% peak since restart"
+  ],
+  "TimeoutCurrent": [
+    "Čas do uspania na domovskej obrazovke aj vo Web Companion je {minutes} min.",
+    "Current timeout: {minutes} min on Home and in Web Companion."
+  ],
+  "TimeoutDefault": [
+    "Predvolene 1 minúta na domovskej obrazovke, najviac 3 minúty pri čakajúcej práci a 5 minút vo Web Companion.",
+    "Default: 1 min on Home, up to 3 min with queued work, and 5 min in Web Companion."
+  ],
+  "GoogleSignin": [
+    "Prihlásenie do Google Tasks: {state}.",
+    "Google Tasks sign-in {state}."
+  ],
+  "CalendarSignin": [
+    " Prihlásenie do Kalendára: {state}.",
+    " Calendar sign-in {state}."
+  ],
+  "Configured": [
+    "nastavené",
+    "configured"
+  ],
+  "Required": [
+    "potrebné",
+    "required"
+  ],
+  "MovedAt": [
+    "Presunuté {date}",
+    "Moved {date}"
+  ],
+  "TrashedCount": [
+    "Počet nahrávok v koši: {count}.",
+    "{count} recordings in Trash."
+  ],
+  "TrashRefreshHint": [
+    " Na načítanie koša vyber Obnoviť.",
+    " Select Refresh to read Trash."
+  ],
+  "CheckTrash": [
+    " Skontroluj zostávajúce nahrávky v koši.",
+    " Check the remaining recordings in Trash."
+  ],
+  "AuditEstimate": [
+    "Odhad podľa poslednej kontroly: {minutes} min. Opravy môžu trvať dlhšie.",
+    "Estimated {minutes} min based on the previous check. Repairs can take longer."
+  ],
+  "AuditSummary": [
+    "Počet poznámok v katalógu: {count}. {timing} Počas kontroly sa nedá nahrávať.",
+    "{count} cataloged notes. {timing} Recording is unavailable during the storage check."
+  ],
+  "SyncQueue": [
+    "fronta synchronizácie",
+    "sync queue"
+  ],
+  "Catalog": [
+    "katalóg",
+    "catalog"
+  ],
+  "Metadata": [
+    "metadáta",
+    "metadata"
+  ],
+  "CheckIncomplete": [
+    "Kontrola nedokončená. ",
+    "Check incomplete. "
+  ],
+  "LastCheck": [
+    "Posledná kontrola: ",
+    "Last check: "
+  ],
+  "CheckedNotes": [
+    "Počet poznámok: {count}. ",
+    "{count} notes. "
+  ],
+  "ReportedIssues": [
+    "Zistené problémy: {issues}.",
+    "Reported {issues} issues."
+  ],
+  "FirstAffected": [
+    " Prvá dotknutá poznámka: č. {id}.",
+    " First affected note: #{id}."
+  ],
+  "RebuiltIndexes": [
+    " Počet obnovených indexov: {count}.",
+    " Rebuilt {count} derived indexes."
+  ],
+  "RefreshHint": [
+    " Aktuálne nastavenia načítaš cez Obnoviť.",
+    " Use Refresh to read the current settings."
+  ],
+  "WeakHelp": [
+    "Slabé heslo má menej než 10 znakov alebo menej než 4 rôzne znaky, opakuje blok do 5 znakov alebo obsahuje niektorý vzor: 123456, abcdef, qwerty, password, heslo.",
+    "Weak: fewer than 10 characters, fewer than 4 different characters, a repeated block up to 5 characters long, or one of these patterns: 123456, abcdef, qwerty, password, heslo."
+  ],
+  "StrongHelp": [
+    "Silné heslo má aspoň 16 znakov a aspoň 8 rôznych znakov a prešlo kontrolou slabého hesla. Ostatné heslá majú strednú silu.",
+    "Strong: at least 16 characters and 8 different characters after the weak checks. Fair: the remaining passwords."
+  ],
+  "StrengthExplanation": [
+    "Odhad ignoruje veľkosť písmen a okrajové medzery. Podporované heslo možno uložiť pri každom hodnotení.",
+    "The estimate ignores case and surrounding spaces. Save accepts supported passwords at every rating."
+  ],
+  "PreviousAuditIncomplete": [
+    "Posledná kontrola úložiska sa nedokončila. Novú kontrolu treba znova potvrdiť.",
+    "The previous storage check did not finish. Confirm a new check to run it again."
+  ],
+  "ErrPairTransferBusy": [
+    "Prebieha prenos. O chvíľu zopakuj párovanie.",
+    "The current Note transfer is busy. Try pairing again shortly."
+  ],
+  "ErrBluetoothEnrollmentFailed": [
+    "Porovnanie kódov alebo párovanie cez Bluetooth sa nedokončilo. Skús to znova alebo použi USB.",
+    "Bluetooth Numeric Comparison or enrollment could not finish. Try again or use USB."
+  ],
+  "ErrBluetoothRequestTooLarge": [
+    "Žiadosť o párovanie cez Bluetooth je príliš veľká.",
+    "The Bluetooth pairing request is too large."
+  ],
+  "ErrBluetoothPairNoReply": [
+    "Note neodpovedal na žiadosť o párovanie cez Bluetooth.",
+    "The Note did not answer the Bluetooth pairing request."
+  ],
+  "ErrWindowsDeviceUnknown": [
+    "Windows nerozpoznal Note cez Bluetooth.",
+    "Windows could not identify the Bluetooth Note."
+  ],
+  "ErrWindowsDeviceUnavailable": [
+    "Windows sa nedokázal pripojiť k Note cez Bluetooth.",
+    "Windows could not open the Bluetooth Note."
+  ],
+  "ErrWindowsPairingNeedsReset": [
+    "Odstráň tento Note v nastaveniach Bluetooth vo Windows a skús to znova, alebo ho spáruj cez USB.",
+    "Remove this exact Note in Windows Bluetooth settings and retry, or pair over USB."
+  ],
+  "ErrWindowsPairStartFailed": [
+    "Windows nedokázal spustiť párovanie s týmto Note.",
+    "Windows could not start pairing with this Note."
+  ],
+  "ErrPairCodeUnconfirmed": [
+    "Zhodný kód treba potvrdiť na oboch zariadeniach.",
+    "Bluetooth Numeric Comparison was not confirmed on both devices."
+  ],
+  "ErrUnsupportedSetting": [
+    "Požadované nastavenie Note je neplatné alebo nepodporované.",
+    "The requested Note setting is invalid or unsupported."
+  ],
+  "ErrInvalidTrashReply": [
+    "Note vrátil neplatnú odpoveď pri načítaní koša.",
+    "The Note returned an invalid Trash reply."
+  ],
+  "ErrPairCancelledOrExpired": [
+    "Párovanie bolo zrušené alebo vypršal čas.",
+    "Pairing cancelled or expired."
+  ],
+  "ErrInvalidField": [
+    "Niektoré pole nastavení Note má neplatnú hodnotu.",
+    "A Note settings field has an invalid value."
+  ],
+  "ErrPasswordFormat": [
+    "Pre heslo použi 8 až 48 tlačiteľných znakov ASCII.",
+    "Use 8 to 48 printable ASCII characters for the password."
+  ],
+  "ErrSettingsRejected": [
+    "Note zamietol požiadavku na zmenu alebo čítanie nastavení.",
+    "The Note rejected the settings request."
+  ],
+  "ErrInvalidSettingsReply": [
+    "Note vrátil neplatnú odpoveď na požiadavku o nastavenia.",
+    "The Note returned an invalid settings reply."
+  ],
+  "ErrPasswordRepeat": [
+    "Zadaj nové heslo dvakrát.",
+    "Enter the new password twice."
+  ],
+  "ErrInvalidSession": [
+    "Note vrátil neplatné údaje prihlásenia.",
+    "The Note returned an invalid sign-in session."
+  ],
+  "ErrRestartPromptMissing": [
+    "Na Note sa nezobrazila výzva na potvrdenie reštartu.",
+    "The Note did not open a restart confirmation."
+  ],
+  "ErrInvalidAuditReport": [
+    "Správa o kontrole úložiska z Note je neplatná.",
+    "The Note returned an invalid storage check report."
+  ],
+  "ErrInvalidPairingFile": [
+    "Miestny súbor párovania Bridge je neplatný.",
+    "The local Bridge pairing file is invalid."
+  ],
+  "ErrInvalidPairReceipt": [
+    "Note vrátil neplatné potvrdenie párovania.",
+    "The Note returned an invalid pairing receipt."
+  ],
+  "ErrPairRejected": [
+    "Note odmietol párovanie. Otvor jeho ponuku párovania a skús to znova.",
+    "The Note rejected pairing. Open its pairing menu and try again."
+  ],
+  "ErrInvalidPairTicket": [
+    "Note vrátil neplatný identifikátor párovania.",
+    "The Note returned an invalid pairing ticket."
+  ],
+  "ErrInvalidDisplayPages": [
+    "Neplatné nastavenia obrazoviek.",
+    "Invalid display page settings."
+  ],
+  "ErrInvalidCodexLimit": [
+    "Neplatná voľba limitu Codex.",
+    "Invalid Codex limit selection."
+  ],
+  "ErrPasswordRequired": [
+    "Zadaj heslo pre Note.",
+    "Enter the Note password."
+  ],
+  "ErrSetupPasswordUsb": [
+    "Nastav heslo pre Note cez USB.",
+    "Set the Note password over USB."
+  ],
+  "ErrIncorrectPassword": [
+    "Nesprávne heslo.",
+    "Incorrect password."
+  ],
+  "ErrLoginBackoff": [
+    "Pred ďalším pokusom chvíľu počkaj.",
+    "Wait before trying again."
+  ],
+  "ErrPasswordSaveFailed": [
+    "Heslo pre Note sa nepodarilo uložiť.",
+    "Could not save the Note password."
+  ],
+  "ErrInvalidIdentityFile": [
+    "Miestny súbor s identitou Bridge je neplatný.",
+    "The local Bridge identity file is invalid."
+  ],
+  "ErrPairWindowExpired": [
+    "Čas na párovanie vypršal. Znova otvor párovanie na Note.",
+    "Pairing timed out. Open pairing on the Note again."
+  ],
+  "ErrPairIncomplete": [
+    "Párovanie sa nedokončilo. Znova otvor párovanie na Note a skús to ešte raz.",
+    "Pairing could not finish. Reopen pairing on the Note and try again."
+  ],
+  "ErrAuthenticationOrConnectionFailed": [
+    "Spárovaný Note je nedostupný alebo sa nepodarilo overiť jeho identitu.",
+    "The paired Note could not be reached or authenticated."
+  ],
+  "ErrChoosePairTransport": [
+    "Vyber párovanie cez USB alebo Bluetooth.",
+    "Choose USB or Bluetooth for pairing."
+  ],
+  "ErrBluetoothRuntimeMissing": [
+    "Na párovanie cez Bluetooth potrebuje Bridge vo Windows podporu Bluetooth.",
+    "Bluetooth pairing requires the Windows Bridge Bluetooth runtime."
+  ],
+  "ErrPairAlreadyActive": [
+    "Najprv dokonči prebiehajúce párovanie Note.",
+    "Finish the current Note pairing before starting another."
+  ],
+  "ErrPairRequestExpired": [
+    "Platnosť tejto žiadosti o párovanie vypršala.",
+    "This pairing request has expired."
+  ],
+  "ErrWindowsPairSaveFailed": [
+    "Windows neuložil párovanie. Odstráň tento Bridge na Note a skús to znova.",
+    "Windows could not save the pairing. Remove this Bridge on the Note and retry."
+  ],
+  "ErrCertificateRejected": [
+    "Note odmietol certifikát HTTPS služby Bridge.",
+    "The Note rejected the Bridge HTTPS certificate."
+  ],
+  "ErrPairNotFinished": [
+    "Note nedokončil párovanie.",
+    "The Note did not finish pairing."
+  ],
+  "ErrCodexLoginRequired": [
+    "Codex CLI je nedostupný alebo odhlásený. Spusti príkaz codex login a zopakuj kontrolu.",
+    "Codex CLI is unavailable or signed out. Run codex login, then check again."
+  ],
+  "ErrWaitForPairCode": [
+    "Pred potvrdením zhody počkaj na zobrazenie kódu Bluetooth.",
+    "Wait for the Bluetooth code before confirming its match."
+  ],
+  "ErrConfirmPairCode": [
+    "Potvrď zhodu kódu alebo zruš párovanie.",
+    "Confirm or cancel the code."
+  ],
+  "ErrRefreshDeviceIdentity": [
+    "Pred zmenou nastavení tohto zariadenia obnov stránku Note.",
+    "Refresh Note settings before changing this device."
+  ],
+  "ErrWatcherStopping": [
+    "Miestna služba pripojenia Note sa vypína.",
+    "The local Note watcher is stopping."
+  ],
+  "ErrBluetoothUnavailable": [
+    "Pripoj spárovaný Note cez USB. Pripojenie Bridge cez Bluetooth je nedostupné.",
+    "Connect the paired Note by USB. Bluetooth Bridge is unavailable."
+  ],
+  "ErrPairedDeviceRequired": [
+    "Najprv spáruj Note alebo pripoj spárovaný Note cez USB.",
+    "Pair a Note first or connect the paired Note by USB."
+  ],
+  "ErrRequestTimeout": [
+    "Note neodpovedal včas. Pred ďalším pokusom obnov jeho nastavenia.",
+    "The Note did not finish in time. Refresh its settings before retrying."
+  ],
+  "ErrTransferBusy": [
+    "Prebieha prenos údajov z Note. Skús to o chvíľu.",
+    "The current Note transfer is busy. Try again shortly."
+  ],
+  "ErrSettingsBusy": [
+    "Note práve spracúva inú požiadavku na nastavenia.",
+    "The current Note settings request is busy."
+  ],
+  "ErrBluetoothTransferFailed": [
+    "Prenos nastavení cez Bluetooth zlyhal. Prebuď Note a skús to znova.",
+    "Bluetooth settings transfer failed. Wake the Note and try again."
+  ],
+  "ErrUsbAttachmentChanged": [
+    "Pripojenie USB sa zmenilo. Pripoj Note znova a obnov jeho nastavenia.",
+    "The USB connection changed. Reconnect the Note and refresh its settings."
+  ],
+  "ErrWakePairedNote": [
+    "Prebuď spárovaný Note a skús to znova, alebo ho pripoj cez USB.",
+    "Wake the paired Note and retry, or connect it by USB."
+  ],
+  "ErrInvalidLocalSettings": [
+    "Miestne nastavenia majú nesprávny formát.",
+    "Expected a local settings object."
+  ],
+  "ErrInvalidProcessingMode": [
+    "Neplatný režim spracovania v Bridge.",
+    "Invalid Bridge processing mode."
+  ],
+  "ErrChooseProcessingMode": [
+    "Vyber režim spracovania v Bridge.",
+    "Select a Bridge processing mode."
+  ],
+  "ErrBridgeNameMissing": [
+    "Zadaj názov Bridge.",
+    "Enter a Bridge name."
+  ],
+  "ErrBridgeNameTooLong": [
+    "Zadaj názov Bridge s dĺžkou najviac 24 bajtov.",
+    "Enter a Bridge name of up to 24 bytes."
+  ],
+  "ErrInvalidHolidayCountry": [
+    "Vyber podporovanú krajinu pre sviatky.",
+    "Select a supported holiday country."
+  ],
+  "ErrTaskListNameRequired": [
+    "Zadaj presný názov existujúceho zoznamu v Google Tasks.",
+    "Enter the exact name of an existing Google Tasks list."
+  ],
+  "ErrCalendarIdRequired": [
+    "Zadaj ID kalendára alebo hodnotu primary pre svoj osobný kalendár.",
+    "Enter a calendar ID or use primary for your personal calendar."
+  ],
+  "ErrRefreshPage": [
+    "Obnov stránku nastavení Note.",
+    "Refresh the Note settings page."
+  ],
+  "ErrOpenFromLocalDictation": [
+    "Otvor nastavenia Note z aplikácie Local Dictation.",
+    "Open Note settings from Local Dictation."
+  ],
+  "ErrUnknownOperation": [
+    "Neznáma operácia v nastaveniach.",
+    "Unknown settings operation."
+  ],
+  "ErrInvalidRequest": [
+    "Neplatná požiadavka na nastavenia.",
+    "Invalid settings request."
+  ],
+  "ErrSettingsUnavailable": [
+    "Nastavenia Note sú dočasne nedostupné.",
+    "Note settings are temporarily unavailable."
+  ],
+  "ErrConnectTasksList": [
+    "Pripoj Google Tasks a zadaj názov jedného existujúceho zoznamu.",
+    "Connect Google Tasks and enter one existing list name."
+  ],
+  "ErrUnknownPage": [
+    "Neznáma stránka nastavení.",
+    "Unknown settings page."
+  ],
+  "ErrFirmwareNoReply": [
+    "Note neodpovedal. Over, či jeho firmvér podporuje nastavenia cez prehliadač.",
+    "The Note did not answer. Check that its firmware supports browser settings."
+  ],
+  "ErrRequestSendFailed": [
+    "Požiadavku na nastavenia Note sa nepodarilo odoslať.",
+    "The Note settings request could not be sent."
+  ],
+  "ErrPasswordChangeUnconfirmed": [
+    "Note nepotvrdil zmenu hesla. Nechaj ho prebudený a skús to znova.",
+    "The Note did not confirm the password change. Keep the Note awake and try again."
+  ],
+  "ErrReplyTooLarge": [
+    "Odpoveď s nastaveniami Note prekročila maximálnu veľkosť.",
+    "The Note settings reply exceeded its size limit."
+  ],
+  "ErrInvalidPageList": [
+    "Zoznam strán nastavení Note je neplatný.",
+    "The Note settings page list is invalid."
+  ],
+  "ErrSettingsListTooLarge": [
+    "Zoznam nastavení Note je príliš veľký.",
+    "The Note settings list is too large."
+  ],
+  "ErrMultipleUsbNotes": [
+    "Pri nastavovaní pripoj cez USB iba jeden Note.",
+    "Connect only one Note by USB for settings."
+  ],
+  "ErrUsbPairMenuRequired": [
+    "Pripoj Note cez USB a otvor na ňom ponuku párovania.",
+    "Connect the Note by USB and open its pairing menu."
+  ],
+  "ErrSettingsListReadFailed": [
+    "Zoznam nastavení Note sa nepodarilo načítať.",
+    "The Note settings list could not be read."
+  ],
+  "ErrInvalidBridgeCertificate": [
+    "Certifikát HTTPS spárovaného Bridge je neplatný.",
+    "The paired Bridge HTTPS certificate is invalid."
+  ],
+  "ErrPairPending": [
+    "Už čaká iná žiadosť o párovanie.",
+    "A pairing request is already pending."
+  ],
+  "ErrBridgePortRequired": [
+    "Zadaj platný port Bridge.",
+    "A valid Bridge port is required."
+  ],
+  "ErrAuthenticateFirst": [
+    "Najprv over pripojenie k Note.",
+    "Authenticate the Note connection first."
+  ],
+  "ErrRemoveBridgeFailed": [
+    "Bridge sa nepodarilo odstrániť.",
+    "Bridge was not removed."
+  ],
+  "ErrCertificateNeedsPem": [
+    "Certifikát musí byť v textovom formáte PEM.",
+    "Certificate must use PEM text."
+  ],
+  "ErrCertificateUploadUnavailable": [
+    "Nahratie certifikátu je nedostupné.",
+    "Certificate upload is unavailable."
+  ],
+  "ErrInvalidRestartMode": [
+    "Vyber podporovaný spôsob reštartu.",
+    "Choose a supported restart."
+  ],
+  "ErrInvalidSyncMode": [
+    "Vyber podporovaný čas synchronizácie.",
+    "Choose a supported sync timing."
+  ],
+  "ErrInvalidPasswordPolicy": [
+    "Vyber, či sa má vyžadovať heslo.",
+    "Choose whether a password is required."
+  ],
+  "ErrUsbRequiredForPassword": [
+    "Ak chceš zmeniť heslo, pripoj Note cez USB.",
+    "Connect the Note by USB to change its password."
+  ],
+  "ErrUsbRequiredForPolicy": [
+    "Na zmenu ochrany heslom pripoj spárovaný Note cez USB.",
+    "Connect the paired Note by USB to change password protection."
+  ],
+  "ErrCreateTicketFailed": [
+    "Žiadosť o párovanie sa nepodarilo vytvoriť.",
+    "Could not create a pairing ticket."
+  ],
+  "ErrEmptyTrashFailed": [
+    "Kôš sa nepodarilo vyprázdniť. Obnov stránku a skontroluj zostávajúce položky.",
+    "Could not empty Trash. Refresh to see what remains."
+  ],
+  "ErrPasswordStorageUnavailable": [
+    "Úložisko hesla na Note sa nepodarilo otvoriť.",
+    "Could not open Note password storage."
+  ],
+  "ErrSessionCreateFailed": [
+    "Prihlásenie sa nepodarilo spustiť.",
+    "Could not open a sign-in session."
+  ],
+  "ErrReadTrashFailed": [
+    "Kôš na Note sa nepodarilo načítať.",
+    "Could not read the Note's Trash."
+  ],
+  "ErrRetentionSaveFailed": [
+    "Dobu uchovania sa nepodarilo uložiť. Zadaj 1 až 3650 dní.",
+    "Could not save Trash retention. Choose 1 to 3650 days."
+  ],
+  "ErrPolicySaveFailed": [
+    "Ochranu heslom sa nepodarilo uložiť.",
+    "Could not save password protection."
+  ],
+  "ErrDeviceSaveFailed": [
+    "Nastavenia Note sa nepodarilo uložiť.",
+    "Could not save the Note settings."
+  ],
+  "ErrPageSaveFailed": [
+    "Nastavenia obrazoviek sa nepodarilo uložiť.",
+    "Could not save the display pages."
+  ],
+  "ErrRadioSaveFailed": [
+    "Nastavenia bezdrôtových pripojení sa nepodarilo uložiť.",
+    "Could not save the radio settings."
+  ],
+  "ErrSleepSaveFailed": [
+    "Čas do uspania sa nepodarilo uložiť.",
+    "Could not save the sleep timeout."
+  ],
+  "ErrSyncSaveFailed": [
+    "Čas synchronizácie sa nepodarilo uložiť.",
+    "Could not save the sync timing."
+  ],
+  "ErrWifiSaveFailed": [
+    "Profil siete Wi-Fi sa nepodarilo uložiť.",
+    "Could not save this Wi-Fi profile."
+  ],
+  "ErrPrioritySaveFailed": [
+    "Poradie bezdrôtových pripojení sa nepodarilo uložiť.",
+    "Could not save wireless sync priority."
+  ],
+  "ErrCertificateWriteFailed": [
+    "Časť certifikátu sa nepodarilo uložiť.",
+    "Could not store certificate chunk."
+  ],
+  "ErrEnrollmentNeedsApproval": [
+    "Na párovanie treba aktuálne pripojenie USB alebo schválené pripojenie Bluetooth.",
+    "Enrollment requires the current physical USB or approved Bluetooth connection."
+  ],
+  "ErrInvalidPrivateAddress": [
+    "Zadaj súkromnú adresu IPv4, prípadne aj port, alebo nechaj pole prázdne.",
+    "Enter a private IPv4 address with an optional port, or leave the field empty."
+  ],
+  "ErrInvalidSleepTimeout": [
+    "Zadaj čas od 1 do 99 minút alebo vyber Predvolené.",
+    "Enter a timeout from 1 to 99 minutes or use Default."
+  ],
+  "ErrDeviceBusy": [
+    "Najprv dokonči prebiehajúcu činnosť alebo odpovedz na výzvu.",
+    "Finish the current activity or confirmation first."
+  ],
+  "ErrInvalidBridgeOrder": [
+    "Neplatné poradie služieb Bridge.",
+    "Invalid Bridge order."
+  ],
+  "ErrInvalidDeviceRequest": [
+    "Neplatná požiadavka na nastavenia Note.",
+    "Invalid Note settings request."
+  ],
+  "ErrInvalidTrashIndex": [
+    "Neplatné číslo položky v koši.",
+    "Invalid Trash entry index."
+  ],
+  "ErrInvalidCertificateChunk": [
+    "Neplatná časť certifikátu.",
+    "Invalid certificate chunk."
+  ],
+  "ErrInvalidCertificateEnding": [
+    "Neplatný koniec certifikátu.",
+    "Invalid certificate ending."
+  ],
+  "ErrBridgeOrderSaveFailed": [
+    "Poradie služieb Bridge je neplatné alebo sa neuložilo.",
+    "Invalid or unsaved Bridge order."
+  ],
+  "ErrInvalidPageIndex": [
+    "Neplatné číslo strany.",
+    "Invalid page index."
+  ],
+  "ErrInvalidPeer": [
+    "Neplatný identifikátor zariadenia, názov alebo adresa Bridge.",
+    "Invalid peer id, name or Bridge address."
+  ],
+  "ErrInvalidPage": [
+    "Neplatná stránka nastavení.",
+    "Invalid settings page."
+  ],
+  "ErrDeviceTicketExpired": [
+    "Platnosť žiadosti o párovanie vypršala.",
+    "Pairing request expired."
+  ],
+  "ErrPeerSlotsUnavailable": [
+    "Identifikátor zariadenia už existuje alebo je obsadených všetkých päť miest.",
+    "Peer id already exists or all five slots are in use."
+  ],
+  "ErrSetupPasswordPairedUsb": [
+    "Nastav heslo pre Note cez spárované pripojenie USB.",
+    "Set the Note password from a paired USB connection."
+  ],
+  "ErrWirelessLoginOnly": [
+    "Prihlásenie je dostupné cez bezdrôtové pripojenie.",
+    "Sign-in is available on a wireless connection."
+  ],
+  "ErrRestoreFailed": [
+    "Nahrávku sa nepodarilo obnoviť.",
+    "The recording could not be restored."
+  ],
+  "ErrTrashEntryChanged": [
+    "Položka v koši sa zmenila. Obnov obsah koša.",
+    "This Trash entry has changed. Refresh Trash."
+  ],
+  "ErrConfirmEmptyTrash": [
+    "Na trvalé odstránenie nahrávok z koša napíš EMPTY TRASH.",
+    "Type EMPTY TRASH to permanently delete trashed recordings."
+  ],
+  "ErrPeerSaveFailed": [
+    "Zariadenie alebo jeho certifikát Bridge sa nepodarilo uložiť.",
+    "Unable to save the peer or its Bridge certificate."
+  ],
+  "ErrCertificateOffset": [
+    "Časť certifikátu prišla v nesprávnom poradí.",
+    "Unexpected certificate offset."
+  ],
+  "ErrUnsupportedDeviceOp": [
+    "Nepodporovaná operácia v nastaveniach Note.",
+    "Unsupported Note settings operation."
+  ],
+  "ErrUnsupportedTrashOp": [
+    "Nepodporovaná operácia s košom.",
+    "Unsupported Trash operation."
+  ],
+  "ErrRemoveWifiFailed": [
+    "Profil siete Wi-Fi sa nepodarilo odstrániť.",
+    "Wi-Fi profile was not removed."
+  ],
+  "ErrMissingRequestHeader": [
+    "Požiadavke chýbajú údaje stránky nastavení. Obnov stránku.",
+    "Missing settings request header."
+  ],
+  "ErrInvalidRequestSignature": [
+    "Overenie požiadavky zlyhalo. Obnov stránku nastavení.",
+    "Invalid settings request signature."
+  ],
+  "ErrOpenNoteAddress": [
+    "Otvor adresu zobrazenú na Note.",
+    "Open the address shown on the Note."
+  ],
+  "InboxTag": [
+    "Doručené",
+    "Inbox"
+  ],
+  "SettingsReadFailed": [
+    "Nastavenia sa nepodarilo načítať. Obnov stránku.",
+    "Could not read settings. Refresh the page."
+  ]
+}

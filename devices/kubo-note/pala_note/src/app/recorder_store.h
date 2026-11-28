@@ -9,10 +9,16 @@ bool scanRecorderWorkSlice();
 bool recorderWorkReady();
 bool reserveRecorderWork(int note, const String& utc);
 bool registerRecorderWork(int note);
-bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueueEntry&)>& visit);
+bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueueEntry&)>& visit,
+                       bool includeArchived = false);
 SyncQueueCounts recorderWorkCounts();
 #if PALA_STAGE3
 bool discardRecorderArchiveWork(int note);
+bool markRecorderProcessing(int note);
+bool clearRecorderProcessing(int note);
+bool recorderArchivedNoSpeech(int note);
+bool recorderProcessingPending();
+bool recorderHasUnsubmittedAudio();
 #endif
 bool recorderDeliveryPlan(int note, const String& proposed, String& selected);
 recorder_work::Claim claimRecorderDelivery(int note, const String& digest);

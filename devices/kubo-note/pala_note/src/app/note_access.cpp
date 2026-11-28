@@ -1,4 +1,5 @@
 #include "note_access.h"
+#include "viewer_i18n.h"
 
 #include <Preferences.h>
 #include <WebServer.h>
@@ -16,7 +17,7 @@ constexpr char kOpenAccessKey[] = "allow_no_pw";
 constexpr char kCookieName[] = "pala_note_session=";
 // Keep the inline login script limited to this hash in the response policy.
 constexpr char kLoginEyeScript[] =
-    "const p=document.getElementById('login-password'),b=document.getElementById('login-eye');b.hidden=false;b.onclick=()=>{const visible=p.type==='password';p.type=visible?'text':'password';const label=visible?'Hide password':'Show password';b.setAttribute('aria-pressed',String(visible));b.setAttribute('aria-label',label);b.title=label;};";
+    "const p=document.getElementById('login-password'),b=document.getElementById('login-eye');const show=b.title;b.hidden=false;b.onclick=()=>{const visible=p.type==='password';p.type=visible?'text':'password';const label=visible?b.dataset.hide:show;b.setAttribute('aria-pressed',String(visible));b.setAttribute('aria-label',label);b.title=label;};";
 
 struct Credential {
   uint8_t salt[kSaltBytes];
@@ -75,10 +76,10 @@ bool derive(const String& password, const uint8_t* salt, uint8_t* hash) {
       salt, kSaltBytes, kPasswordRounds, kHashBytes, hash) == 0;
 }
 
-const char* verifyPassword(const String& password) {
-  if (!noteAccessConfigured()) return "Set the Note password from a paired USB connection.";
+const note_error::Message* verifyPassword(const String& password) {
+  if (!noteAccessConfigured()) return &note_error::ErrSetupPasswordPairedUsb;
   const uint32_t backoffMs = failedAttempts >= 5 ? 30000 : 1500;
-  if (failedAttempts && millis() - lastFailure < backoffMs) return "Wait before trying again.";
+  if (failedAttempts && millis() - lastFailure < backoffMs) return &note_error::ErrLoginBackoff;
   uint8_t hash[kHashBytes]{};
   const bool match = validPassword(password) && derive(password, credential.salt, hash) &&
                      constantEqual(hash, credential.hash, sizeof(hash));
@@ -89,7 +90,7 @@ const char* verifyPassword(const String& password) {
   }
   if (failedAttempts < 5) ++failedAttempts;
   lastFailure = millis();
-  return "Incorrect password.";
+  return &note_error::ErrIncorrectPassword;
 }
 
 String newToken() {
@@ -118,35 +119,35 @@ String cookieToken(const String& cookies) {
   return {};
 }
 
-void sendLogin(WebServer& server, const char* error = nullptr) {
+void sendLogin(WebServer& server, const note_error::Message* error = nullptr) {
   // Form navigation needs its same-origin Origin header for the write guard.
-  String content = F("<!doctype html><html lang='en'><meta charset='utf-8'>"
+  String content = String("<!doctype html><html lang='") + viewerLocale() + "'><meta charset='utf-8'>"
       "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-      "<meta name='referrer' content='same-origin'><title>Note sign in</title>"
+      "<meta name='referrer' content='same-origin'><title>" + String(viewerText(ViewerId::NoteSignIn)) + "</title>"
       "<style>:root{color-scheme:light dark;font:1em system-ui}main{max-width:24rem;"
       "margin:8vh auto;padding:1.25rem}form,label{display:grid;gap:.75rem}input,button"
       "{font:inherit;padding:.65rem;border-radius:.55rem;border:1px solid GrayText}"
       "button{justify-self:start}.password{position:relative}.password input{box-sizing:border-box;"
       "width:100%;padding-right:3rem}.password button{position:absolute;right:.25rem;top:.15rem;"
       "bottom:.15rem;padding:0 .6rem;border:0;background:transparent;color:inherit;cursor:pointer}"
-      ".password input::-ms-reveal{display:none}</style><main><h1>Sign in to Note</h1>");
-  if (error) content += String("<p role='alert'>") + error + "</p>";
+      ".password input::-ms-reveal{display:none}</style><main><h1>" + String(viewerText(ViewerId::SignInToNote)) + "</h1>";
+  if (error) content += String("<p role='alert'>") + (palaUiLanguage() == "sk" ? error->slovak : error->english) + "</p>";
   if (noteAccessConfigured()) {
-    content += F("<form method='post' action='/login'><label for='login-password'>Note password</label>"
+    content += String("<form method='post' action='/login'><label for='login-password'>") + viewerText(ViewerId::NotePassword) + "</label>"
                  "<div class='password'><input id='login-password' type='password' name='password' "
                  "minlength='8' maxlength='48' autocomplete='current-password' required autofocus>"
-                 "<button id='login-eye' type='button' aria-controls='login-password' aria-label='Show password' "
-                 "title='Show password' aria-pressed='false' hidden>&#128065;&#65038;</button></div>"
-                 "<button type='submit'>Sign in</button></form><script>");
+                 "<button id='login-eye' type='button' aria-controls='login-password' aria-label='" + String(viewerText(ViewerId::ShowPassword)) + "' "
+                 "title='" + String(viewerText(ViewerId::ShowPassword)) + "' data-hide='" + viewerText(ViewerId::HidePassword) + "' aria-pressed='false' hidden>&#128065;&#65038;</button></div>"
+                 "<button type='submit'>" + String(viewerText(ViewerId::SignIn)) + "</button></form><script>";
     content += kLoginEyeScript;
     content += "</script>";
   } else {
-    content += F("<p>Set the Note password in Note settings over a paired USB connection.</p>");
+    content += String("<p>") + viewerText(ViewerId::SetTheNotePasswordInNoteSettings) + "</p>";
   }
   content += "</main>";
   server.sendHeader("Content-Security-Policy",
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
-      "script-src 'sha256-HyDLo0pGfof+6Mw5khR3qzT7XOWDLgxBS49ltd5LIBw='");
+      "script-src 'sha256-EtIO2TiD3JkgNaio9OigoKO/XXtnAy7nnJagovX/aHM='");
   server.sendHeader("X-Frame-Options", "DENY");
   server.send(error ? 401 : 200, "text/html; charset=utf-8", content);
 }
@@ -165,12 +166,12 @@ bool noteAccessPasswordRequired() {
   return !openStorage() || passwordRequired;
 }
 
-const char* noteAccessSetPasswordRequired(bool required) {
-  if (!openStorage()) return "Could not open Note password storage.";
+const note_error::Message* noteAccessSetPasswordRequired(bool required) {
+  if (!openStorage()) return &note_error::ErrPasswordStorageUnavailable;
   if (passwordRequired == required) return nullptr;
   const uint8_t open = required ? 0 : 1;
   if (prefs.putUChar(kOpenAccessKey, open) != sizeof(open) || prefs.getUChar(kOpenAccessKey, 0xff) != open)
-    return "Could not save password protection.";
+    return &note_error::ErrPolicySaveFailed;
   passwordRequired = required;
   webSession = {};
   bluetoothSession = {};
@@ -192,11 +193,11 @@ bool noteAccessSessionValid(NoteConfigTransport transport, const String& token) 
   return true;
 }
 
-const char* noteAccessLogin(NoteConfigTransport transport, const String& password, String& token) {
-  if (transport == NoteConfigTransport::Usb) return "Sign-in is available on a wireless connection.";
-  if (const char* error = verifyPassword(password)) return error;
+const note_error::Message* noteAccessLogin(NoteConfigTransport transport, const String& password, String& token) {
+  if (transport == NoteConfigTransport::Usb) return &note_error::ErrWirelessLoginOnly;
+  if (const auto* error = verifyPassword(password)) return error;
   token = newToken();
-  if (token.length() != kTokenBytes * 2) return "Could not open a sign-in session.";
+  if (token.length() != kTokenBytes * 2) return &note_error::ErrSessionCreateFailed;
   sessionFor(transport) = {token, millis()};
   return nullptr;
 }
@@ -205,13 +206,13 @@ void noteAccessLogout(NoteConfigTransport transport) {
   if (transport != NoteConfigTransport::Usb) sessionFor(transport) = {};
 }
 
-const char* noteAccessSave(bool localUsb, const String& oldPassword, const String& password, const String& repeat) {
-  if (!validPassword(password)) return "Use 8 to 48 printable ASCII characters for the password.";
-  if (password != repeat) return "Enter the new password twice.";
+const note_error::Message* noteAccessSave(bool localUsb, const String& oldPassword, const String& password, const String& repeat) {
+  if (!validPassword(password)) return &note_error::ErrPasswordFormat;
+  if (password != repeat) return &note_error::ErrPasswordRepeat;
   if (!localUsb) {
-    if (const char* error = verifyPassword(oldPassword)) return error;
+    if (const auto* error = verifyPassword(oldPassword)) return error;
   }
-  if (!openStorage()) return "Could not open Note password storage.";
+  if (!openStorage()) return &note_error::ErrPasswordStorageUnavailable;
   Credential replacement{};
   const bool saved = noteConfigRandom(replacement.salt, sizeof(replacement.salt)) &&
                      derive(password, replacement.salt, replacement.hash) &&
@@ -224,7 +225,7 @@ const char* noteAccessSave(bool localUsb, const String& oldPassword, const Strin
     bluetoothSession = {};
   }
   mbedtls_platform_zeroize(&replacement, sizeof(replacement));
-  return saved ? nullptr : "Could not save the Note password.";
+  return saved ? nullptr : &note_error::ErrPasswordSaveFailed;
 }
 
 bool noteAccessGuardHttp(WebServer& server) {
@@ -236,8 +237,8 @@ bool noteAccessGuardHttp(WebServer& server) {
   if (uri.startsWith("/api/")) {
     server.send(401, "application/json; charset=utf-8",
         noteAccessConfigured()
-        ? F("{\"ok\":false,\"access\":\"locked\",\"transport\":\"Wi-Fi\",\"error\":\"Enter the Note password.\"}")
-        : F("{\"ok\":false,\"access\":\"setup\",\"transport\":\"Wi-Fi\",\"error\":\"Set the Note password over USB.\"}"));
+        ? F("{\"ok\":false,\"access\":\"locked\",\"transport\":\"Wi-Fi\",\"errorCode\":\"ErrPasswordRequired\",\"error\":\"Enter the Note password.\"}")
+        : F("{\"ok\":false,\"access\":\"setup\",\"transport\":\"Wi-Fi\",\"errorCode\":\"ErrSetupPasswordUsb\",\"error\":\"Set the Note password over USB.\"}"));
   } else {
     redirectTo(server, "/login");
   }
@@ -252,7 +253,7 @@ void noteAccessHttp(WebServer& server) {
   server.on("/login", HTTP_POST, [&server]() {
     if (!noteAccessPasswordRequired()) { redirectTo(server, "/"); return; }
     String token;
-    if (const char* error = noteAccessLogin(NoteConfigTransport::Web, server.arg("password"), token)) {
+    if (const auto* error = noteAccessLogin(NoteConfigTransport::Web, server.arg("password"), token)) {
       sendLogin(server, error);
       return;
     }

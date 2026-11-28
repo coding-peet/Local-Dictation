@@ -14,5 +14,8 @@ struct NoteEntry {
   int num;
   char tag[16];
   bool hasText;
+#if PALA_STAGE3
+  bool processing = false;
+#endif
   uint16_t momentCount;
 };

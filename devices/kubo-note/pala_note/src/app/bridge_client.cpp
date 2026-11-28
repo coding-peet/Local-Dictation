@@ -60,7 +60,7 @@ IPAddress lookupPairedBridge(const String& host) {
   return mdnsStarted ? MDNS.queryHost(host.substring(0, host.length() - 6).c_str(), 1500) : IPAddress();
 }
 
-WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly) {
+WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, bool allowIntake) {
   if (!configured(peer)) return WifiBacklog::Unavailable;
   ProviderClient client(peer);
   client.setHandshakeTimeout(2);
@@ -70,7 +70,10 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly) {
   http.setTimeout(2000);
   http.addHeader("Authorization", "Bearer " + peer.token);
   if (homeOnly) http.addHeader("X-Pala-Home", "1");
-  else http.addHeader("X-Pala-Receipts", "1");
+  else {
+    http.addHeader("X-Pala-Receipts", "1");
+    if (allowIntake) http.addHeader("X-Pala-Intake", "1");
+  }
   const int status = http.GET();
 #if PALA_WIFI_TRIAL
   if (wifi_trial::trace().sampling) wifi_trial::trace().httpStatus = static_cast<uint32_t>(status);
@@ -79,7 +82,7 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly) {
   const int length = http.getSize();
   WifiBacklog readiness = WifiBacklog::Unavailable;
   if ((status == HTTP_CODE_OK || status == HTTP_CODE_SERVICE_UNAVAILABLE ||
-       (homeOnly && status == HTTP_CODE_BAD_GATEWAY)) && length > 0 && length <= 96) {
+       (homeOnly && status == HTTP_CODE_BAD_GATEWAY)) && length > 0 && length <= 160) {
     const String payload = http.getString();
     JsonDocument document;
     if (payload.length() == static_cast<size_t>(length) && !deserializeJson(document, payload)) {
@@ -106,7 +109,7 @@ void remember(const String& id, WifiBacklog status) {
 }
 }
 
-WifiBacklog pairedWifiBacklog(bool homeOnly) {
+WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake) {
   if (WiFi.status() != WL_CONNECTED) return WifiBacklog::Unavailable;
   const String previous = noteLastBridge();
   const int count = notePeerCount();
@@ -119,7 +122,7 @@ WifiBacklog pairedWifiBacklog(bool homeOnly) {
   }
   bool transcribeOnly[kNoteMaxPeers] = {};
   const auto selected = selectWifiBacklog(count, previousIndex,
-      [&](int index) { return probe(notePeerAt(index), transcribeOnly[index], homeOnly); });
+      [&](int index) { return probe(notePeerAt(index), transcribeOnly[index], homeOnly, allowIntake); });
   selectedTranscribeOnly = selected.index >= 0 && transcribeOnly[selected.index];
   const String id = selected.index >= 0 ? notePeerAt(selected.index).id : String();
   remember(id, selected.status);

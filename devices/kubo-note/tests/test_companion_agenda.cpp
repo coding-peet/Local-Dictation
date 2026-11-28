@@ -49,7 +49,13 @@ struct Http {
 } transferServer;
 constexpr int CONTENT_LENGTH_UNKNOWN = -1;
 
-const char* viewerText(const char*, const char* en) { return en; }
+#include "../pala_note/src/app/viewer_catalog.h"
+std::size_t viewerLanguage = note_viewer::languageIndex("en");
+const char* viewerText(ViewerId id) {
+  return note_viewer::labels[viewerLanguage][static_cast<std::size_t>(id)];
+}
+static_assert(note_viewer::languageIndex("en") == note_viewer::languageIndex("unknown"));
+static_assert(std::string_view(note_viewer::labels[note_viewer::languageIndex("sk")][static_cast<std::size_t>(ViewerId::Thu)]) == "Št");
 String htmlEscape(const String& value) { return value; }
 String portalPageStart(const String&) { return "<html>"; }
 String portalNav(const char*) { return "<nav></nav>"; }
@@ -175,6 +181,11 @@ int main() {
   transferServer.args = {{"id", "7-a"}, {"done", "bogus"}};
   handleTaskStatus();
   assert(transferServer.status == 400 && agendaIndexReady());
+  viewerLanguage = note_viewer::languageIndex("sk");
+  assert(get(handleCalendarPage) == 200);
+  assert(transferServer.body.find("Kalendár") != std::string::npos);
+  assert(transferServer.body.find(">Št</span>") != std::string::npos);
+  assert(transferServer.body.find("Target task") != std::string::npos);
   fs::current_path(before);
   fs::remove_all(directory);
   std::cout << "Tasks and Calendar refresh after completing and reopening a task in one Companion session.\n";

@@ -3,7 +3,14 @@
 
 #include "stage3_archive_host.h"
 #include "archive_month.h"
+#include "viewer_catalog.h"
 #include <cassert>
+
+static String archiveLanguage = "en";
+String palaUiLanguage() { return archiveLanguage; }
+const char* viewerText(ViewerId id) {
+  return note_viewer::labels[note_viewer::languageIndex(archiveLanguage)][static_cast<std::size_t>(id)];
+}
 
 unsigned confirmations = 0;
 archive_month::Stage confirmArchiveMonthDeletion(archive_month::Month month, std::string_view token) {
@@ -62,6 +69,16 @@ void testValidateMonthBeforeOpeningCardAndLoadOnlyTheSelectedDirectory() {
   assert(transferServer.body.find("month=202613") == std::string::npos);
   assert(fixture::openedDirectories == std::vector<std::string>{"/sdcard/recordings"});
   assert(fixture::openedFiles.empty());
+  archiveLanguage = "sk";
+  transferServer = {};
+  handleRecorderArchive();
+  assert(transferServer.body.find("Archív nahrávok") != std::string::npos);
+  assert(transferServer.body.find("Čas nenastavený") != std::string::npos);
+  transferServer = {};
+  sendFileByNum("wav", "audio/wav", false);
+  assert(transferServer.status == 400);
+  assert(transferServer.body == viewerText(ViewerId::MissingNum));
+  archiveLanguage = "en";
 }
 
 void testMonthAgreementAndPaginationWithoutOpeningWavFiles() {

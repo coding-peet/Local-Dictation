@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,7 +16,7 @@
 #endif
 
 namespace recording_parts {
-// A canonical WAV is also the first part; only long takes have a journal.
+// The canonical WAV is the first part. Older single WAVs can have no journal.
 // Additional filenames cannot be mistaken for catalog WAVs or inbox claims.
 constexpr uint32_t partBytes = 300U * 16000 * 2;
 constexpr unsigned maxParts = 448;  // beyond the writer's 32-bit SD budget
@@ -35,6 +36,22 @@ inline bool sync(FILE* file) {
   return _commit(_fileno(file)) == 0;
 #else
   return ::fsync(fileno(file)) == 0;
+#endif
+}
+// An empty journal identifies an unfinished first part. Publish that intent
+// before writing PCM so recovery never has to guess from a legacy WAV's size.
+inline bool startJournal(const std::string& wav) {
+  const auto name = wav + ".parts";
+#ifdef _WIN32
+  const int fd = ::_open(name.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL, _S_IREAD | _S_IWRITE);
+  if (fd < 0) return false;
+  const bool saved = ::_commit(fd) == 0;
+  return ::_close(fd) == 0 && saved;
+#else
+  const int fd = ::open(name.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+  if (fd < 0) return false;
+  const bool saved = ::fsync(fd) == 0;
+  return ::close(fd) == 0 && saved;
 #endif
 }
 inline uint32_t guard(unsigned index, Entry row) { return 0x50415254u ^ index ^ row.bytes ^ row.crc; }
@@ -94,6 +111,7 @@ class Writer {
         checksum_(checksum) {}
 
   bool write(const void* samples, size_t bytes) {
+    if (segmented_ && bytes && !total && !startJournal(base_)) return false;
     auto* pcm = static_cast<const uint8_t*>(samples);
     while (bytes) {
       if (segmented_ && partSize == partBytes && !rotate()) return false;
@@ -111,7 +129,8 @@ class Writer {
   }
 
   bool publish(bool interrupted) {
-    return index_ == 0 || (append(base_, index_, {partSize, crc_}) && seal(base_, index_ + 1, interrupted));
+    if (!segmented_ || !total) return true;
+    return append(base_, index_, {partSize, crc_}) && seal(base_, index_ + 1, interrupted);
   }
 
   uint32_t total = 0, partSize = 0;

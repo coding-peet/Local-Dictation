@@ -54,10 +54,12 @@ bool scanMonth(Month month, const Visitor& visit) {
   const bool ready = visitRecorderWork(false, [&](const SyncQueueEntry& row) {
     if (storageBusy()) { complete = false; return false; }
     if (!belongsToMonth(month, row.note)) return true;
-    const auto phase = row.kind == SyncQueueKind::Audio ? Pending::Audio : Pending::Delivery;
+    Pending phase = Pending::None;
+    if (row.kind == SyncQueueKind::Audio) phase = Pending::Audio;
+    else if (row.kind == SyncQueueKind::Organization) phase = Pending::Delivery;
     complete = visit({"", row.note, phase});
     return complete;
-  });
+  }, true);
   return ready && complete && !storageBusy();
 }
 

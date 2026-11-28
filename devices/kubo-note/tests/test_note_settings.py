@@ -20,7 +20,7 @@ from note_bluetooth_pair import windows_numeric_pair
 from note_settings import (EnrollmentStore, PairJob, PairingBroker, SettingsRoute,
                            complete_pairing, encode_request, note_request, note_response)
 from note_transport import BluetoothRequest, SettingsTransport
-from note_web import API, SettingsError, SettingsHTTPServer, bridge_preferences, settings_page
+from note_web import API, SettingsMessage, SettingsError, SettingsHTTPServer, bridge_preferences, settings_page
 from test_usb_sync import FakePala, TOKEN
 from usb_sync import main, paired_config
 
@@ -145,6 +145,29 @@ class LoopbackSettingsTests(unittest.TestCase):
             return response.status, body, dict(response.getheaders())
         finally:
             conn.close()
+
+    def test_http_serializes_typed_cause_and_preserves_english_diagnostics(self):
+        def reject(_):
+            raise SettingsError(SettingsMessage.ErrTransferBusy)
+        self.server.route = reject
+        status, body, _ = self.request("GET", API, {"X-Pala-Settings": "1"})
+        self.assertEqual(status, 200)
+        reply = json.loads(body)
+        self.assertEqual(reply["errorCode"], "ErrTransferBusy")
+        self.assertEqual(reply["error"], "The current Note transfer is busy. Try again shortly.")
+        _, body, _ = self.request("GET", API)
+        self.assertEqual(json.loads(body)["errorCode"], "ErrOpenFromLocalDictation")
+
+    def test_device_error_code_uses_local_diagnostic_and_preserves_auth_boundary(self):
+        reply = note_response({"ok": False, "errorCode": "ErrRestoreFailed",
+                               "error": "untrusted diagnostic"}, "USB", "trash.restore")
+        self.assertIs(reply["error"], SettingsMessage.ErrRestoreFailed)
+        reply = note_response({"ok": False, "errorCode": "unknown", "error": "untrusted"}, "BLE")
+        self.assertIs(reply["error"], SettingsMessage.ErrSettingsRejected)
+        reply = note_response({"ok": False, "access": "locked", "language": "sk",
+                               "bridge": "private"}, "BLE")
+        self.assertEqual(reply["language"], "sk")
+        self.assertNotIn("bridge", reply)
 
     def test_api_requires_loopback_host_exact_origin_and_nonce(self):
         self.assertEqual(self.request("GET", "/settings")[0], 200)

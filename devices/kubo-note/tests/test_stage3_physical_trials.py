@@ -43,6 +43,31 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 capture.timing(bad, "interrupt")
 
+    def test_live_collectors_require_current_version_before_starting_the_trial(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        import note_settings
+        import serial.tools.list_ports
+        import usb_sync
+
+        firmware = Path(__file__).resolve().parents[1] / "pala_note/config.h"
+        self.assertIn(f'#if PALA_STAGE3_TRIAL\n#define PALA_NOTE_VERSION "{capture.BUILD}"',
+                      firmware.read_text(encoding="utf8"))
+        port = SimpleNamespace(device="fixture", serial_number=capture.bench.DEV, vid=0x303a, pid=0x1001)
+        store = SimpleNamespace(devices=lambda: {capture.bench.DEV: {"id": "fixture", "token": "fixture"}})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(serial.tools.list_ports, "comports", return_value=[port]), \
+             patch.object(note_settings, "EnrollmentStore", return_value=store), \
+             patch.object(usb_sync, "_open_link", side_effect=lambda *_: nullcontext(object())), \
+             patch.object(usb_sync, "_paired_session"), patch.object(usb_sync, "_expect_ok") as request, \
+             patch.object(usb_sync, "_exchange", return_value=["BENCH", capture.bench.DEV, capture.LEGACY_BUILD]) as status:
+            root = Path(tmp)
+            for action in (capture.watch, archive.mount):
+                with self.subTest(action=action.__name__), self.assertRaisesRegex(ValueError, "Qualification build"):
+                    action(SimpleNamespace(trace=root / "trace", settings=root / "settings", state=root, case="short"))
+            self.assertEqual([call.args[1] for call in status.call_args_list], ["BENCH status", "BENCH status"])
+            request.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_watch_runs_cues_from_device_pcm_and_writes_a_replayable_trace(self):
         from builtins import print as write_line
         from contextlib import nullcontext
@@ -106,6 +131,45 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             capture.timing(rows, "short")
 
+    def test_short_manifests_are_required_by_the_recorded_build(self):
+        audio = bytes(range(32))
+        data = struct.pack("<4I", 0, 32, zlib.crc32(audio), 0x50415254 ^ 32 ^ zlib.crc32(audio))
+        seal = struct.pack("<4I", 1, 0, 0, 0x50415254 ^ 1)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            folder = root / "recordings/202611"
+            folder.mkdir(parents=True)
+            wav = folder / "note_1073796179.wav"
+            wav.write_bytes(capture.pack_wav(audio))
+            wav.with_suffix(".txt").write_text(capture.INTERRUPT_PHRASE, encoding="utf8")
+            manifest = wav.with_suffix(".wav.parts")
+            trace = root / "trace.jsonl"
+            args = SimpleNamespace(card=root, trace=trace)
+
+            def trace_for(build, case):
+                events = trace_rows(case, audio)
+                rows = [["trial", case, capture.bench.DEV, build], *events,
+                        ["finished", capture.timing(events, case)]]
+                trace.write_text("\n".join(map(json.dumps, rows)), encoding="ascii")
+
+            for case in ("short", "interrupt", "during-delete"):
+                with self.subTest(case=case):
+                    trace_for("2.0.0-stage3-trial1", case)
+                    capture.verify(args)
+                    trace_for("2.0.0-stage3-trial2", case)
+                    with self.assertRaisesRegex(ValueError, "manifest"):
+                        capture.verify(args)
+                    manifest.write_bytes(data + seal)
+                    capture.verify(args)
+                    for invalid in (data, data + bytes(16), data + seal + b"!", bytes(16) + seal):
+                        manifest.write_bytes(invalid)
+                        with self.assertRaisesRegex(ValueError, "manifest"):
+                            capture.verify(args)
+                    manifest.unlink()
+            trace_for("2.0.0-stage3-trial99", "short")
+            with self.assertRaisesRegex(ValueError, "trace"):
+                capture.verify(args)
+
     def test_long_download_transcript_and_part_integrity(self):
         head = b"\x01\x03" * 4800000
         tail = b"\x12\x34" * 240000
@@ -160,14 +224,43 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unrelated files"):
                 before()
             unrelated.unlink()
+            original = dict(settings, build="2.0.0-stage3-trial1")
+            legacy = archive.snapshot(manifest, card, "before", original, disk, confirmation=html)
+            slovak = html.replace("Delete ", "Odstrániť ").replace("Pending audio: ", "Čaká na prepis: ")
+            slovak = slovak.replace("Pending delivery: ", "Čaká na doručenie: ")
+            self.assertEqual(archive.snapshot(manifest, card, "before", settings, disk, confirmation=slovak)["phase"],
+                             "before")
             base = before()
             for name in manifest["removed"]:
                 (card / name).unlink()
             new = dict(settings, sdUsedMiB=76, pendingAudio=0, pendingDelivery=0)
             more_space = dict(disk, free=disk["free"] + 4546560)
+            legacy_after = dict(new, build=original["build"])
+            self.assertEqual(archive.snapshot(manifest, card, "after-delete", legacy_after, more_space, legacy)["phase"],
+                             "after-delete")
+            with self.assertRaisesRegex(ValueError, "build"):
+                archive.snapshot(manifest, card, "after-delete", new, more_space, legacy)
             result = archive.snapshot(manifest, card, "after-delete", new, more_space, base)
             self.assertEqual(result["free_gain_bytes"], 4546560)
             self.assertEqual(result["logical_bytes"], 4544738)
+            # A trial2 recording made during deletion must retain both its WAV and its sealed manifest.
+            audio = bytes(range(32))
+            survivor = {"note": 7, "frames": 16, "crc32": f"{zlib.crc32(audio):08x}"}
+            wav = card / "recordings/202611/note_7.wav"
+            wav.parent.mkdir(exist_ok=True)
+            wav.write_bytes(capture.pack_wav(audio))
+            job = card / ".pala-work/7.job"
+            job.write_bytes(b"pending fixture")
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                archive.snapshot(manifest, card, "after-delete", dict(new, pendingAudio=1),
+                                 more_space, base, survivor=survivor)
+            part = wav.with_suffix(".wav.parts")
+            crc = zlib.crc32(audio)
+            part.write_bytes(struct.pack("<8I", 0, 32, crc, 0x50415254 ^ 32 ^ crc, 1, 0, 0, 0x50415254 ^ 1))
+            archive.snapshot(manifest, card, "after-delete", dict(new, pendingAudio=1),
+                             more_space, base, survivor=survivor)
+            for path in (part, wav, job):
+                path.unlink()
             with self.assertRaisesRegex(ValueError, "volume identity"):
                 archive.snapshot(manifest, card, "after-delete", new, dict(more_space, serial="other"), base)
             with self.assertRaisesRegex(ValueError, "free-space"):
