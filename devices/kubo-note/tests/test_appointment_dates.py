@@ -180,6 +180,8 @@ class BridgeRecordingDateTests(unittest.TestCase):
                       end="2030-11-23T15:30", minutes=-1)
         def insert(*, calendarId, body):
             self.assertEqual(calendarId, "primary")
+            self.assertEqual(set(body), {"id", "summary", "start", "end"})
+            self.assertEqual(body["summary"], "Veterinár")
             receipt = {"id": body["id"], "summary": action["title"],
                        "start": {"dateTime": "2030-11-23T14:00:00Z"},
                        "end": {"dateTime": "2030-11-23T14:30:00Z"},

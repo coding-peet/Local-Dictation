@@ -1,4 +1,5 @@
 
+#include "../pala_note/src/app/battery.h"
 #include "../pala_note/src/app/recording_lock.h"
 #include "../pala_note/src/app/display_frames.h"
 #include "../pala_note/src/app/recording_parts.h"
@@ -109,39 +110,80 @@ static void hour(const std::string& wav) {
 namespace screen {
 #define PALA_STAGE3 1
 constexpr int W=200,H=200,BLACK=0,WHITE=1,kInset=14,kRight=186,kContentWidth=172,kHeaderY=10;
-constexpr int kHomeHeaderCenterY=17,kHeaderRuleY=32,kHomeBatteryX=153,kBatteryWidth=33;
-constexpr int kBatteryHeight=12,kBatteryBodyWidth=30,kBatteryContactWidth=3,kFooterTextY=170;
+constexpr int kHomeHeaderCenterY=17,kHeaderRuleY=31,kBatteryBodyWidth=23,kBatteryContactWidth=2;
+constexpr int kBatteryHeight=12,kBatteryWidth=kBatteryBodyWidth+kBatteryContactWidth;
+constexpr int kHomeBatteryX=kRight-kBatteryWidth,kFooterTextY=170;
+std::array<std::array<int,W>,H> pixels{};
 std::vector<std::string> labels;
-std::atomic<const char*> lockedCaption{"ZAMKNUTE"},stopCaption{"Either button stops"};
+std::vector<std::pair<int,int>> centered;
+std::atomic<const char*> recordingCaption{"NAHRAVAM"};
+std::atomic<const char*> lockedCaption{"ZAMKNUTE"};
 bool dot=false,lower=false;
-int percent=55,shownBattery=-2;
-uint32_t elapsed=0;
-void fillRect(int,int,int,int,int) {}
-void strokeRect(int,int,int,int,int,int) {}
-void hline(int,int,int,int) {}
+int percent=55,unknownInk=-1;
+void fillRect(int x,int y,int width,int height,int color) {
+  for (int row=y; row<y+height; ++row)
+    for (int col=x; col<x+width; ++col)
+      pixels[row][col]=color;
+}
+void strokeRect(int x,int y,int width,int height,int line,int color) {
+  fillRect(x,y,width,line,color);
+  fillRect(x,y+height-line,width,line,color);
+  fillRect(x,y,line,height,color);
+  fillRect(x+width-line,y,line,height,color);
+}
+void hline(int x,int y,int width,int color) { fillRect(x,y,width,1,color); }
 void fillCircle(int,int,int,int color) { dot=color==WHITE; }
-void drawStr(int,int,const char* text,int,int) { labels.emplace_back(text); }
-void drawStrC(int,int,const char* text,int,int) { labels.emplace_back(text); }
+void drawStrFit(int,int,int,const char* text,int,int) { labels.emplace_back(text); }
+int uiFontHeight(int scale) { return scale == 3 ? 31 : 14; }
+void drawStrC(int x,int y,const char* text,int,int color) {
+  centered.emplace_back(x,y);
+  labels.emplace_back(text);
+  if (labels.back()=="?") unknownInk=color;
+}
 void labelRight(int y,const char* text,int,int color) { lower=y==kFooterTextY && color==WHITE; labels.emplace_back(text); }
-void drawTimer(uint32_t ms,int) { elapsed=ms; }
-void drawBattery(int value) { shownBattery=value; }
-struct Battery { int percent; };
-Battery readBattery() { return {percent}; }
+BatteryReading readBattery() { BatteryReading battery; battery.percent=percent; return battery; }
 #include "recording_screen_host.inc"
 void test() {
+  constexpr int top=kHomeHeaderCenterY-kBatteryHeight/2;
   for (bool fallback:{false,true}) {
-    labels.clear(); dot=false; shownBattery=-2;
+    labels.clear(); dot=false;
     paintRecordingScreen(fallback);
-    paintRecordingStatus(0,false,false);
-    assert(dot && shownBattery==55 && labels==std::vector<std::string>{"REC"});
+    assert(!dot);  // The panel draws the dot separately on each refreshed frame.
+    paintRecordingStatus(0, false, false);
+    assert((dot && labels == std::vector<std::string>{"NAHRAVAM", "00:00"}));
+    assert(pixels[top][kHomeBatteryX]==WHITE);
+    assert(pixels[top+3][kHomeBatteryX+3]==WHITE);
+    assert(pixels[top+3][kHomeBatteryX+kBatteryBodyWidth]==WHITE);
+    assert(pixels[top+3][kHomeBatteryX-1]==BLACK);
+    assert(pixels[top+3][kHomeBatteryX+2]==BLACK);
+  }
+  struct TimerSample { uint32_t elapsedMs; bool dot; const char* timer; };
+  for (const auto& sample : std::array<TimerSample, 8>{{
+         {2500, true, "00:00"}, {4999, true, "00:00"},
+         {5000, false, "00:05"}, {9999, false, "00:05"}, {10000, true, "00:10"},
+         {299999, false, "04:55"}, {300000, true, "05:00"}, {315000, false, "05:15"}}}) {
+    labels.clear();
+    dot = false;
+    paintRecordingScreen(false);
+    paintRecordingStatus(sample.elapsedMs, false, false);
+    assert((dot == sample.dot && labels == std::vector<std::string>{"NAHRAVAM", sample.timer}));
   }
   labels.clear();
   paintRecordingProgress(5008);
-  paintRecordingStatus(5008,true,false);
-  assert(lower && elapsed==5008 && labels.back()=="LOCK");
+  paintRecordingStatus(5008, true, false);
+  assert((lower && labels == std::vector<std::string>{"NAHRAVAM", "00:05", "LOCK"}));
   labels.clear(); percent=-1;
-  paintRecordingStatus(61000,false,true);
-  assert((labels==std::vector<std::string>{"?","ZAMKNUTE","Either button stops"}) && elapsed==61000);
+  paintRecordingScreen(false);
+  labels.clear();
+  centered.clear();
+  recordingStopCaption.store(&kSlovakRecordingStop);
+  dot = false;
+  paintRecordingStatus(7500, false, true);
+  assert(!dot);
+  assert((labels == std::vector<std::string>{"?", "00:05", "ZAMKNUTE", "STOP ktorymkolvek", "tlacidlom"}));
+  assert((centered[3] == std::pair<int,int>{W/2,146}));
+  assert((centered[4] == std::pair<int,int>{W/2,166}));
+  assert(unknownInk==WHITE && pixels[top+3][kHomeBatteryX-1]==BLACK);
 }
 }
 #endif

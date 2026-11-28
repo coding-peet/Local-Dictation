@@ -923,7 +923,17 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
     from pala_google import DestinationUnavailable
     from recorder_delivery import prepare_delivery
 
-    after = 0
+    after = only_note - 1 if only_note is not None else 0
+    if "workspace_tasks_delivery" in bridge.config:
+        binding = bridge.config["workspace_tasks_delivery"]
+        if not isinstance(binding, dict) or binding.get("note_id") != device:
+            return False, False
+        first = binding.get("first_note")
+        if type(first) is not int or not 0 < first <= 2147483647:
+            return False, False
+        if only_note is not None and only_note < first:
+            return False, False
+        after = max(after, first - 1)
     saved = False
     while not stop.is_set():
         work = _exchange(link, f"WORK-NEXT {after}")
@@ -939,7 +949,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
             raise UsbSyncError("The recorder work cursor did not advance.")
         after = note
         if only_note is not None and note != only_note:
-            continue
+            return saved, False
         if work[2] == "AUDIO":
             if not bridge.local_transcription_ready():
                 continue

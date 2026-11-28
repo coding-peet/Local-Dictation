@@ -8,6 +8,13 @@ namespace display_frames {
 enum class Image { Ui, Home, Recording, Progress, Question, Saving };
 enum class PriorSave { None, Pending, Finished };
 enum class Refresh { Regular, Fast, Clean };
+
+constexpr uint32_t recordingDisplayPeriodMs = 5000;
+
+constexpr uint32_t recordingDisplayStep(uint32_t elapsedMs) {
+  return elapsedMs / recordingDisplayPeriodMs;
+}
+
 struct Frame {
   uint32_t id = 0;
   uint32_t edge = 0;

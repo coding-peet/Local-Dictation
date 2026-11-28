@@ -472,9 +472,10 @@ saved the name. The existing pairing and DNS identity stay in use.
 
 ## Home delivery status
 
-**General** shows the number of unfinished items in the configured Google
-Tasks General list. Zero means the list has no unfinished items. A dash
-means the count is unavailable. The Note keeps its latest snapshot offline.
+The list icon and **Open** (**Otvorené** in Slovak) show the number of
+unfinished items in the Google Tasks list selected as the default destination.
+Zero means the list has no unfinished items. A dash means the count is
+unavailable. The Note keeps its latest snapshot offline.
 
 A stopwatch beside **Google** shows how many dictations are waiting for
 confirmation. Once the queue is empty, a check mark beside **Delivered**

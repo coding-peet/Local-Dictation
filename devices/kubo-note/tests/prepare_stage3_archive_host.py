@@ -33,7 +33,10 @@ def main():
         ui=(root / "pala_note/src/app/ui.cpp").read_text(encoding="utf-8")
         start=ui.index("void paintRecordingScreen(")
         stop=ui.index("void paintSavingScreen()",start)
-        args.recording_screen.write_text(ui[start:stop],encoding="utf-8",newline="\n")
+        battery = ui[ui.index("void drawBattery("):ui.index("void drawModeHeaderWithBattery(")]
+        captions = ui[ui.index("struct RecordingStopCaption"):ui.index("std::atomic<const char*> priorSaveCaption")]
+        timer = ui[ui.index("constexpr int kRecordingTimerY"):ui.index("int memoryStage(")]
+        args.recording_screen.write_text(captions + battery + timer + ui[start:stop], encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

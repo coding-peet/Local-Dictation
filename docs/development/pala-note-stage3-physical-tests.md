@@ -2,7 +2,29 @@
 
 Run these trials when the dev Note is released from Stage 2. The four sections
 cover REC lock and rollover, spoken continuity, archive deletion and REC
-during an Ask Kubo voice answer. Physical acceptance remains open.
+during an Ask Kubo voice answer. The full physical acceptance suite remains open.
+
+## Dev Note checkpoint, 28 November 2026
+
+The dev Note locked REC and stopped with the upper button. The display
+updated the timer every five seconds. One 365.76-second recording yielded
+two WAV parts of 300.00 and 65.76 seconds under the same recording ID.
+Audio joined from USB matched the microphone PCM checksum. The equivalent
+Web Companion download still needs a physical check.
+
+In a separate local run, Whisper Large v3 transcribed that WAV in 170.074
+seconds, with a 1,800-second processing deadline and a 1,860-second Bridge
+wait. The earlier run in the normal Bridge produced no verified result.
+Its cause remains open.
+
+A different physical recording went through the ordinary USB recorder
+worker with the opt-in Google Tasks MCP adapter. The dev Note saved the
+transcript and acknowledged delivery. Provider readback found exactly one
+task with the complete matching text in the designated development list.
+The Note was returned to BeforeSleep after the trial. Calendar and Docs
+writes and physical use of the other transports remain open. All 69
+targeted Python tests for the MCP adapter, recorder delivery, USB and
+Google Tasks passed for this checkpoint.
 
 ## Prepare the bench
 
@@ -55,11 +77,9 @@ $archive = 'devices/kubo-note/tools/stage3_archive_trial.py'
 py -B -X utf8 $capture watch long $bridgeState "$trialEvidence/long.jsonl"
 ~~~
 
-1. Hold upper REC. Check the REC dot and the battery icon when the display
-   updates. Keep recording until the display offers LOCK near the lower
-   button.
+1. Hold upper REC until the display offers LOCK near the lower button.
 2. Press lower while upper is still held. Wait for ZAMKNUTE, then let go of
-   both buttons. Check that REC and the sample-based timer continue.
+   both buttons. Check that the display continues to indicate recording.
 3. Stay quiet until the countdown. Speak **Na námestí** on the SPEAK cue at
    about 4:59, then **stojí modrý bicykel** on CONTINUE at about 5:00.5.
    Speak naturally through the boundary. Stop with a new upper press on

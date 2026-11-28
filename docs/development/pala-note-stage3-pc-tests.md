@@ -135,14 +135,17 @@ delivery digest in separate processes. Set the helper environment variable
 shown above to exercise that code. Without it, the Python suite uses a file
 stand-in for the Note claim and receipt.
 
-| Service | Proposed MCP operation | Readback that allows a delivery receipt |
+| Service | Operation in the synthetic fixture | Readback exercised by the fixture |
 | --- | --- | --- |
 | Tasks | Create a task in a fixed list with a unique marker in the description. | Page the exact list and fetch the single matching task. Verify the list, title and complete description. |
 | Calendar | Create an event in a fixed calendar with a unique marker in the description. Request zero notifications and disable default reminders. | Page the selected time range in the exact calendar and fetch the single match. Verify its status, times, summary and complete description. |
 | Docs | Append text and a named range in one batch with the required document revision. | Read the same document and verify a unique named range containing the exact text in UTF-16 coordinates. |
 
 The Tasks and Calendar MCP create schemas do not expose a client-supplied
-object ID. The tests detect duplicates by paging and requiring one marker.
+object ID. The fixture detects duplicates by paging for its test marker.
+Live Tasks and Calendar writes must keep Pala identifiers and delivery hashes
+out of visible titles, notes and descriptions. If the provider result cannot
+be verified from a durable receipt, keep the delivery pending for review.
 The Docs double provides a revision and structured tabs with named ranges.
 Before switching transport, confirm that the live Docs tool can return
 those fields, and verify readback, scopes and any write approval prompts in

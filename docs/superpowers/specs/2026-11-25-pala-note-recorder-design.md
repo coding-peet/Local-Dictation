@@ -111,11 +111,12 @@ for example "ananas". Preserve user-entered details and the readable repeat
 count for separate requests that add to the same open purchase. Never put
 delivery hashes or other internal identifiers in the visible title or notes.
 
-Keep durable delivery receipts outside those visible fields and make the
-receipt available for recovery by another paired Bridge. If an uncertain
-provider write cannot be verified, keep it pending for review. Remove a
-legacy marker only after its receipt is recoverable and preserve the other
-details on that item.
+Keep recording identifiers and delivery hashes out of all Google Tasks titles
+and notes and Google Calendar event summaries and descriptions. Keep durable
+delivery receipts outside those fields. If a paired Bridge cannot verify an
+uncertain provider write, keep it pending for review. Read legacy markers for
+recovery. Remove a legacy marker only after its receipt is recoverable and
+preserve the other details on that item.
 
 Verify the visible shopping entry on first delivery, a separate request for
 the same product and a replay after a lost provider response. Replaying from

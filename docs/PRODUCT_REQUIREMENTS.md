@@ -1020,8 +1020,9 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   headfirst before its final peek. Bend the anemone polyps in the direction of
   the current and let them straighten as the water settles. Keep the aquarium
   independent of transcription and delivery.
-- Label the left Home column General and show the number of unfinished items
-  in the configured Google Tasks General list. In the right column, show a
+- Label the left Home column Open (Otvorené in Slovak) with a list icon.
+  Show the number of unfinished items in the Google Tasks list configured
+  as the default destination. In the right column, show a
   stopwatch beside Google and the pending count while dictations await
   confirmation. When the queue is empty, show a check mark, Delivered
   (Doručené in Slovak), and the last confirmed local delivery time. Show a
@@ -1094,13 +1095,27 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   sent to the panel stable through its previous-image update. Preserve the
   queued button edges and arm prompt answers after the matching image has
   completed its refresh.
-- Show REC and battery state while capturing. After five seconds, offer LOCK
-  on the lower button and confirm a successful lock until capture ends.
+- In Stage 3, show a steady localized recording label, a blinking dot, the
+  battery state and an elapsed timer. Use NAHRAVAM for Slovak. Start at 00:00
+  and share one periodic refresh for the timer and dot at each multiple of
+  five seconds of captured audio. At five seconds, offer LOCK on the lower
+  button and confirm a successful lock until capture ends.
   Releasing the starting hold keeps a locked recording running. A fresh
   press of either button stops it. Earlier lower-button presses mark moments.
 - Keep one recording ID through five-minute mono WAV parts, including a
   month change. Transfer parts with checksums and preserve one full transcript
   in the archive. Long transcripts can use a short preview for Tasks.
+- In Stage 3, acknowledge each recording part once the paired Bridge has
+  validated it and durably stored it for transcription. The Note can return
+  to Home after transfer, including for an hour-long recording. On the next
+  sync it checks the same recording ID, part index and checksum and retrieves
+  any completed transcript without resending acknowledged audio. Resume
+  pending work across Note or Bridge restarts. Keep the archive audio on the
+  Note and commit one full transcript for the recording.
+- When a recording has been handed to Bridge and awaits a transcript, show
+  Processing in the bottom-right Home status area and Spracovanie in Slovak.
+  Clear the status when the pending transcript is committed. Verify the
+  handoff and later retrieval over Wi-Fi, USB and Bluetooth.
 - On release of a normal REC hold, queue a visible Saving state as soon as
   the microphone stops. Use a large centered floppy disk, a localized
   caption underneath and the Home battery indicator at the upper right.

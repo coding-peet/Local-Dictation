@@ -13,7 +13,7 @@ int todayAgendaPageCount(bool events);
 void cacheRecordingCaptions();
 void paintPriorSaveIndicator();
 void paintRecordingScreen(bool fallback);
-void paintRecordingStatus(uint32_t elapsed,bool offer,bool locked);
+void paintRecordingStatus(uint32_t elapsedMs, bool offer, bool locked);
 void paintRecordingProgress(uint32_t elapsedMs);
 void paintSavingScreen();
 void showSaved(int noteNumber, uint32_t edge);

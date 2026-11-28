@@ -655,12 +655,11 @@ def _verify_task_list(api, target):
 
 
 def reconcile_task(state, target, key):
-    from google_tasks import read_task_action
+    from google_tasks import settle_clean_task
 
     with _api(state, "tasks", "v1", TASKS_SCOPE, "google-tasks-token.json") as api:
         _verify_task_list(api, target)
-        saved = read_task_action(api, target["id"], key)
-    return saved["id"] if saved else None
+        return settle_clean_task(state, api, target["id"], key, "reconcile")
 
 
 TITLE_TOKENS = re.compile(r"[^\W_]+(?:[-‑][^\W_]+)*|[^\s\w]|\n")
@@ -747,18 +746,16 @@ def deliver_google(state, zone, kind, target, captured, text, key):
             append_note(api, target["id"], target["title"], recorded.date().isoformat(), text, key)
         return target["id"]
 
-    from google_tasks import apply_task, insert_plain_task
+    from google_tasks import insert_plain_task, settle_clean_task
 
     if kind != "shopping" and len(text) > 8192:
         raise DestinationUnavailable("The Pala note exceeds the Google Tasks details limit.")
     with _api(state, "tasks", "v1", TASKS_SCOPE, "google-tasks-token.json") as api:
         _verify_task_list(api, target)
         if kind == "shopping":
-            saved = apply_task(api, target["id"], text, key, coalesce=True)
-        else:
-            title, notes = task_presentation(text)
-            saved = insert_plain_task(api, target["id"], title, notes)
-        return saved["id"]
+            return settle_clean_task(state, api, target["id"], key, "write", title=text, coalesce=True)
+        title, notes = task_presentation(text)
+        return insert_plain_task(api, target["id"], title, notes)["id"]
 
 
 @dataclass(frozen=True)

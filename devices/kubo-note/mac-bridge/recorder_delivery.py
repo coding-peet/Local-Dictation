@@ -12,7 +12,7 @@ from pala_google import (
     _spoken_title, _verify_task_list, canonical, classify_transcript, task_presentation,
     SLOVAK_FOLD, SHOPPING_VERB, SPOKEN_COURTESY,
 )
-from google_tasks import apply_task, items, purchase_key, purchase_name, read_task_action, settle_clean_purchase
+from google_tasks import items, purchase_key, purchase_name, settle_clean_purchase, settle_clean_task
 
 
 _TITLE_SCHEMA = {"type": "object", "properties": {"title": {"type": "string"}},
@@ -101,16 +101,14 @@ class Delivery:
 
     def settle(self, mode):
         def write(key, body):
-            title, notes = ((body, "") if self.purchase else
-                            (self.title, body) if self.title else task_presentation(body))
-            return apply_task(self.api, self.list_id, title, key,
-                              coalesce=self.kind == "shopping", notes=notes)
+            title, notes = (self.title, body) if self.title else task_presentation(body)
+            return settle_clean_task(self.state, self.api, self.list_id, key, "write", title=title, notes=notes)
 
         def read(key):
-            return read_task_action(self.api, self.list_id, key)
+            return settle_clean_task(self.state, self.api, self.list_id, key, "reconcile")
 
         try:
-            if self.purchase and self.plan is not None:
+            if self.purchase:
                 results = []
                 for key, body in self.actions:
                     try:
@@ -137,6 +135,13 @@ def prepare_delivery(state, config, device, note, captured, text, *, plan=None):
     active = processing_config(state, config)
     if active["processing_mode"] != "kubo":
         raise DestinationUnavailable("Bridge is set to transcription only.")
+    if "workspace_tasks_delivery" in active:
+        from workspace_tasks_delivery import prepare_workspace_delivery
+
+        with prepare_workspace_delivery(state, active["workspace_tasks_delivery"], device, note,
+                                        captured, text, plan, plan_digest) as delivery:
+            yield delivery
+        return
     modern = plan is not None and plan != "LEGACY"
     if plan == "LEGACY":
         plan = None

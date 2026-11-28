@@ -265,11 +265,15 @@ def _apply_clean_purchase(tasks, list_id, title, remember):
     return _write_task(tasks, list_id, request, task["title"], notes, task_id=task_id, remember=remember)
 
 
-def settle_clean_purchase(state, api, list_id, title, action_key, mode):
-    """Persist one attempt before dispatch and a receipt after provider readback."""
+def settle_clean_task(state, api, list_id, action_key, mode, *, title=None, notes="", coalesce=False):
+    """Return the verified Google task ID using a local delivery receipt."""
     action = _action_hash(list_id, action_key)
     if mode not in ("write", "reconcile"):
-        raise ValueError("Invalid purchase delivery mode.")
+        raise ValueError("Invalid task delivery mode.")
+    if mode == "write" and (not isinstance(title, str) or not title.strip() or len(title) > 1024
+                            or not isinstance(notes, str) or len(notes) > 8192):
+        raise ValueError("Invalid Google Tasks title or notes.")
+    # Keep the original database and table so existing purchase receipts still work.
     with _DELIVERY_LOCK, closing(sqlite3.connect(state / "purchase-receipts.sqlite")) as db:
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS purchase_receipts (
@@ -287,30 +291,37 @@ def settle_clean_purchase(state, api, list_id, title, action_key, mode):
 
         if row is None:
             if mode == "reconcile":
-                return False
-            _apply_clean_purchase(api.tasks(), list_id, title, remember)
+                # Earlier Bridges wrote a marker. Use it only to read an existing delivery.
+                tasks = api.tasks()
+                task_id, _ = _scan_tasks(tasks, list_id, action)
+                return _task_id(_read_action(tasks, list_id, task_id, action)) if task_id else None
+            saved = (_apply_clean_purchase(api.tasks(), list_id, title, remember) if coalesce
+                     else insert_plain_task(api, list_id, title, notes, remember=remember))
+            task_id = _task_id(saved)
         else:
             task_id, expected_title, details, confirmed = row
-            if confirmed:
-                return True
-            if task_id is None:
-                return False
+            if confirmed or task_id is None:
+                return task_id
             stored = _read_task(api.tasks(), list_id, task_id)
             if stored.get("title") != expected_title or (stored.get("notes") or "") != details:
-                return False
+                return None
         with db:
             db.execute("UPDATE purchase_receipts SET confirmed=1 WHERE action=?", (action,))
-        return True
+        return task_id
 
 
-def insert_plain_task(api, list_id, title, notes):
+def settle_clean_purchase(state, api, list_id, title, action_key, mode):
+    return bool(settle_clean_task(state, api, list_id, action_key, mode, title=title, coalesce=True))
+
+
+def insert_plain_task(api, list_id, title, notes, *, remember=None):
     """Write a clean task for a caller that owns its durable delivery receipt."""
     body = {"title": title}
     if notes:
         body["notes"] = notes
     tasks = api.tasks()
     request = tasks.insert(tasklist=list_id, body=body)
-    return _write_task(tasks, list_id, request, title, notes)
+    return _write_task(tasks, list_id, request, title, notes, remember=remember)
 
 
 def read_verified_task(tasks, list_id, task_id, title, marker):

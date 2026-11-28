@@ -186,6 +186,9 @@ class GoogleTasksMcp:
         url = _READ_TOOLS.get(name)
         if url is None:
             raise ValueError("Only configured Google Workspace read tools may be called.")
+        return self._call_tool(url, name, arguments)
+
+    def _call_tool(self, url, name, arguments):
         request_id = next(self._ids)
         message = self._request(
             "POST", url, request_id,

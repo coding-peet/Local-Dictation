@@ -152,7 +152,7 @@ void microphoneProducer(void*) {
     size_t blocks = 0;
     RecordingLock latch;
     bool locked = false, offered = false;
-    uint32_t shownMinute = 0;
+    uint32_t displayedStep = 0;
 #if PALA_STAGE3_TRIAL
     uint32_t lockedAt = 0, releasedAt = 0;
     unsigned stopButton = 0;
@@ -179,11 +179,13 @@ void microphoneProducer(void*) {
         if (input.stop) stopButton = (upper ? 1U : 0U) | (lower ? 2U : 0U);
       }
 #endif
-      if (handsFree && (offered!=input.offer || locked!=input.locked || elapsed/60000!=shownMinute)) {
-        offered=input.offer;
-        locked=input.locked;
-        shownMinute=elapsed/60000;
-        note_display::recordingStatus(edge,elapsed,offered,locked);
+      const auto displayStep = display_frames::recordingDisplayStep(elapsed);
+      if (handsFree && !input.stop &&
+          (offered != input.offer || locked != input.locked || displayedStep != displayStep)) {
+        displayedStep = displayStep;
+        offered = input.offer;
+        locked = input.locked;
+        note_display::recordingStatus(edge, elapsed, offered, locked);
       }
       if ((blocks >= minBlocks && (handsFree ? input.stop : !upper)) ||
           (markers && !locked && recordingPressTime() != edge)) {

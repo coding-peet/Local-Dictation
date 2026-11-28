@@ -273,6 +273,53 @@ class GoogleTasksDeliveryTests(unittest.TestCase):
         self.tasks.patch.assert_not_called()
         self.assertEqual(note.delivered, [42])
 
+    def test_recorder_task_keeps_plain_details_and_recovers_after_lost_readback(self):
+        from recorder_delivery import Delivery
+
+        title = "Skontrolovať zoznam"
+        text = "Dlhšia poznámka s detailmi, ktoré patria do úlohy."
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            plan = Delivery("digest", "general", self.list_id, [("recording-42", text)],
+                            self.api, Path(first), plan="V2", title=title)
+            self.get_response_lost = True
+            self.assertFalse(plan.settle("write"))
+            self.tasks.insert.assert_called_once_with(tasklist=self.list_id,
+                                                      body={"title": title, "notes": text})
+            self.get_response_lost = False
+            self.assertTrue(plan.settle("reconcile"))
+            self.assertTrue(plan.settle("write"))
+            other = Delivery("digest", "general", self.list_id, plan.actions,
+                             self.api, Path(second), plan="V2", title=title)
+            self.assertFalse(other.settle("reconcile"))
+        self.tasks.insert.assert_called_once()
+        self.assertEqual(len(self.rows), 1)
+
+    def test_recorder_reconciles_old_marker_without_writing_to_google(self):
+        from recorder_delivery import Delivery
+
+        title = "Zavolať"
+        self.apply(title, "existing-action")
+        with tempfile.TemporaryDirectory() as folder:
+            plan = Delivery("digest", "tasks", self.list_id, [("existing-action", title)],
+                            self.api, Path(folder))
+            self.assertTrue(plan.settle("reconcile"))
+        self.tasks.insert.assert_called_once()
+        self.tasks.patch.assert_not_called()
+
+    def test_legacy_bridge_shopping_inserts_a_clean_item_and_reuses_its_receipt(self):
+        from zoneinfo import ZoneInfo
+        from pala_google import deliver_google, reconcile_task
+
+        target = {"id": self.list_id, "title": "Nákup"}
+        zone = ZoneInfo("Europe/Bratislava")
+        with tempfile.TemporaryDirectory() as folder, patch("pala_google._api") as connect, \
+                patch("pala_google._verify_task_list"):
+            connect.return_value.__enter__.return_value = self.api
+            state = Path(folder)
+            saved = deliver_google(state, zone, "shopping", target, None, "šunka", "legacy-42")
+            self.assertEqual(reconcile_task(state, target, "legacy-42"), saved)
+        self.tasks.insert.assert_called_once_with(tasklist=self.list_id, body={"title": "šunka"})
+
     def test_existing_manual_purchase_notes_are_preserved(self):
         user_notes = "Peterova poznámka\nOpakovaná požiadavka (x7)"
         self.add_task("manual", title="mlieko", notes=user_notes)

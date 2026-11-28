@@ -60,7 +60,13 @@ constexpr int kAnswerLinesPerPage = 6;
 struct UiTranslation { const char* en; const char* fr; const char* es; const char* it; const char* pl; const char* cs; const char* ru; const char* uk; const char* nl; const char* pt; const char* sk; };
 // The panel reads static localized captions without opening settings during REC.
 std::atomic<const char*> savingCaption{"SAVING"};
-std::atomic<const char*> lockedCaption{"LOCKED"}, stopCaption{"Either button stops"};
+std::atomic<const char*> recordingCaption{"RECORDING"};
+std::atomic<const char*> lockedCaption{"LOCKED"};
+struct RecordingStopCaption { const char* first; const char* second = nullptr; };
+constexpr RecordingStopCaption kEnglishRecordingStop{"Either button stops"};
+constexpr RecordingStopCaption kGermanRecordingStop{"Stop: jede Taste"};
+constexpr RecordingStopCaption kSlovakRecordingStop{"STOP ktorymkolvek", "tlacidlom"};
+std::atomic<const RecordingStopCaption*> recordingStopCaption{&kEnglishRecordingStop};
 std::atomic<const char*> priorSaveCaption{"Saving last note"};
 const UiTranslation kUiTranslations[] = {
   {"SAVING","SAUVEGARDE","GUARDANDO","SALVATAGGIO","ZAPISYWANIE","UKLADANI","SOHRANENIE","ZBEREZHENNYA","OPSLAAN","SALVANDO","UKLADAM"},
@@ -217,21 +223,21 @@ void drawFooterCentered(const char* text, uint8_t color) {
   if (text && strlen(text)) drawStrC(W / 2, kFooterTextY, text, 1, color);
 }
 
-void drawBattery(int percent) {
+void drawBattery(int percent, uint8_t color = BLACK) {
   const int bars = batteryBarCount(percent);
   if (bars < 0) return;
   constexpr int x = kHomeBatteryX;
   constexpr int y = kHomeHeaderCenterY - kBatteryHeight / 2;
-  strokeRect(x, y, kBatteryBodyWidth, kBatteryHeight, 1, BLACK);
-  fillRect(x + kBatteryBodyWidth, y + 3, kBatteryContactWidth, 6, BLACK);
+  strokeRect(x, y, kBatteryBodyWidth, kBatteryHeight, 1, color);
+  fillRect(x + kBatteryBodyWidth, y + 3, kBatteryContactWidth, 6, color);
   if (bars == 0) {
     constexpr int markWidth = 3;
     constexpr int markX = x + (kBatteryBodyWidth - markWidth) / 2;
-    fillRect(markX, y + 2, markWidth, 5, BLACK);
-    fillRect(markX, y + 8, markWidth, 2, BLACK);
+    fillRect(markX, y + 2, markWidth, 5, color);
+    fillRect(markX, y + 8, markWidth, 2, color);
     return;
   }
-  for (int i = 0; i < bars; i++) fillRect(x + 3 + i * 6, y + 3, 5, 6, BLACK);
+  for (int i = 0; i < bars; i++) fillRect(x + 3 + i * 6, y + 3, 5, 6, color);
 }
 
 void drawModeHeaderWithBattery(const char* mode, int batteryPercent) {
@@ -312,13 +318,20 @@ void drawProgressSegments(int current, int total, int y, uint8_t color) {
   }
 }
 
+constexpr int kRecordingTimerY = 110;
+constexpr int kRecordingTimerScale = 3;
+
 void drawTimer(uint32_t elapsedMs, uint8_t color) {
   const uint32_t seconds = elapsedMs / 1000;
   char timer[12];
   snprintf(timer, sizeof(timer), "%02lu:%02lu",
            static_cast<unsigned long>(seconds / 60),
            static_cast<unsigned long>(seconds % 60));
+#if PALA_STAGE3
+  drawStrC(W / 2, kRecordingTimerY, timer, kRecordingTimerScale, color);
+#else
   drawBigStrC(100, 113, 39, timer, color);
+#endif
 }
 
 int memoryStage(const char* phase) {
@@ -813,6 +826,25 @@ int drawPendingRecordings(int count) {
   return x;
 }
 
+void drawHomeOpenLabel(int center, bool slovak) {
+  const char* label = slovak ? "Otvorene" : "Open";
+  constexpr int iconWidth = 12;
+  constexpr int iconGap = 4;
+  const int x = center - (iconWidth + iconGap + textW(label, 1)) / 2;
+  const int y = kHomeDeliveryLabelY;
+  for (int offset : {3, 8, 13}) {
+    fillRect(x, y + offset, 2, 2, BLACK);
+    hline(x + 4, y + offset, iconWidth - 4, BLACK);
+  }
+  const int labelX = x + iconWidth + iconGap;
+  drawStr(labelX, y, label, 1, BLACK);
+  if (slovak) {
+    // The native font is ASCII. Add the acute to the final lowercase e.
+    const int acute = labelX + textW("Otvoren", 1) + textW("e", 1) / 2;
+    line(acute - 1, y + 1, acute + 2, y - 1, BLACK);
+  }
+}
+
 enum class HomeDeliveryIcon { None, Stopwatch, Check };
 
 void drawHomeGoogleLabel(int center, HomeDeliveryIcon icon, bool slovak) {
@@ -916,7 +948,8 @@ void showIdle(int pendingCount, int batteryPercent) {
   hline(kInset, kHomeDeliveryRuleY, kContentWidth, BLACK);
   vline(W / 2, 149, 45, BLACK);
   constexpr int left = W / 4, right = 3 * W / 4;
-  drawStrC(left, kHomeDeliveryLabelY, "General", 1, BLACK);
+  const bool slovak = palaUiLanguage() == "sk";
+  drawHomeOpenLabel(left, slovak);
   drawHomeDeliveryCount(left, counts.generalOpen);
   if (counts.waiting > 0) {
     drawHomeGoogleLabel(right, HomeDeliveryIcon::Stopwatch, false);
@@ -924,7 +957,7 @@ void showIdle(int pendingCount, int batteryPercent) {
   } else {
     const bool delivered = counts.waiting == 0 && counts.lastDelivery[0];
     drawHomeGoogleLabel(right, delivered ? HomeDeliveryIcon::Check : HomeDeliveryIcon::None,
-                        palaUiLanguage() == "sk");
+                        slovak);
     drawHomeDeliveryValue(right, delivered ? counts.lastDelivery : "-");
   }
   note_display::present(note_display::Refresh::Regular, nullptr, true);
@@ -1037,8 +1070,13 @@ void showCalendarMonth(int monthOffset, bool moreDisplayPages) {
 }
 
 void cacheRecordingCaptions() {
-  lockedCaption.store(palaUiLanguage() == "sk" ? "ZAMKNUTE" : uiText("GESPERRT", "LOCKED"));
-  stopCaption.store(palaUiLanguage() == "sk" ? "STOP: hociktore tl." : uiText("Stop: jede Taste", "Either button stops"));
+  recordingCaption.store(uiText("AUFNAHME", "RECORDING"), std::memory_order_relaxed);
+  const auto language = palaUiLanguage();
+  const bool slovak = language == "sk";
+  lockedCaption.store(slovak ? "ZAMKNUTE" : uiText("GESPERRT", "LOCKED"));
+  recordingStopCaption.store(slovak ? &kSlovakRecordingStop :
+                             language == "de" ? &kGermanRecordingStop : &kEnglishRecordingStop,
+                             std::memory_order_relaxed);
   savingCaption.store(uiText("SPEICHERN", "SAVING"), std::memory_order_relaxed);
   priorSaveCaption.store(uiText("Speichere vorige", "Saving last note"), std::memory_order_relaxed);
 }
@@ -1069,8 +1107,9 @@ void paintRecordingScreen(bool fallback) {
   labelLeft(139, uiText("AUFNAHME", "RECORDING"), 1, WHITE);
 #else
   (void)fallback;
-  fillCircle(kInset+6,kHeaderY+7,6,WHITE);
-  drawStr(kInset+20,kHeaderY,"REC",1,WHITE);
+  constexpr int captionX = kInset + 20;
+  drawStrFit(captionX, kHeaderY, kHomeBatteryX - captionX - 4,
+             recordingCaption.load(std::memory_order_relaxed), 1, WHITE);
   hline(kInset,kHeaderRuleY,kContentWidth,WHITE);
 #endif
 }
@@ -1086,21 +1125,29 @@ void paintRecordingProgress(uint32_t elapsedMs) {
 #endif
 }
 
-void paintRecordingStatus(uint32_t elapsed,bool offer,bool locked) {
-  // Draw into the panel's frozen copy so a cached first frame has live battery data.
-  fillRect(kHomeBatteryX-2,kHeaderY-1,kBatteryWidth+4,kBatteryHeight+5,WHITE);
-  const auto battery=readBattery();
-  if (battery.percent>=0) drawBattery(battery.percent);
+void paintRecordingStatus(uint32_t elapsedMs, bool offer, bool locked) {
+  // Use the same five-second step for the timer and the recording dot.
+  const auto step = display_frames::recordingDisplayStep(elapsedMs);
+  if (step % 2 == 0) fillCircle(kInset + 6, kHeaderY + 7, 6, WHITE);
+  const auto battery = readBattery();
+  if (battery.percent >= 0) drawBattery(battery.percent, WHITE);
   else {
-    const int top=kHomeHeaderCenterY-kBatteryHeight/2;
-    strokeRect(kHomeBatteryX,top,kBatteryBodyWidth,kBatteryHeight,1,BLACK);
-    fillRect(kHomeBatteryX+kBatteryBodyWidth,top+3,kBatteryContactWidth,6,BLACK);
-    drawStrC(kHomeBatteryX+kBatteryBodyWidth/2,kHeaderY,"?",1,BLACK);
+    const int top = kHomeHeaderCenterY - kBatteryHeight / 2;
+    strokeRect(kHomeBatteryX, top, kBatteryBodyWidth, kBatteryHeight, 1, WHITE);
+    fillRect(kHomeBatteryX + kBatteryBodyWidth, top + 3, kBatteryContactWidth, 6, WHITE);
+    drawStrC(kHomeBatteryX + kBatteryBodyWidth / 2, kHeaderY, "?", 1, WHITE);
   }
-  drawTimer(elapsed,WHITE);
+  drawTimer(step * display_frames::recordingDisplayPeriodMs, WHITE);
   if (locked) {
     drawStrC(W/2,76,lockedCaption.load(),1,WHITE);
-    drawStrC(W/2,kFooterTextY,stopCaption.load(),1,WHITE);
+    const auto* caption = recordingStopCaption.load(std::memory_order_relaxed);
+    constexpr int scale = 1, lineGap = 6;
+    const int lineHeight = uiFontHeight(scale);
+    const int blockHeight = caption->second ? 2 * lineHeight + lineGap : lineHeight;
+    const int timerBottom = kRecordingTimerY + uiFontHeight(kRecordingTimerScale);
+    const int y = timerBottom + (H - kInset - timerBottom - blockHeight) / 2;
+    drawStrC(W / 2, y, caption->first, scale, WHITE);
+    if (caption->second) drawStrC(W / 2, y + lineHeight + lineGap, caption->second, scale, WHITE);
   } else if (offer) {
     labelRight(kFooterTextY,"LOCK",1,WHITE);
     hline(kRight+3,kFooterTextY+6,W-kRight-5,WHITE);

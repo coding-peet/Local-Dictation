@@ -108,7 +108,7 @@ void servePanel(void*) {
       }
 #if PALA_STAGE3
       if (uploading.image==Image::Recording || uploading.image==Image::Progress)
-        paintRecordingStatus(uploading.elapsed,uploading.offer,uploading.locked);
+        paintRecordingStatus(uploading.elapsed, uploading.offer, uploading.locked);
 #endif
       if (uploading.priorSave == PriorSave::Pending) paintPriorSaveIndicator();
       paintTarget = nullptr;

@@ -146,23 +146,22 @@ class RecorderWifiTest(unittest.TestCase):
         doc = {"note": 42, "text": "Bench note", "plan": ""}
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b, \
                 patch("recorder_delivery._api") as connect, patch("recorder_delivery._verify_task_list"), \
-                patch("recorder_delivery.apply_task") as write, patch("recorder_delivery.read_task_action") as read:
+                patch("recorder_delivery.settle_clean_task") as task:
             connect.return_value.__enter__.return_value = api
+            task.side_effect = ["written", None, "verified"]
             saved = dispatch_work(Path(a), cfg, "/pala/recorder-plan", DEVICE, doc)
             request = {**doc, **saved}
             def settle(folder, config, mode):
                 return dispatch_work(Path(folder), config, "/pala/recorder-apply", DEVICE,
                                      {**request, "mode": mode})["confirmed"]
             self.assertTrue(settle(a, cfg, "write"))
-            read.return_value = None
             self.assertFalse(settle(b, cfg, "reconcile"))
-            read.return_value = {"id": "verified"}
             self.assertTrue(settle(b, cfg, "reconcile"))
             self.assertFalse(settle(b, other, "reconcile"))
             account.return_value = {"id": "account-b"}
             self.assertFalse(settle(b, cfg, "reconcile"))
-            write.assert_called_once()
-            self.assertEqual(read.call_count, 2)
+            self.assertEqual([call.args[4] for call in task.call_args_list],
+                             ["write", "reconcile", "reconcile"])
 
     def test_lost_wifi_provider_reply_reconciles_without_another_insert(self):
         delivered = set()
