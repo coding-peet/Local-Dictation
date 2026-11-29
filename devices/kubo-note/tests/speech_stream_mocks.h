@@ -10,7 +10,7 @@ constexpr int MALLOC_CAP_8BIT = 2;
 constexpr int pdPASS = 1;
 constexpr unsigned pdMS_TO_TICKS(unsigned milliseconds) { return milliseconds; }
 
-int digitalRead(int pin);
+bool noteButtonDown(int pin);
 uint32_t millis();
 void delay(unsigned milliseconds);
 void vTaskDelay(unsigned milliseconds);
@@ -23,6 +23,8 @@ int palaPlaybackVolume();
 void audio_playback_set_vol(int volume);
 int audio_playback_write(void* buffer, size_t bytes);
 void audio_idle_suspend();
+bool physicalRecordingPress(uint32_t& edge);
+void queuePriorityRecording(uint32_t edge);
 
 struct MockSerial {
   void printf(const char*, ...) {}

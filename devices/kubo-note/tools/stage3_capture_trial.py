@@ -1,5 +1,6 @@
 """Collect and verify the Stage 3 dev Note trials. The watch command only observes."""
 import argparse
+from contextlib import suppress
 import json
 from pathlib import Path
 import re
@@ -10,12 +11,15 @@ import wave
 import zlib
 
 import stage2_bench as bench
+from stage3_diagnostics import BUILD as DIAGNOSTIC_BUILD
 from stage3_quiet_voice import words
 from recording_parts import PART_BYTES, pack_wav
 
 BUILD = "2.0.0-stage3-trial2"
 LEGACY_BUILD = "2.0.0-stage3-trial1"
 EVIDENCE_BUILDS = (BUILD, LEGACY_BUILD)
+INTERRUPT_CASES = ("interrupt", "interrupt-simulated")
+INTERRUPT_BUILDS = (*EVIDENCE_BUILDS, "2.0.0-stage3-trial2-diag5", DIAGNOSTIC_BUILD)
 PHRASE = "Na námestí stojí modrý bicykel."
 INTERRUPT_PHRASE = "Modrý bicykel stojí pri bráne."
 PATTERNS = {
@@ -27,6 +31,7 @@ PATTERNS = {
     "crc": r"\[RecCRC\] e=(\d+) crc=([0-9a-fA-F]{8})",
     "speech-start": r"\[S3\] speech-start at=(\d+)",
     "speech-end": r"\[S3\] speech-end at=(\d+) cancelled=(\d+) failed=(\d+)",
+    "dev-button": r"\[S3\] dev-button at=(\d+) level=(\d+)",
 }
 
 
@@ -54,8 +59,14 @@ def one(events, kind):
 
 
 def timing(events, case):
-    edge, pcm, sent = one(events, "pcm")
+    if case == "interrupt-simulated" and not any(row[0] == "pcm" for row in events):
+        edge, pcm = one(events, "retained-pcm")
+    else:
+        edge, pcm, _ = one(events, "pcm")
     capture, note = one(events, "archive")
+    if case in INTERRUPT_CASES:
+        # The Ask Kubo question has its own microphone counts and checksum.
+        events = [row for row in events if row[0] not in ("counts", "crc") or row[1][0] == edge]
     counted, frames, written, overflow, ok = one(events, "counts")
     hashed, crc = one(events, "crc")
     require(one(events, "microphone") == (edge, 1), "Microphone DMA or read integrity failed.")
@@ -63,7 +74,7 @@ def timing(events, case):
     require(frames == written and frames > 0 and not overflow and ok, "Incomplete capture.")
     result = dict(note=note, frames=frames, crc32=f"{crc:08x}", edge_to_pcm_ms=elapsed(edge, pcm))
     require(result["edge_to_pcm_ms"] < 30000, "Invalid REC and microphone chronology.")
-    if case == "interrupt":
+    if case in INTERRUPT_CASES:
         starts = [r for r in events if r[0] == "speech-start"]
         ends = [r for r in events if r[0] == "speech-end"]
         require(len(starts) == len(ends) == 1, "Missing, repeated or restarted speech.")
@@ -73,6 +84,18 @@ def timing(events, case):
                 elapsed(start, edge) <= elapsed(start, end) and elapsed(edge, end) <= elapsed(edge, pcm),
                 "The REC edge must interrupt active speech and PCM must follow playback shutdown.")
         result.update(edge_to_output_stop_ms=elapsed(edge, end), output_stop_to_pcm_ms=elapsed(end, pcm))
+        if case == "interrupt-simulated":
+            buttons = [row[1] for row in events if row[0] == "dev-button"]
+            require([level for _, level in buttons] == [2, 0, 1, 0],
+                    "Expected one simulated question hold and one simulated REC hold.")
+            (question_down, _), (question_up, _), (rec_down, _), (rec_up, _) = buttons
+            require(1000 <= elapsed(question_down, question_up) < 1500
+                    and elapsed(question_up, start) < 120000
+                    and 500 <= elapsed(start, rec_down) < 1500
+                    and elapsed(rec_down, edge) <= 10
+                    and 2000 <= elapsed(rec_down, rec_up) < 2500
+                    and elapsed(edge, pcm) < elapsed(edge, rec_up),
+                    "Simulated button timestamps do not match the recorded handoff.")
     elif case in ("long", "short"):
         locked_edge, locked, released, stop = one(events, "lock")
         require(locked_edge == edge and locked and released and 5000 <= elapsed(edge, locked) < 60000
@@ -84,6 +107,25 @@ def timing(events, case):
     return result
 
 
+def retained_pcm(link, usb, token, events, edge):
+    """Recover the first sample timestamp if a USB telemetry line was lost."""
+    archive = [row for row in events if row[0] == "archive"]
+    _, note = one(archive, "archive")
+    take = [row for row in events if row[0] in ("counts", "crc") and row[1][0] == edge]
+    _, frames, written, overflow, saved = one(take, "counts")
+    _, crc = one(take, "crc")
+    usb._paired_session(link, (token,))
+    try:
+        _, summary = bench._read_trace_page(link, usb, "summary", bench.TRACE_FIELDS["summary"])
+    finally:
+        with suppress(OSError, usb.UsbSyncError):
+            usb._expect_ok(link, "CLOSE")
+    fields = ("edge", "note", "frames_in", "frames_out", "crc", "overflow", "saved")
+    require(tuple(summary[key] for key in fields) == (edge, note, frames, written, crc, overflow, saved)
+            and summary["pcm"], "Retained measurement did not match the archived take.")
+    return ["retained-pcm", [edge, summary["pcm"]]]
+
+
 def watch(args):
     from serial.tools.list_ports import comports
     import usb_sync as usb
@@ -93,21 +135,29 @@ def watch(args):
     require(len(devices) == 1, "Expected the development Note recorder USB identity.")
     peer = EnrollmentStore(args.state, {}).devices().get(bench.DEV)
     require(peer, "Pairing for the dev Note is missing.")
+    build = DIAGNOSTIC_BUILD if args.case in INTERRUPT_CASES else BUILD
+    require(not args.trace.exists(), "Choose a new evidence file.")
     with usb._open_link(devices[0], peer["id"]) as link:
         usb._paired_session(link, (peer["token"],))
-        bench.check_target(usb._exchange(link, "BENCH status"), BUILD)
+        bench.check_target(usb._exchange(link, "BENCH status"), build)
+        if args.case == "interrupt-simulated":
+            usb._expect_ok(link, "BENCH input ask-rec")
         usb._expect_ok(link, "CLOSE")
         with args.trace.open("x", encoding="ascii", buffering=1) as log:
             def emit(row):
                 print(json.dumps(row), file=log, flush=True)
-            emit(["trial", args.case, bench.DEV, BUILD])
-            print("USB READY. " + ("Ask Kubo for a long spoken answer with a lower hold."
-                  if args.case == "interrupt" else "Start one short REC during deletion." if args.case == "during-delete"
-                  else "Hold upper REC. At LOCK press lower; release both at ZAMKNUTE."), flush=True)
+            emit(["trial", args.case, bench.DEV, build])
+            cue = {
+                "interrupt-simulated": "The Note will inject both button holds.",
+                "interrupt": "Ask Kubo for a long spoken answer with a lower hold.",
+                "during-delete": "Start one short REC during deletion.",
+            }.get(args.case, "Hold upper REC. At LOCK press lower; release both at ZAMKNUTE.")
+            print("USB READY. " + cue, flush=True)
             pending = b""
             scheduled = []
             events = []
             captured = None
+            archived = None
             finish_at = None
             deadline = time.monotonic() + (470 if args.case == "long" else 160)
             while time.monotonic() < deadline:
@@ -124,6 +174,8 @@ def watch(args):
                         emit(event)
                         events.append(event)
                         kind, vals = event
+                        if kind == "archive":
+                            archived = vals[0]
                         if kind == "speech-start" and args.case == "interrupt":
                             print("REC NOW during the spoken answer. Say: " + INTERRUPT_PHRASE + " Then release.", flush=True)
                         if kind == "pcm":
@@ -141,10 +193,18 @@ def watch(args):
                     due, cue = scheduled.pop(0)
                     emit(["cue", cue, round((now - due) * 1000)])
                     print(cue, flush=True)
-                if {"archive", "counts", "crc"} <= {e[0] for e in events}:
+                finish_edge = captured if captured is not None else (
+                    archived if args.case == "interrupt-simulated" else None)
+                finished = {kind for kind, data in events
+                            if kind in ("archive", "counts", "crc") and data[0] == finish_edge}
+                if {"archive", "counts", "crc"} <= finished:
                     if finish_at is None:
-                        finish_at = now + (8 if args.case == "interrupt" else 2)
+                        finish_at = now + (8 if args.case in INTERRUPT_CASES else 2)
                     if now >= finish_at:
+                        if captured is None:
+                            event = retained_pcm(link, usb, peer["token"], events, finish_edge)
+                            emit(event)
+                            events.append(event)
                         result = timing(events, args.case)
                         emit(["finished", result])
                         print(json.dumps(result), flush=True)
@@ -165,8 +225,9 @@ def read_trace(path):
     rows = [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
     require(rows and isinstance(rows[0], list) and len(rows[0]) == 4, "Missing trial trace header.")
     tag, case, device, build = rows[0]
-    require(tag == "trial" and case in ("long", "short", "interrupt", "during-delete") and
-            device == bench.DEV and build in EVIDENCE_BUILDS, "Wrong trace.")
+    builds = INTERRUPT_BUILDS if case in INTERRUPT_CASES else EVIDENCE_BUILDS
+    require(tag == "trial" and case in ("long", "short", "during-delete", *INTERRUPT_CASES) and
+            device == bench.DEV and build in builds, "Wrong trace.")
     result = timing(rows, case)
     require(rows[-1] == ["finished", result], "Trace did not finish.")
     return case, build, result
@@ -229,7 +290,8 @@ def verify(args):
             with args.boundary.open("xb") as output:
                 output.write(pack_wav(pcm[PART_BYTES-96000:PART_BYTES+96000]))
     if case == "interrupt":
-        text = wav.with_suffix(".txt").read_text(encoding="utf8")
+        transcript = getattr(args, "transcript", None) or wav.with_suffix(".txt")
+        text = transcript.read_text(encoding="utf8")
         require(words(text) == words(INTERRUPT_PHRASE), "Interrupted REC transcript differs, including first word.")
     print(json.dumps(result, indent=2))
 
@@ -238,7 +300,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     capture = subs.add_parser("watch")
-    capture.add_argument("case", choices=("long", "short", "interrupt", "during-delete"))
+    capture.add_argument("case", choices=("long", "short", "during-delete", *INTERRUPT_CASES))
     capture.add_argument("state", type=Path, help="paired dev Bridge state")
     capture.add_argument("trace", type=Path, help="new JSONL evidence file")
     check = subs.add_parser("verify")
@@ -246,6 +308,7 @@ def main():
     check.add_argument("card", type=Path)
     check.add_argument("--download", type=Path)
     check.add_argument("--listing", type=Path)
+    check.add_argument("--transcript", type=Path, help="local transcription of the archived interrupt WAV")
     check.add_argument("--model-root", type=Path, help="independently transcribe three seconds on each side of the rollover")
     check.add_argument("--boundary", type=Path, help="write a new six-second excerpt for listening")
     args = parser.parse_args()

@@ -32,6 +32,28 @@ def trace_rows(case, pcm, edge=100):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_ask_fixture_uses_real_question_frames_without_calling_a_provider(self):
+        from stage3_ask_fixture import ANSWER, ASK, QUESTION, SPEECH, TRANSCRIBE, FixtureBridge
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            fixture_bridge = FixtureBridge(Path(tmp), {}, b"prepared PCM")
+            boundary = b"stage3"
+            question = (b'--stage3\r\nContent-Disposition: form-data; name="file"; filename="note.wav"\r\n'
+                        b"Content-Type: audio/wav\r\n\r\n")
+            end = b"\r\n--" + boundary + b"--\r\n"
+            mime = "multipart/form-data; boundary=stage3"
+            dev = capture.bench.DEV
+            with self.assertRaises(PermissionError):
+                fixture_bridge.dispatch(TRANSCRIBE, question, mime, device="other")
+            with self.assertRaisesRegex(ValueError, "question WAV"):
+                fixture_bridge.dispatch(TRANSCRIBE, question + capture.pack_wav(bytes(16)) + end, mime, device=dev)
+            self.assertEqual(fixture_bridge.dispatch(
+                TRANSCRIBE, question + capture.pack_wav(bytes(16000)) + end, mime, device=dev), {"text": QUESTION})
+            self.assertEqual(fixture_bridge.dispatch(ASK, json.dumps({"question": QUESTION}).encode(),
+                                                     "application/json", device=dev), {"answer": ANSWER})
+            speech = json.dumps({"input": ANSWER, "response_format": "pcm"}).encode()
+            self.assertEqual(fixture_bridge.dispatch(SPEECH, speech, "application/json", device=dev), b"prepared PCM")
+
     def test_companion_does_not_restart_mdns_and_radio_shutdown_orders_cleanup(self):
         app = Path(__file__).resolve().parents[1] / "pala_note/src/app"
         bridge = (app / "bridge_client.cpp").read_text(encoding="utf8")
@@ -52,6 +74,44 @@ class CaptureTests(unittest.TestCase):
         for bad in (rows[:-1], rows + [rows[-2]], rows[:-1] + [["speech-end", [400, 1, 0]]]):
             with self.assertRaises(ValueError):
                 capture.timing(bad, "interrupt")
+
+    def test_interrupt_trace_distinguishes_the_question_from_the_new_recording(self):
+        rows = trace_rows("interrupt", bytes(32), 200)
+        question = [["counts", [50, 64000, 64000, 0, 1]], ["crc", [50, 123]]]
+        self.assertEqual(capture.timing(question + rows, "interrupt"), capture.timing(rows, "interrupt"))
+        incomplete = question + [row for row in rows if row[0] != "crc"]
+        with self.assertRaisesRegex(ValueError, "crc"):
+            capture.timing(incomplete, "interrupt")
+
+    def test_simulated_interrupt_requires_both_holds_and_matches_the_recorded_edge(self):
+        rows = trace_rows("interrupt", bytes(32), 3000)
+        rows[-2] = ["speech-start", [2490]]
+        buttons = [["dev-button", [100, 2]], ["dev-button", [1100, 0]],
+                   ["dev-button", [2999, 1]], ["dev-button", [4999, 0]]]
+        self.assertEqual(capture.timing(rows + buttons, "interrupt-simulated")["edge_to_pcm_ms"], 350)
+        with self.assertRaisesRegex(ValueError, "button timestamps"):
+            capture.timing(rows + buttons[:2] + [["dev-button", [2980, 1]], buttons[-1]], "interrupt-simulated")
+        with self.assertRaisesRegex(ValueError, "simulated REC hold"):
+            capture.timing(rows + buttons[:-1], "interrupt-simulated")
+
+    def test_retained_pcm_must_match_the_simulated_archived_take(self):
+        from unittest.mock import Mock, patch
+
+        events = trace_rows("interrupt", bytes(32), 3000)
+        events[-2] = ["speech-start", [2490]]
+        events += [["dev-button", [100, 2]], ["dev-button", [1100, 0]],
+                   ["dev-button", [2999, 1]], ["dev-button", [4999, 0]]]
+        rows = [row for row in events if row[0] != "pcm"]
+        summary = dict(edge=3000, note=1073796179, frames_in=16, frames_out=16,
+                       crc=zlib.crc32(bytes(32)), overflow=0, saved=1, pcm=3350)
+        with patch.object(capture.bench, "_read_trace_page", return_value=((1, 1), summary)):
+            recovered = capture.retained_pcm(Mock(), Mock(), "test token", rows, 3000)
+            self.assertEqual(recovered, ["retained-pcm", [3000, 3350]])
+            self.assertEqual(capture.timing(rows + [recovered], "interrupt-simulated"),
+                             capture.timing(events, "interrupt-simulated"))
+            summary["note"] += 1
+            with self.assertRaisesRegex(ValueError, "measurement did not match"):
+                capture.retained_pcm(Mock(), Mock(), "test token", rows, 3000)
 
     def test_live_collectors_require_current_version_before_starting_the_trial(self):
         from contextlib import nullcontext
@@ -176,6 +236,12 @@ class CaptureTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "manifest"):
                             capture.verify(args)
                     manifest.unlink()
+            trace_for(capture.DIAGNOSTIC_BUILD, "interrupt")
+            manifest.write_bytes(data + seal)
+            wav.with_suffix(".txt").unlink()
+            args.transcript = root / "local-transcript.txt"
+            args.transcript.write_text(capture.INTERRUPT_PHRASE, encoding="utf8")
+            capture.verify(args)
             trace_for("2.0.0-stage3-trial99", "short")
             with self.assertRaisesRegex(ValueError, "trace"):
                 capture.verify(args)

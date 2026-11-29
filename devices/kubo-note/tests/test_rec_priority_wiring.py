@@ -11,6 +11,16 @@ def block(source, start, end):
 
 
 class RecordingWiring(unittest.TestCase):
+    def test_ask_kubo_hands_off_rec_before_answer_navigation(self):
+        sketch = (SKETCH / "pala_note.ino").read_text(encoding="utf8")
+        answer = block(sketch, "void askBrain() {", "void playDailyBriefing()")
+        self.assertIn("captureMemory(interruptedRecEdge)", answer)
+        playback = answer.index("&interruptedRecEdge")
+        capture = answer.index("captureMemory(interruptedRecEdge)")
+        self.assertLess(playback, capture)
+        self.assertLess(capture, answer.index("browseAnswerPages("))
+        self.assertIn("return;", answer[capture:answer.index("if (!speechReady)")])
+
     def test_home_and_microphone_before_recovery(self):
         source = (SKETCH / "pala_note.ino").read_text(encoding="utf8")
         setup = block(source, "void setup() {", "void loop() {")

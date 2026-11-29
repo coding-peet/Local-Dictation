@@ -107,7 +107,99 @@ The ESP32-S3 build, 431 Python tests, 36 Web Companion tests and native host
 suite passed. Local evidence is under the build directory
 `pala-stage3-manual-sync-20261129/device-qualification-01`.
 
+### Physical upper triple tap on diag4
+
+The dev Note `70041DD816A8` ran diag4 with the original 2 GB FAT32
+card (`CE57-D728`). The operator pressed the actual upper button three times
+and observed the Slovak Pripájam caption. The SD diagnostic dump contains the
+three physical release timestamps and the accepted gesture. The acceptance
+came 20 ms after the final release, and the e-paper panel acknowledged the
+Connecting image 577 ms after acceptance. The firmware requested the Wi-Fi
+sync screen after 6,593 ms, then the Bluetooth sync screen after 10,340 ms.
+The trace returned to Home after 26,347 ms without showing Syncing for this
+gesture. These events establish the physical gesture and display response.
+
+The verified diagnostic copy is `device-qualification-01/diag4-physical-triple-tap-sd.log`
+in the same build directory. Windows safe ejection released the FAT32 volume
+and the Note returned to its USB recorder interface.
+
+### Archive deletion and Bluetooth on diag4
+
+Peter designated the original 2 GB development card as test media. The
+20,180 files in the active recorder data roots were backed up and verified.
+Those roots were moved outside the active fixture paths on the card. The
+recorder saw only the 20 checked files in the disposable fixture.
+
+Web Companion showed November 2026, two pending transcriptions and one
+pending delivery. A fresh confirmation returned HTTP 202. The USB snapshot
+confirmed removal of all November fixture files and queued jobs. December
+and the remaining fixture files matched their original hashes. Settings
+reported 475 MiB before and 470 MiB after. FAT32 free space increased by
+4,603,904 bytes for 4,544,738 logical bytes removed.
+
+The Bluetooth-only bench transferred the 152,336-byte synthetic WAV
+1074614356 over the authenticated BLE link. The stored PCM CRC32 is
+a685caae. A later BLE session retrieved the local transcript, which matched
+both the Bridge result and USB SD readback byte for byte. This run used
+local transcription without a Workspace write destination.
+
+After the trials, all 20,180 files were restored to their original paths
+and matched the pre-test SHA-256 manifest. USB readback confirmed that both
+radios were enabled again and sync timing was back to BeforeSleep.
+
+### Wi-Fi, Workspace and speech follow-up
+
+Web Companion opened on the Note's saved Wi-Fi network using its verified
+LAN address. That run left the recorder handoff over Wi-Fi open. The regular
+Bridge occupied 8443 throughout. The separate development listener on
+18443 received no request, including with that port configured as the
+Note's temporary fallback. The original fallback was restored.
+
+A live read from the existing development Workspace grant returned four
+Calendar rows and three Saved items. The eight synthetic MCP write cases
+passed. The configured write grant allows Tasks. Live Calendar and Docs
+writes remain open.
+
+The native speech host test passed and the local Piper path produced 24 kHz
+mono PCM. The subsequent diag5 trial below covers REC during audible speech.
+REC during month deletion and deletion recovery after a power cut remain open
+on the development Note.
+
+Archive, BLE, and recovery evidence are in
+`device-qualification-01/archive-trial-01` under the same build directory.
+
+### Wi-Fi recorder handoff on port 8443
+
+The dev Note ran diag4 and used a simulated upper triple tap to start
+synchronization. Wi-Fi was enabled, Bluetooth was off, and the USB port
+sent only the diagnostic gesture. The paired development Bridge on 8443
+received the sealed 159,396-byte synthetic WAV 1074613332. Its full WAV
+SHA-256 matched the fixture and the PCM CRC32 was d415e867.
+
+A later Wi-Fi sync retrieved the local transcript. USB SD readback matched
+all 72 bytes of the transcript returned by the Bridge. The original 56
+work files were restored and matched their pre-test SHA-256 hashes. The
+Note's radio, sleep, and sync settings were restored and read back.
+
+The regular Bridge returned on 8443 as a standalone process with the
+original profile and TLS certificate. A pinned HTTPS check verified a
+successful authenticated request. A subsequent handback started the regular
+Bridge from Local Dictation and verified authenticated HTTPS on the same port.
+
+Evidence is under the existing build directory at
+`device-qualification-01/wifi-8443-trial-01`.
+
 ## Prepare the bench
+
+Run button sequencing and interruption regressions in the native host harness
+and replay supported gestures on the paired development Note in Developer mode.
+Use the trace to verify the order of operations, cancellation, and recovery.
+
+Diagnostic replay covers taps, triple tap, and the Companion chord. On diag6,
+the Ask Kubo interruption also runs with simulated input while playback and
+capture own the foreground. Run that scenario for firmware regression checks.
+Use the physical trial to measure the actual button and check intelligibility
+of speech starting at the button press.
 
 - Use the dev Note with USB identity `70041DD816A8` and the existing paired
   dev Bridge state. Use one process at a time on the USB recorder port.
@@ -276,6 +368,47 @@ those cases open when the timing evidence is unavailable.
 
 ## 4. Interrupt Ask Kubo during speech
 
+### Run the diagnostic scenario without a bench operator
+
+Use diag6 or the current diagnostic build. Enable Developer mode on the
+development Note. Start from Home with Wi-Fi enabled, Bluetooth off and
+manual sync. Keep the collector's USB port free.
+
+Run the fixture Bridge with the development Note's existing Wi-Fi pairing.
+The fixture validates an uploaded question WAV, supplies a fixed transcript
+and streams a prepared spoken answer. It leaves the ordinary Bridge profile
+and the recording archive outside its data directory. Use port 8443 only
+after releasing any listener already using it.
+
+~~~powershell
+$fixture = 'devices/kubo-note/tools/stage3_ask_fixture.py'
+# Prepare once with local Piper, or use --pcm with an existing answer.pcm.
+py -B -X utf8 $fixture $wifiPairing $trialEvidence --prepare
+py -B -X utf8 $fixture $wifiPairing $trialEvidence
+~~~
+
+After the fixture announces readiness, run the collector in a separate shell.
+Use the Note's paired USB state as `$bridgeState`. The collector arms the
+lower-button hold, then the device waits for actual playback before it presses
+REC. It also releases REC after the new recording starts.
+
+~~~powershell
+py -B -X utf8 $capture watch interrupt-simulated $bridgeState "$trialEvidence/interrupt-simulated.jsonl"
+~~~
+
+After completion, create the empty file `stop-bridge` in `$trialEvidence` to
+close the fixture. Mount the card with the diagnostic tool and run the verifier.
+This checks the WAV and its microphone CRC without requiring a transcript.
+Restore the Note settings and the ordinary Bridge after the run.
+
+~~~powershell
+py -B -X utf8 devices/kubo-note/tools/stage3_diagnostics.py $bridgeState --card
+# Set $testCard to the current Pala Note SD drive.
+py -B -X utf8 $capture verify "$trialEvidence/interrupt-simulated.jsonl" $testCard
+~~~
+
+### Check the real button and first spoken word
+
 Use an isolated paired Bridge that can give a spoken answer through the
 normal Ask Kubo gesture. Stage the public question and a long response
 before starting the measurement. Use the Note speaker as the cue.
@@ -287,24 +420,110 @@ py -B -X utf8 $capture watch interrupt $bridgeState "$trialEvidence/interrupt.js
 1. Hold the lower button to ask a public question with a long answer, such
    as asking Kubo to describe the route of the Danube in five sentences.
 2. Once speech is audible, immediately hold upper REC and say
-   **Modrý bicykel stojí pri bráne.** Release after speaking. Check the
-   playback stops and does not restart. Check that the answer stays readable
-   when returning from REC.
-3. Save the transcript of that REC, return to Home and read the card over
-   USB. Eject safely after the check.
+   **Modrý bicykel stojí pri bráne.** Release after speaking. Check that
+   playback stops and the recording screen appears from the same press.
+   Check that releasing REC saves the recording and returns to Home.
+3. Once the Note returns to Home, read the saved WAV from the card over
+   USB. Listen to its start for the complete first word and use a local
+   transcript as a second check. Eject the card safely after the check.
 
 ~~~powershell
-py -B $archive mount $bridgeState "$trialEvidence/interrupt-settings.json"
+py -B -X utf8 devices/kubo-note/tools/stage3_diagnostics.py $bridgeState --card
 # Set $testCard to the current Pala Note SD drive.
 py -B -X utf8 $capture verify "$trialEvidence/interrupt.jsonl" $testCard
 ~~~
+
+If the transcript is on the PC, pass `--transcript` with its path. The
+verifier still compares the CRC of the WAV on the card to the microphone CRC.
 
 The trace reports REC edge to playback shutdown, shutdown to first PCM,
 and REC edge to first PCM, all from the Note clock. Playback shutdown is
 measured in firmware after releasing audio I/O. Record the speaker and
 screen observations separately. Pass when the trace shows a single
-interrupted playback, valid microphone frame count and CRC, and the card
-transcript contains the complete test sentence including the first word.
+interrupted playback, valid microphone frame count and CRC, and the archived
+WAV contains the complete test sentence including the first word.
+
+### Physical REC interruption on diag4
+
+The operator held the lower button and asked for a description of the
+Danube. The paired development Bridge used local recognition and served
+a prepared Slovak answer. The operator heard the answer, pressed REC,
+spoke the test sentence, and reported that the recording screen never
+appeared.
+
+The USB trace captured one playback start at 2,125,895 ms and a cancelled
+playback end at 2,129,413 ms with no playback failure. The 3,518 ms interval
+is elapsed playback, since this path recorded no independent REC-edge
+timestamp. The only microphone count and CRC in the trace belong to the
+lower-button question. No new recorder PCM or archive event was observed.
+SD readback found the question WAV and no new archived recording from the
+interruption. The first-word check therefore failed at recording start.
+
+The streaming path uses REC to cancel playback. The answer browser waits
+for release of that REC press. In this run there was no handoff of the
+same hold to the recorder.
+
+Evidence is in the same build directory at
+`device-qualification-01/ask-interruption-02` with the suffix `fourth`.
+
+### REC handoff candidate on diag5
+
+The audio worker queues the original REC edge after releasing the codec.
+The recorder can acquire PCM while the foreground closes the network request.
+The host regression verified one request with the original edge after the
+speaker was muted and the codec released.
+
+The development Note `70041DD816A8` booted
+`2.0.0-stage3-trial2-diag5` to Home with paired USB and the 2 GB card.
+The complete flash readback matched the new image and the backed-up bytes
+outside the application.
+
+The physical retest passed on 29 November 2026. One upper REC hold stopped
+the audible answer after 32 ms and started microphone capture after 68 ms,
+both measured from the original button edge. Playback did not restart.
+The operator observed the new recording.
+
+Card readback verified all 84,736 mono PCM frames of note `1073808467`
+against the microphone CRC32 `056a0bbe`. Local Dictation transcribed the
+full sentence “Modrý bicykel stojí pri bráne.”, including the first word.
+The trace and WAV verification report are in
+`pala-stage3-rec-interrupt-20261129/physical-retest-01` under the build directory.
+
+### Autonomous Ask Kubo interruption on diag6
+
+The development Note ran `2.0.0-stage3-trial2-diag6`. Flash readback matched
+the image and every backed-up byte outside the application.
+
+The Note injected both holds. It uploaded a real question WAV with 10,752
+microphone frames, received the fixture transcript and streamed the prepared
+spoken answer through the speaker. The first playback block triggered the
+REC schedule. Playback stopped 28 ms after the injected REC edge and the
+microphone delivered its first PCM block 64 ms after the same edge.
+
+The USB stream missed the first-PCM line. The collector now supports
+recovering that timestamp from the Note's retained measurement. For this
+run, readback matched the edge, archive ID, frame counts and CRC before the
+timestamp was added to the trace. SD verification matched all 31,488 PCM
+frames of archived note `1073809491` and microphone CRC32 `18a834f4`.
+
+This run exercised the button and audio handoff with a fixed transcript and
+answer. The spoken first-word measurement is recorded in the diag5 trial.
+After the run, the original Note settings were restored and Local Dictation's
+managed Bridge returned an authenticated HTTPS 200 on port 8443.
+
+Evidence is in `pala-stage3-dev-button-audio-20261129/autonomous-trial-01`
+under the build directory.
+
+### Next archive checks
+
+The diag6 pre-push run passed 436 Python tests, 36 Web Companion tests
+and the native host suite. On a synthetic card, the archive job yielded
+to REC, reopened the journal after an interrupted delete, and completed
+the planned month without deleting the newly recorded WAV.
+
+On the development Note, verify REC overlap with active month deletion
+on the disposable fixture. Separately, verify a recovery after power loss
+once the journal is durable and deletion is still in progress.
 
 The rest of the release matrix, including live Workspace views and
 provider checks, is in [Stage 3 PC acceptance](pala-note-stage3-pc-tests.md).

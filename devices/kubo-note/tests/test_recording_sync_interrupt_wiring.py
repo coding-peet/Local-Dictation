@@ -58,9 +58,9 @@ class RecordingSyncInterruptWiring(unittest.TestCase):
         self.assertNotIn("finishDrainedRecordingSync();", source)
 
     def test_common_record_entry_resumes_the_actual_schedule_only(self):
-        capture = between(MAIN, "void captureMemory() {", "void askBrain() {")
-        self.assertLess(capture.index("recordingSync.pauseForRecording()"), capture.index("saveHeldRecording()"))
-        self.assertIn("if (saveHeldRecording()) afterRecordingSyncPending = true;", capture)
+        capture = between(MAIN, "void captureMemory(uint32_t recEdge) {", "void captureMemory() {")
+        self.assertLess(capture.index("recordingSync.pauseForRecording()"), capture.index("saveHeldRecording(recEdge)"))
+        self.assertIn("if (saveHeldRecording(recEdge)) afterRecordingSyncPending = true;", capture)
         self.assertIn("if (recordingSync.resumeAfterRecording(palaSyncTiming(), lastActivityMs))", capture)
         self.assertNotIn("SyncTiming::Manual", capture)
         loop = MAIN.split("void loop() {", 1)[1]

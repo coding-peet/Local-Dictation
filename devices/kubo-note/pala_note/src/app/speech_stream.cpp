@@ -1,8 +1,10 @@
 #include "speech_stream.h"
 #include "pcm_resampler.h"
 #ifndef PALA_SPEECH_STREAM_HOST_TEST
+#include "record.h"
 #include "settings.h"
 #include "../../config.h"
+#include "note_button.h"
 #include "../../sounds.h"
 #include "esp_heap_caps.h"
 #endif
@@ -22,7 +24,7 @@ bool PalaSpeechStream::begin() {
     buffer = static_cast<uint8_t*>(heap_caps_malloc(capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   }
   if (!buffer) return false;
-  cancelArmed = digitalRead(BTN_REC) == HIGH;
+  cancelArmed = !noteButtonDown(BTN_REC);
   if (xTaskCreatePinnedToCore(worker, "speech-audio", 6144, this, 1, nullptr, 1) != pdPASS) {
     heap_caps_free(buffer); buffer = nullptr; return false;
   }
@@ -34,14 +36,30 @@ bool PalaSpeechStream::ready() const {
 }
 void PalaSpeechStream::start() { started.store(true, std::memory_order_release); }
 
-bool PalaSpeechStream::poll() {
-  if (digitalRead(BTN_REC) == HIGH) { cancelArmed = true; lowSince = 0; }
-  else if (cancelArmed) {
-    if (!lowSince) lowSince = millis();
-    else if (millis() - lowSince >= 20) { cancelled = true; aborting = true; return false; }
+bool PalaSpeechStream::pollButton(bool& armed, uint32_t& downSince) {
+  if (failed || cancelled) return false;
+  if (!noteButtonDown(BTN_REC)) {
+    armed = true;
+    downSince = 0;
+  } else if (armed) {
+    const uint32_t now = millis();
+    if (!downSince) downSince = now;
+    else if (now - downSince >= 20) {
+      uint32_t edge;
+      if (recordOnInterrupt && started && physicalRecordingPress(edge)) {
+        uint32_t empty = 0;
+        interruptedRecEdge.compare_exchange_strong(empty, edge);
+      }
+      cancelled = true;
+      aborting = true;
+      return false;
+    }
   }
-  return !failed && !cancelled;
+  return true;
 }
+
+bool PalaSpeechStream::poll() { return pollButton(cancelArmed, lowSince); }
+
 bool PalaSpeechStream::put(char byte) {
   if (!poll()) return false;
   const uint32_t waitStarted = millis();
@@ -75,18 +93,13 @@ void PalaSpeechStream::worker(void* context) {
   int16_t stereo[1024];
   PalaPcmResampler resampler;
   uint32_t outputBytes = 0, underruns = 0;
-  bool cancelArmed = digitalRead(BTN_REC) == HIGH;
+  bool cancelArmed = !noteButtonDown(BTN_REC);
   uint32_t lowSince = 0;
   while (!stream.started && !stream.ended && !stream.aborting) vTaskDelay(pdMS_TO_TICKS(5));
   if (!stream.aborting) {
     audio_playback_set_vol(palaPlaybackVolume());
     vTaskDelay(pdMS_TO_TICKS(25));
-    while (!stream.aborting) {
-      if (digitalRead(BTN_REC) == HIGH) { cancelArmed = true; lowSince = 0; }
-      else if (cancelArmed) {
-        if (!lowSince) lowSince = millis();
-        else if (millis() - lowSince >= 20) { stream.cancelled = true; stream.aborting = true; break; }
-      }
+    while (!stream.aborting && stream.pollButton(cancelArmed, lowSince)) {
       const uint32_t position = stream.read.load(std::memory_order_relaxed);
       const uint32_t available = pcmStreamAvailable(stream.written.load(std::memory_order_acquire), position);
       if (available < sizeof(mono) && !stream.ended) {
@@ -107,20 +120,29 @@ void PalaSpeechStream::worker(void* context) {
 #if PALA_STAGE3_TRIAL
       if (output && !outputBytes) Serial.printf("[S3] speech-start at=%lu\n", (unsigned long)millis());
 #endif
+#if PALA_STAGE3_DIAGNOSTICS
+      if (output && !outputBytes && stream.recordOnInterrupt) noteDiagnosticSpeechStarted();
+#endif
       outputBytes += output;
     }
     if (!stream.aborting && outputBytes) {
       memset(stereo, 0, sizeof(stereo));
-      for (int i = 0; i < 3; ++i)
+      for (int i = 0; i < 3 && stream.pollButton(cancelArmed, lowSince); ++i)
         if (audio_playback_write(stereo, sizeof(stereo)) != 0) stream.failed = true;
     }
     audio_playback_set_vol(0);
     audio_idle_suspend();
-#if PALA_STAGE3_TRIAL
-    if (outputBytes) Serial.printf("[S3] speech-end at=%lu cancelled=%u failed=%u\n",
-                                  (unsigned long)millis(), unsigned(stream.cancelled.load()), unsigned(stream.failed.load()));
-#endif
   }
+#if PALA_STAGE3_TRIAL
+  const uint32_t endedAt = millis();
+#endif
+  // Once playback releases the codec, the recorder can acquire PCM even if
+  // the foreground is still closing the HTTP connection or the Wi-Fi radio.
+  if (const uint32_t edge = stream.recPressEdge()) queuePriorityRecording(edge);
+#if PALA_STAGE3_TRIAL
+  if (outputBytes) Serial.printf("[S3] speech-end at=%lu cancelled=%u failed=%u\n",
+                                (unsigned long)endedAt, unsigned(stream.cancelled.load()), unsigned(stream.failed.load()));
+#endif
   Serial.printf("[Audio] stream output=%lu bytes rebuffer=%lu cancelled=%d failed=%d\n",
     (unsigned long)outputBytes, (unsigned long)underruns, stream.cancelled.load(), stream.failed.load());
   stream.done.store(true, std::memory_order_release);

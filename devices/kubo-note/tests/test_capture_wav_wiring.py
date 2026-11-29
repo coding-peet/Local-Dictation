@@ -13,7 +13,8 @@ class InterruptedCaptureWiring(unittest.TestCase):
         self.assertIn("epoch = captureEpochAtRec(edge);", select)
         self.assertIn("epoch = captures[i].epoch;", select)
         self.assertIn("captureEpochAtRec(edge)", main)
-        self.assertIn("const uint32_t edge = recordingEdgeForSave(recordingPressTime());", main)
+        self.assertIn("const uint32_t edge = recordingEdgeForSave(recEdge);", main)
+        self.assertIn("captureMemory(recordingPressTime());", main)
         isr = main.split("void ARDUINO_ISR_ATTR latchButtonEdge(", 1)[1].split("void ARDUINO_ISR_ATTR latchUpperEdge", 1)[0]
         self.assertIn("if (down) {\n      button.lastDownAt = now;", isr)
         self.assertIn("button.releasedDownAt = button.lastDownAt;", isr)

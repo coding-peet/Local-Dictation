@@ -36,8 +36,30 @@ void checkButtonPlayback() {
   assert(!sequence.start("unknown", 0));
 }
 
+void checkAskRecPlayback() {
+  stage3_diagnostics::AskRecPlayback sequence(1000);
+  assert(sequence.next(1199, false) == -1);
+  assert(sequence.next(1200, false) == 2);
+  assert(sequence.next(2199, false) == -1);
+  assert(sequence.next(2200, false) == 0);
+  assert(sequence.next(9000, false) == -1);
+  assert(sequence.next(9001, true) == -1);
+  assert(sequence.next(9500, true) == -1);
+  assert(sequence.next(9501, true) == 1);
+  assert(sequence.next(11500, true) == -1);
+  assert(sequence.next(11501, true) == 0);
+  assert(!sequence.active());
+
+  stage3_diagnostics::AskRecPlayback timedOut(1000);
+  assert(timedOut.next(1200, false) == 2);
+  assert(timedOut.next(2200, false) == 0);
+  assert(timedOut.next(122200, false) == -1);
+  assert(!timedOut.active());
+}
+
 int main() {
   checkButtonPlayback();
+  checkAskRecPlayback();
   stage3_diagnostics::Trace<3> trace;
   trace.push(0xfffffff0u, "upper-down", 0);
   trace.push(24, "upper-up", 0);

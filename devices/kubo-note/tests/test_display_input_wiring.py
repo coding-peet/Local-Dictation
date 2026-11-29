@@ -55,6 +55,6 @@ class DisplayInputWiring(unittest.TestCase):
         self.assertLess(after_radio.index("sleepInputPending()"), after_radio.index("audio_prepare_sleep()"))
 
     def test_archival_trace_follows_publication(self):
-        save = self.source.split("bool saveHeldRecording() {", 1)[1].split("void captureMemory() {", 1)[0]
+        save = self.source.split("bool saveHeldRecording(uint32_t recEdge) {", 1)[1].split("void captureMemory(uint32_t recEdge) {", 1)[0]
         self.assertLess(save.index("saveTag(lastRecNum"), save.index("stage2::captureArchived("))
         self.assertIn("lastRecNum > 0", save)

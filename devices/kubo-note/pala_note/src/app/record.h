@@ -3,7 +3,7 @@
 
 bool record(const String& capturedUtc, uint32_t edge);
 bool recordQuestion(const char* path, int holdPin);
-bool playWavFile(const char* path);
+bool playWavFile(const char* path, uint32_t* interruptedRecEdge = nullptr);
 
 
 // Active only in foreground operations which may block Home's REC handling.
@@ -27,6 +27,7 @@ void initializeRecordingPriority();
 void completeRecordingStorageInit(bool storageReady);
 void yieldToPriorityMicrophone();
 void latchPriorityRecording(uint32_t edge);
+void queuePriorityRecording(uint32_t edge);
 bool pendingPriorityRecording();
 #if PALA_USB_CARD_SERVICE
 bool claimRecorderForUsbStorage();

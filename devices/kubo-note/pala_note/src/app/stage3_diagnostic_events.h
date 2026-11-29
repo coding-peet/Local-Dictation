@@ -91,4 +91,48 @@ class ButtonPlayback {
   uint32_t due_ = 0;
 };
 
+// Run independently of the foreground Ask Kubo call. REC is timed from the
+// audio worker's first output, so a slow network cannot move it before speech.
+class AskRecPlayback {
+ public:
+  explicit AskRecPlayback(uint32_t now) : due_(now + 200) {}
+  bool active() const { return step_ != Step::Done; }
+
+  int next(uint32_t now, bool speechStarted) {
+    if (step_ == Step::WaitForSpeech && speechStarted) {
+      step_ = Step::RecDown;
+      due_ = now + 500;
+    }
+    if (static_cast<int32_t>(now - due_) < 0) return -1;
+    switch (step_) {
+      case Step::QuestionDown:
+        step_ = Step::QuestionUp;
+        due_ = now + 1000;
+        return 2;
+      case Step::QuestionUp:
+        step_ = Step::WaitForSpeech;
+        due_ = now + 120000;
+        return 0;
+      case Step::RecDown:
+        step_ = Step::RecUp;
+        due_ = now + 2000;
+        return 1;
+      case Step::RecUp:
+        step_ = Step::Done;
+        return 0;
+      case Step::WaitForSpeech:
+        step_ = Step::Done;
+        return -1;
+      case Step::Done:
+        return -1;
+    }
+    return -1;
+  }
+
+ private:
+  enum class Step { QuestionDown, QuestionUp, WaitForSpeech, RecDown, RecUp, Done };
+  Step step_ = Step::QuestionDown;
+  uint32_t due_;
+};
+
 }  // namespace stage3_diagnostics

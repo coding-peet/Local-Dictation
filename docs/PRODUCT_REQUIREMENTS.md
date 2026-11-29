@@ -1128,6 +1128,10 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   Show a small previous-save indicator during the new recording and clear it
   when the preceding save completes. Keep ordinary success feedback from
   interrupting the next recording.
+- During an Ask Kubo spoken answer, one REC press stops playback and starts a
+  normal recording with that same press. Start the microphone as soon as
+  playback releases the codec. Keep the regular release-to-save and hold-to-lock
+  controls. Verify that the saved WAV contains the first word spoken after REC.
 - Keep time-sensitive peripherals independent of slow consumers. Interrupts
   capture edges, count overruns and wake tasks. Use DMA for sample streams
   and bounded worker queues for blocking peripheral I/O. Size buffers from

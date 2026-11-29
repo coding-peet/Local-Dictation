@@ -40,6 +40,7 @@ extern "C" {
 #include "src/app/notes.h"
 #include "src/app/monthly_recordings.h"
 #include "src/app/note_config.h"
+#include "src/app/note_button.h"
 #include "src/app/note_peers.h"
 #include "src/app/record.h"
 #include "src/app/restart_maintenance.h"
@@ -142,7 +143,10 @@ bool afterRecordingSyncPending = false;
 stage3_diagnostics::Trace<96> diagnosticEvents;
 const char* diagnosticScreen = "boot";
 stage3_diagnostics::ButtonPlayback diagnosticPlayback;
-volatile uint8_t diagnosticButtonLevels = 0;
+std::atomic<uint8_t> diagnosticButtonLevels{0};
+std::atomic<bool> diagnosticAskRecActive{false};
+std::atomic<bool> diagnosticAskRecCancel{false};
+std::atomic<bool> diagnosticAskRecSpeech{false};
 void pollDiagnosticInput();
 
 void traceDiagnostic(const char* name, uint32_t detail = 0);
@@ -514,7 +518,7 @@ void consumeButtonEdge(const BufferedButtonEdge& next) {
 
 bool liveButtonHold(const ButtonInput& button, int pin) {
   // Do not execute a historical hold if a later release is already queued.
-  return digitalRead(pin) == LOW && button.read == button.write &&
+  return buttonDown(pin) && button.read == button.write &&
          button.rawDown && button.stableDown && !button.overflow;
 }
 
@@ -1128,14 +1132,14 @@ void redrawCompanionHome(bool adjustingVolume) {
 // An error on A must remain visible after an immediately following take B.
 bool previousRecordingFailed = false;
 
-bool saveHeldRecording() {
+bool saveHeldRecording(uint32_t recEdge) {
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnosticScreen("rec");
 #endif
   // A still-pending modal must be presented again after REC or a storage error.
   redrawRestartPrompt = true;
   pairingView = PairingView::None;
-  const uint32_t edge = recordingEdgeForSave(recordingPressTime());
+  const uint32_t edge = recordingEdgeForSave(recEdge);
   if (!pendingPriorityRecording() && recordingSpaceLow()) refreshRecordingSpace();
   if (!pendingPriorityRecording() && recordingSpaceLow()) {
     showError("STORAGE FULL");
@@ -1214,22 +1218,26 @@ bool saveHeldRecording() {
   return saved;
 }
 
-void captureMemory() {
+void captureMemory(uint32_t recEdge) {
   portENTER_CRITICAL(&recordingButtonLock);
-  const bool stopEdge = haveHandsFreeStop && upperButton.lastDownAt==handsFreeUpperStop;
+  const bool stopEdge = haveHandsFreeStop && recEdge == handsFreeUpperStop;
   portEXIT_CRITICAL(&recordingButtonLock);
-  if (!pendingPriorityRecording() && (stopEdge || recordingEdgeHandled(recordingPressTime()))) return;
+  if (!pendingPriorityRecording() && (stopEdge || recordingEdgeHandled(recEdge))) return;
   recordingSync.pauseForRecording();
   backlogRequested = false;
   backlogSyncActive = false;
   backlogSyncTotal = 0;
   do {
-    if (saveHeldRecording()) afterRecordingSyncPending = true;
+    if (saveHeldRecording(recEdge)) afterRecordingSyncPending = true;
   } while (pendingPriorityRecording());
   // An existing request resumes even if attempting the new recording failed.
   // A new AfterRecording event waits for Home to finish classifying gestures.
   if (recordingSync.resumeAfterRecording(palaSyncTiming(), lastActivityMs))
     requestBacklogSync();
+}
+
+void captureMemory() {
+  captureMemory(recordingPressTime());
 }
 
 void askBrain() {
@@ -1341,7 +1349,14 @@ void askBrain() {
   Serial.printf("[Ask] %s\n[Answer] %s\n", question.c_str(), answer.c_str());
 #endif
   showAskProgress("BUILDING", "VOICE");
-  const bool speechReady = playBrainSpeech(answer, kAnswerPath, static_cast<int>(sources.size()));
+  uint32_t interruptedRecEdge = 0;
+  const bool speechReady = playBrainSpeech(answer, kAnswerPath, static_cast<int>(sources.size()),
+                                         true, &interruptedRecEdge);
+  if (interruptedRecEdge) {
+    clearLatchedPresses();
+    captureMemory(interruptedRecEdge);
+    return;
+  }
   if (!speechReady) {
     stopWifi();
     showError("VOICE FAILED");
@@ -2469,6 +2484,32 @@ bool pollPairingOverlay() {
 }
 
 #if PALA_STAGE3_DIAGNOSTICS
+void applyDiagnosticButtons(uint8_t level) {
+  // The task and the foreground are pinned to the core owning the GPIO ISR.
+  noInterrupts();
+  diagnosticButtonLevels.store(level, std::memory_order_relaxed);
+  latchUpperEdge();
+  latchLowerEdge();
+  interrupts();
+}
+
+void runDiagnosticAskRec(void*) {
+  stage3_diagnostics::AskRecPlayback sequence(millis());
+  while (sequence.active() && !diagnosticAskRecCancel.load() &&
+         digitalRead(BTN_REC) == HIGH && digitalRead(BTN_PWR) == HIGH) {
+    const uint32_t now = millis();
+    const int level = sequence.next(now, diagnosticAskRecSpeech.load());
+    if (level >= 0) {
+      applyDiagnosticButtons(static_cast<uint8_t>(level));
+      Serial.printf("[S3] dev-button at=%lu level=%d\n", (unsigned long)now, level);
+    }
+    vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
+  }
+  if (diagnosticButtonLevels.load()) applyDiagnosticButtons(0);
+  diagnosticAskRecActive.store(false);
+  vTaskDelete(nullptr);
+}
+
 void pollDiagnosticInput() {
   if (!diagnosticPlayback.active()) return;
   const bool physical = digitalRead(BTN_REC) == LOW || digitalRead(BTN_PWR) == LOW;
@@ -2483,15 +2524,19 @@ void pollDiagnosticInput() {
     if (level < 0) return;
   }
   traceDiagnostic("simulated-level", static_cast<uint32_t>(level));
-  noInterrupts();
-  diagnosticButtonLevels = static_cast<uint8_t>(level);
-  latchUpperEdge();
-  latchLowerEdge();
-  interrupts();
+  applyDiagnosticButtons(static_cast<uint8_t>(level));
 }
 #endif
 
 }  // namespace
+
+#if PALA_STAGE3_DIAGNOSTICS
+bool noteButtonDown(int pin) { return buttonDown(pin); }
+
+void noteDiagnosticSpeechStarted() {
+  if (diagnosticAskRecActive.load()) diagnosticAskRecSpeech.store(true);
+}
+#endif
 
 void finishDrainedRecordingSync() {
   if (!recordingSync.running() || !noteCatalogReady() || !syncQueueReady() ||
@@ -2538,7 +2583,7 @@ bool physicalRecordingPress(uint32_t& edgeMs) {
   edgeMs = upperButton.rawAt;
   const bool single = (!haveHandsFreeStop || edgeMs!=handsFreeUpperStop) && upperButton.rawDown && !lowerButton.rawDown && !recordingChordBlocked && !promptOwnsHold;
   portEXIT_CRITICAL(&recordingButtonLock);
-  return single && digitalRead(BTN_REC) == LOW && digitalRead(BTN_PWR) == HIGH;
+  return single && buttonDown(BTN_REC) && !buttonDown(BTN_PWR);
 }
 
 bool physicalRecordingHold(uint32_t& edgeMs) {
@@ -2613,15 +2658,10 @@ void pollUsbStorageRestart() {
 
 #if PALA_STAGE3_DIAGNOSTICS
 bool disableStage3Diagnostics() {
+  diagnosticAskRecCancel.store(true);
   diagnosticPlayback.cancel();
   diagnosticEvents.clear();
-  if (diagnosticButtonLevels) {
-    noInterrupts();
-    diagnosticButtonLevels = 0;
-    latchUpperEdge();
-    latchLowerEdge();
-    interrupts();
-  }
+  if (diagnosticButtonLevels.load()) applyDiagnosticButtons(0);
   cancelUsbStorageRestart();
   return setNextUsbStorageBoot(false);
 }
@@ -2630,7 +2670,19 @@ bool stage3DiagnosticInput(const String& scenario) {
   if (!palaDeveloperModeEnabled() || state != STATE_IDLE || !bothButtonsUp() || pendingPriorityRecording() ||
       buttonInputPending(upperButton) || buttonInputPending(lowerButton) ||
       pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
-  if (!diagnosticPlayback.start({scenario.c_str(), scenario.length()}, millis())) return false;
+  if (diagnosticAskRecActive.load() || diagnosticPlayback.active()) return false;
+  if (scenario == "ask-rec") {
+    diagnosticAskRecCancel.store(false);
+    diagnosticAskRecSpeech.store(false);
+    diagnosticAskRecActive.store(true);
+    if (xTaskCreatePinnedToCore(runDiagnosticAskRec, "dev-ask-rec", 4096, nullptr,
+                                2, nullptr, xPortGetCoreID()) != pdPASS) {
+      diagnosticAskRecActive.store(false);
+      return false;
+    }
+  } else if (!diagnosticPlayback.start({scenario.c_str(), scenario.length()}, millis())) {
+    return false;
+  }
   resetActivity();
   traceDiagnostic("simulated-armed");
   return true;

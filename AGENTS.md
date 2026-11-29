@@ -106,5 +106,14 @@ py -B -m unittest discover -s server -p 'test_*.py' -v
 These are unit tests, not proof of live microphone latency, native insertion,
 or quality in a particular application. Keep those claims separate.
 
+Run Kubo Note button sequencing and operation interruption regressions
+autonomously. Use the native host tests and the diagnostic firmware's
+supported input sequences on the paired development Note. Use trace events
+to time injected input and verify the resulting state.
+
+Ask for a physical button press or a live spoken sample only when it supplies
+evidence the test actually requires. Document any unsupported diagnostic
+scenario and the evidence still needed on the Note.
+
 Write readable engineering documentation with headings, short paragraphs,
 and separate command blocks. Explain what setup commands change.

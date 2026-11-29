@@ -1,6 +1,7 @@
 #include "Arduino.h"
 #include "owner_trace.h"
 #include "../../config.h"
+#include "note_button.h"
 #include "../../globals.h"
 #include "../../types.h"
 #include "monthly_recordings.h"
@@ -102,7 +103,7 @@ void startSlot(int i, int holdPin, bool markers, uint32_t edge, bool inbox) {
   slot.buffer->reset();
   slot.holdPin = holdPin;
   slot.markers = markers;
-  slot.markerReady = digitalRead(BTN_PWR) == HIGH;
+  slot.markerReady = !noteButtonDown(BTN_PWR);
   slot.edge = edge;
   slot.epoch = markers ? captureEpochAtRec(edge) : 0;
   slot.stop.store(false);
@@ -167,8 +168,8 @@ void microphoneProducer(void*) {
         result = CaptureResult::Cancelled;
         break;
       }
-      const bool upper = digitalRead(holdPin) == LOW;
-      const bool lower = markers && digitalRead(BTN_PWR) == LOW;
+      const bool upper = noteButtonDown(holdPin);
+      const bool lower = markers && noteButtonDown(BTN_PWR);
       const uint32_t elapsed = uint32_t(uint64_t(blocks) * pcmFrames * 1000 / SAMPLE_RATE);
       const auto input = latch.update(elapsed,upper,lower);
       const bool handsFree = PALA_STAGE3 && markers;
@@ -971,7 +972,11 @@ bool RecordingSaveWindow::closeIfNoFollowup() {
 }
 
 void latchPriorityRecording(uint32_t edge) {
-  if (!windowDepth || !spoolWriterTask) return;
+  if (windowDepth) queuePriorityRecording(edge);
+}
+
+void queuePriorityRecording(uint32_t edge) {
+  if (!spoolWriterTask) return;
   RegistryLock lock;
   edge = takeRegistry.oldest(edge);
   if (takeRegistry.mayAttach(edge) && gate.request()) {
@@ -1094,7 +1099,7 @@ bool recordQuestion(const char* path, int holdPin) {
   });
 }
 
-bool playWavFile(const char* path) {
+bool playWavFile(const char* path, uint32_t* interruptedRecEdge) {
   File f = SD_MMC.open(path);
   if (!f) return false;
   if (f.size() <= 44) { f.close(); return false; }
@@ -1164,7 +1169,7 @@ bool playWavFile(const char* path) {
   uint32_t remaining = dataBytes;
   uint32_t playedBytes = 0;
   bool playbackOk = true;
-  bool cancelArmed = digitalRead(BTN_REC) == HIGH;
+  bool cancelArmed = !noteButtonDown(BTN_REC);
   PalaPcmResampler resampler;
   while (remaining > 0 && !stopPlayback) {
     int readBytes = f.read(monoBuf, min<uint32_t>(monoBytes, remaining));
@@ -1185,13 +1190,19 @@ bool playWavFile(const char* path) {
         playbackOk = false;
         break;
       }
+#if PALA_STAGE3_DIAGNOSTICS
+      if (!playedBytes && interruptedRecEdge) noteDiagnosticSpeechStarted();
+#endif
       playedBytes += outputBytes;
     }
 
-    if (digitalRead(BTN_REC) == HIGH) cancelArmed = true;
+    if (!noteButtonDown(BTN_REC)) cancelArmed = true;
     else if (cancelArmed) {
       delay(20);
-      if (digitalRead(BTN_REC) == LOW) {
+      if (noteButtonDown(BTN_REC)) {
+        uint32_t edge;
+        if (playedBytes && interruptedRecEdge && physicalRecordingPress(edge))
+          *interruptedRecEdge = edge;
         stopPlayback = true;
       }
     }

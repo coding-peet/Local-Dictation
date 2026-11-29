@@ -1471,10 +1471,12 @@ static String speechFriendlyTimes(const String& source) {
   return output;
 }
 
-bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCount, bool fast) {
+bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCount,
+                     bool fast, uint32_t* interruptedRecEdge) {
+  if (interruptedRecEdge) *interruptedRecEdge = 0;
   const uint32_t startedAt = millis();
   for (int attempt = 0; attempt < 2; ++attempt) {
-  PalaSpeechStream stream;
+  PalaSpeechStream stream(interruptedRecEdge != nullptr);
   bool shown = false, complete = false;
   int responseStatus = 0;
   if ((PALA_MAC_BRIDGE || palaHasOpenAiKey()) && WiFi.status() == WL_CONNECTED && stream.begin()) {
@@ -1539,6 +1541,7 @@ bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCou
     if (!retry) stopWifi();
     if (complete && !shown) { showAskSpeaking(text, sourceCount); shown = true; audioPlaying = true; }
     const bool success = stream.finish(complete);
+    if (interruptedRecEdge) *interruptedRecEdge = stream.recPressEdge();
     audioPlaying = false; palaSoundSetEnabled(true);
     if (stream.wasCancelled() && !shown) showAskSpeaking(text, sourceCount);
     performanceStats.speechMs = millis() - startedAt;
@@ -1556,7 +1559,7 @@ bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCou
   if (!synthesizeBrainSpeech(text, fallbackPath, fast)) return false;
   showAskSpeaking(text, sourceCount);
   stopWifi();
-  return playWavFile(fallbackPath);
+  return playWavFile(fallbackPath, interruptedRecEdge);
   }
   return false;
 }
