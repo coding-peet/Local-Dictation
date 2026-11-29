@@ -160,6 +160,7 @@ struct BacklogScreen {
   int completed = 0;
   int total = 0;
   bool authenticated = false;
+  bool manualConnecting = false;
 } backlogScreen;
 #if PALA_BRIDGE_DISCOVERY
 bool usbDataConnected = false;
@@ -705,23 +706,30 @@ bool awaitingNextWifiSync(int note) {
 }
 #endif
 
+void serviceConnectingLinks();
+void showManualSyncConnecting(int total);
+
 void beginRecordingSync(SyncTiming event) {
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnostic("sync-request", static_cast<uint32_t>(event));
 #endif
-  if (PALA_RECORDER_FIRST && event == SyncTiming::Manual && !waitingManualSync) requestManualHomeRefresh();
+  const bool manualHome = PALA_RECORDER_FIRST && event == SyncTiming::Manual;
+  if (manualHome && !waitingManualSync) requestManualHomeRefresh();
   if (!recordingSync.begin(palaSyncTiming(), event, lastActivityMs)) return;
 #if PALA_STAGE3
   wifiHandoffs.clear();
 #endif
   const auto queue = syncQueueCounts();
-  if (!noteCatalogReady() || !syncQueueReady() || queue.audio || queue.organization) {
+  const bool queueReady = noteCatalogReady() && syncQueueReady();
+  if (!queueReady || queue.audio || queue.organization) {
     requestBacklogSync();
-    if (event == SyncTiming::Manual && (!noteCatalogReady() || !syncQueueReady())) {
+    if (event == SyncTiming::Manual && !queueReady) {
       waitingManualSync = true;
-      showBacklogProcessing(0, 0, "CHECKING STORAGE");
+      RecordingWindow microphone;
+      showBacklogProcessing(0, 0, "CHECKING STORAGE", BacklogLink::Deferred, serviceConnectingLinks);
     }
   } else recordingSync.finish();
+  if (manualHome && queueReady) showManualSyncConnecting(queue.audio + queue.organization);
 }
 
 void pollUsbBacklog() {
@@ -767,8 +775,9 @@ void serviceConnectingLinks() {
 
 bool preferUsbForBacklog() {
 #if PALA_BRIDGE_DISCOVERY
+  const uint32_t usbGraceMs = backlogScreen.manualConnecting ? 6500 : 3500;
   return backlogLink(usbSyncActive(), usbDataConnected,
-                     backlogRequested && millis() - backlogRequestedAt < 3500,
+                     backlogRequested && millis() - backlogRequestedAt < usbGraceMs,
                      WifiBacklog::Unchecked) == BacklogLink::Usb;
 #else
   return false;
@@ -785,12 +794,20 @@ void showBacklogLink(BacklogLink link, int completed, int total, bool authentica
                         link, serviceConnectingLinks);
 }
 
+void showManualSyncConnecting(int total) {
+  showBacklogLink(BacklogLink::Deferred, 0, total);
+  backlogScreen.manualConnecting = true;
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("panel-sync-connecting", note_display::lastPresentationVisibleAt());
+#endif
+}
+
 void renderReadyHome() {
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnosticScreen("home");
 #endif
   owner_trace::WorkScope ownerWork(owner_trace::Work::Home);
-  backlogScreen.link = BacklogLink::Deferred;
+  backlogScreen = {};
   const BatteryReading battery = readBattery();
   // The home screen only exposes recordings that are not transcribed yet.
   // Rebuilding structure/vector indexes is silent maintenance: the transcript
@@ -1778,7 +1795,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     if (!usbQueueChecked) {
       usbQueueChecked = true;
       const int total = pendingTranscriptionCount();
-      if (total > 0) showBacklogLink(BacklogLink::Usb, 0, total);
+      if (total > 0 && !backlogScreen.manualConnecting) showBacklogLink(BacklogLink::Usb, 0, total);
     }
     return;
   }
@@ -2806,9 +2823,13 @@ void loop() {
   }
   if (usbSyncActive()) {
     stopBluetoothSync();
-    if (backlogScreen.link != BacklogLink::Deferred &&
-        (backlogScreen.link != BacklogLink::Usb || !backlogScreen.authenticated)) {
+    if ((backlogScreen.manualConnecting && usbSyncWorking()) ||
+        (backlogScreen.link != BacklogLink::Deferred &&
+         (backlogScreen.link != BacklogLink::Usb || !backlogScreen.authenticated))) {
       showBacklogLink(BacklogLink::Usb, backlogScreen.completed, backlogScreen.total, true);
+#if PALA_STAGE3_DIAGNOSTICS
+      traceDiagnostic("panel-syncing", note_display::lastPresentationVisibleAt());
+#endif
     }
     if (idleInputArmed && (digitalRead(BTN_PWR) == LOW ||
         (bothButtonsUp() && upperButton.pressLatched))) cancelUsbSync();
@@ -2929,7 +2950,7 @@ void loop() {
       waitingManualSync = false;
       if (!recordingSync.running()) {
         backlogRequested = false;
-        renderReadyHome();
+        if (!backlogScreen.manualConnecting) renderReadyHome();
       }
     } else if ((!catalogWasReady && noteCatalogReady()) || (!queueWasReady && syncQueueReady())) {
       if (!backlogRequested && !upperButton.pressLatched && bothButtonsUp()) renderReadyHome();
@@ -2971,13 +2992,18 @@ void loop() {
     if (idleInputArmed && millis() - lastActivityMs >= sleep.homeMs) {
       beginRecordingSync(SyncTiming::BeforeSleep);
     }
-    if (!bluetoothOpen && pollManualHomeRefresh(sleep.homeMs)) {
+    // Deliver queued recordings before probing separately for Home metadata.
+    if (!bluetoothOpen && !backlogRequested && !backlogSyncActive && pollManualHomeRefresh(sleep.homeMs)) {
       if (pendingPriorityRecording()) return;
       delay(8);
       return;
     }
     if (!bluetoothOpen) handleBackgroundBrain(sleep);
     if (pendingPriorityRecording()) return;
+    if (backlogScreen.manualConnecting && !manualHomeRefreshRequest() &&
+        !backlogRequested && !backlogSyncActive && !usbSyncActive() && !bluetoothOpen) {
+      renderReadyHome();
+    }
     // A panel refresh or Wi-Fi probe can service a newly authenticated USB session.
     if (usbSyncActive() || bluetoothSyncActive() || bluetoothOpen ||
         backlogScreen.link == BacklogLink::Bluetooth) {

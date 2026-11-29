@@ -30,6 +30,14 @@ class RecorderFirstWiring(unittest.TestCase):
         watch = bridge.split("def watch_paired(", 1)[1].split("def _open_link(", 1)[0]
         self.assertLess(watch.index("refresh_attachment(key[0], token)"), watch.index("if not is_ready()"))
 
+    def test_manual_sync_displays_connection_before_polling_and_drains_before_home_metadata(self):
+        firmware = FIRMWARE.read_text(encoding="utf-8")
+        begin = firmware.split("void beginRecordingSync(SyncTiming event) {", 1)[1].split("void pollUsbBacklog()", 1)[0]
+        self.assertIn("showManualSyncConnecting", begin)
+        loop = firmware.split("void loop() {", 1)[1]
+        self.assertIn("!backlogRequested && !backlogSyncActive && pollManualHomeRefresh(sleep.homeMs)", loop)
+        self.assertIn("backlogScreen.manualConnecting && usbSyncWorking()", loop)
+
     def test_usb_idle_poll_stays_armed_for_later_manual_sync(self):
         source = (APP / "usb_sync.cpp").read_text(encoding="utf-8")
         work = source.split('if (command == "WORK-NEXT")', 1)[1].split("SyncQueueEntry selected;", 1)[0]

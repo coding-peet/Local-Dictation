@@ -10,7 +10,7 @@ import time
 import stage2_bench as bench
 
 
-BUILD = "2.0.0-stage3-trial2-diag3"
+BUILD = "2.0.0-stage3-trial2-diag4"
 EVENT = re.compile(rb"\[S3DBG\] ([0-9]{1,10}) ([a-z-]{2,32}) ([0-9]{1,10})\r?\n")
 COUNTERS = (
     "ms", "state", "panel", "usb", "usbAuth", "bleAuth", "wifiMode", "wifiStatus",

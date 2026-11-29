@@ -63,6 +63,50 @@ All 430 Python tests, 36 browser tests and the native host suite passed.
 For the live collector and SD dump commands, see
 [Stage 3 diagnostic firmware](../../devices/kubo-note/README.md#stage-3-diagnostic-firmware).
 
+## Diagnostic profile diag4, 29 November 2026
+
+The dev Note ran `2.0.0-stage3-trial2-diag4` with its original 2 GB FAT32 card.
+A complete 8 MiB backup and full flash readback verified the application
+and identical bytes outside it.
+
+Application SHA-256
+
+    3a16fcba9ab10eb949471efc5fb0084b8c9ac4326c17810d2ee7a2c2b1e27c53
+
+The earlier diag3 physical test accepted the upper triple tap 21 ms after
+the last release. With the PC USB Bridge stopped, the firmware first
+requested the Wi-Fi sync screen 25,789 ms after accepting the gesture.
+A separate diag3 run using simulated input and a paired USB session
+received the first verified audio block after 186 ms.
+
+Diag4 shows Connecting when it accepts manual sync. Queued recording work
+gets the first transport attempt before the separate Home metadata refresh.
+The firmware continues serving the transport while the panel refreshes.
+
+The diag4 tests used simulated button edges on the physical dev Note.
+Display and Wi-Fi timings are measured on the Note from accepted gesture.
+USB audio and handoff timings use the PC monotonic clock from receipt of
+that gesture event.
+
+| Event | Bridge stopped | Paired local USB Bridge |
+| --- | ---: | ---: |
+| Last release to gesture acceptance | 17 ms | 16 ms |
+| Panel acknowledged Connecting | 577 ms | 577 ms |
+| First Wi-Fi sync screen requested | 9,693 ms | |
+| First verified USB audio block | | 640 ms |
+| Panel acknowledged Syncing | | 2,480 ms |
+| Resumed handoff acknowledged | | 18,871 ms |
+
+The resumed test used the previously verified 9,600,044-byte first
+WAV part in the local Bridge cache. The remaining 816,684 bytes arrived
+over USB and matched the archived WAV exactly. Local Dictation transcribed
+the recording. USB readback from the Note matched the saved 275-byte UTF-8
+transcript byte for byte.
+
+The ESP32-S3 build, 431 Python tests, 36 Web Companion tests and native host
+suite passed. Local evidence is under the build directory
+`pala-stage3-manual-sync-20261129/device-qualification-01`.
+
 ## Prepare the bench
 
 - Use the dev Note with USB identity `70041DD816A8` and the existing paired
