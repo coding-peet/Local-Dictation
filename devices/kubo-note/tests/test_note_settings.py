@@ -220,6 +220,20 @@ class LoopbackSettingsTests(unittest.TestCase):
 
 
 class NoteSettingsTests(unittest.TestCase):
+    def test_developer_mode_round_trip_is_typed_and_usb_only(self):
+        from note_settings import note_request, note_response
+
+        for enabled in (False, True):
+            request = {"op": "developer.save", "enabled": enabled}
+            self.assertEqual(note_request(request), request)
+            reply = {"ok": True, "device": {"name": "Kubo", "language": "sk", "developerMode": enabled}}
+            self.assertIs(note_response(reply, "USB")["device"]["developerMode"], enabled)
+            for transport in ("BLE", "Wi-Fi"):
+                self.assertNotIn("developerMode", note_response(reply, transport)["device"])
+        for unknown in (0, 1, "false", None):
+            with self.assertRaises(SettingsError):
+                note_request({"op": "developer.save", "enabled": unknown})
+
     def test_note_settings_keep_optional_codex_window_selection(self):
         from note_settings import note_request, note_response
 

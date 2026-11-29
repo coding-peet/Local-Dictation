@@ -1,0 +1,94 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+namespace stage3_diagnostics {
+
+struct Event {
+  uint32_t at;
+  const char* name;
+  uint32_t detail;
+};
+
+template<std::size_t Capacity>
+class Trace {
+  static_assert(Capacity > 0);
+
+ public:
+  void push(uint32_t at, const char* name, uint32_t detail) {
+    events_[next_] = {at, name, detail};
+    next_ = (next_ + 1) % Capacity;
+    if (count_ < Capacity) ++count_;
+  }
+
+  void clear() { next_ = count_ = 0; }
+
+  template<class Visitor>
+  void visit(Visitor visitEvent) const {
+    const std::size_t first = (next_ + Capacity - count_) % Capacity;
+    for (std::size_t i = 0; i < count_; ++i) visitEvent(events_[(first + i) % Capacity]);
+  }
+
+ private:
+  std::array<Event, Capacity> events_{};
+  std::size_t next_ = 0;
+  std::size_t count_ = 0;
+};
+
+// Values are virtual input levels: upper=1, lower=2. Schedule each duration
+// from when the last level was applied, so a slow UI cannot compress taps.
+class ButtonPlayback {
+ public:
+  bool start(std::string_view name, uint32_t now) {
+    if (active()) return false;
+    if (name == "triple") {
+      steps_ = triple;
+      size_ = std::size(triple);
+    } else if (name == "companion") {
+      steps_ = companion;
+      size_ = std::size(companion);
+    } else if (name == "upper" || name == "lower") {
+      steps_ = name == "upper" ? upper : lower;
+      size_ = std::size(upper);
+    } else {
+      return false;
+    }
+    index_ = 0;
+    due_ = now + 200;
+    return true;
+  }
+
+  bool active() const { return index_ < size_; }
+  void cancel() { index_ = size_; }
+
+  int next(uint32_t now, bool inCompanion) {
+    if (!active() || static_cast<int32_t>(now - due_) < 0) return -1;
+    const Step step = steps_[index_++];
+    if (step.requiresCompanion && !inCompanion) {
+      cancel();
+      return -1;
+    }
+    due_ = now + step.durationMs;
+    return step.level;
+  }
+
+ private:
+  struct Step {
+    int level;
+    uint32_t durationMs;
+    bool requiresCompanion;
+  };
+  static constexpr Step upper[] = {{1, 70, false}, {0, 0, false}};
+  static constexpr Step lower[] = {{2, 70, false}, {0, 0, false}};
+  static constexpr Step triple[] = {{1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 0, false}};
+  static constexpr Step companion[] = {{3, 3600, false}, {0, 40000, false}, {3, 3600, true}, {0, 0, false}};
+  const Step* steps_ = nullptr;
+  std::size_t index_ = 0;
+  std::size_t size_ = 0;
+  uint32_t due_ = 0;
+};
+
+}  // namespace stage3_diagnostics

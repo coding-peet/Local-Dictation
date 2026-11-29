@@ -35,4 +35,5 @@ bool recordingRequestedDuringSync();
 
 void setupTransferServer();
 void maintainCompanionAgenda();
+void stopWifi();
 void stopTransferMode();

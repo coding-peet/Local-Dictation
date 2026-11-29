@@ -31,6 +31,38 @@ writes and physical use of the other transports remain open. All 69
 targeted Python tests for the MCP adapter, recorder delivery, USB and
 Google Tasks passed for this checkpoint.
 
+## Diagnostic profile diag3, 29 November 2026
+
+The dev Note ran `2.0.0-stage3-trial2-diag3` with its original 2 GB FAT32 card.
+Full flash readback verified the application and all bytes outside it.
+Application SHA-256:
+
+    891ded054464e9afb1b894f76bb69b119909bc40c6ae666b4c4170213e49151d
+
+Developer mode was off at first boot. The paired USB settings page saved
+and read back both states. With the mode off, the device rejected the
+diagnostic snapshot, simulated input, immediate USB card service and the
+request to enter card service at next boot. Enabling the mode persisted
+through the SD service reboot. Recording sync timing returned to BeforeSleep.
+
+- A simulated upper triple tap triggered manual sync 16 ms after the last
+  release. Physical button behavior still needed a separate live USB run
+  when this checkpoint was recorded.
+- Companion previously panicked during mDNS teardown. Diag3 uses the
+  active responder for Companion and stops it before removing the Wi-Fi
+  interface. With simulated button input, the panel acknowledged Connecting
+  after 3,607 ms and displayed the address after 5,682 ms. The device
+  returned to Home without a reset.
+- The archive listed a single link for the long take. The 10,416,684-byte
+  download matched all 5,208,320 microphone frames and PCM CRC32
+  `2ee233d4`.
+- The SD dump contained 66 events, including all 54 events captured across
+  the three corresponding live USB runs.
+
+All 430 Python tests, 36 browser tests and the native host suite passed.
+For the live collector and SD dump commands, see
+[Stage 3 diagnostic firmware](../../devices/kubo-note/README.md#stage-3-diagnostic-firmware).
+
 ## Prepare the bench
 
 - Use the dev Note with USB identity `70041DD816A8` and the existing paired

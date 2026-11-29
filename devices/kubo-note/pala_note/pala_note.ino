@@ -31,6 +31,10 @@ extern "C" {
 #include "src/app/display_pages.h"
 #include "src/app/display_pipeline.h"
 #include "src/app/stage2_bench.h"
+#if PALA_STAGE3_DIAGNOSTICS
+#include "src/app/stage3_diagnostic_events.h"
+#include "src/app/transcript_storage.h"
+#endif
 #include "src/app/wifi_trial.h"
 #include "src/app/network.h"
 #include "src/app/notes.h"
@@ -105,6 +109,11 @@ uint32_t recordingButtonRelease(uint32_t edge);
 void finishDrainedRecordingSync();
 void rememberRecordingSyncNote(int note);
 void finishTransportRecording(int note);
+#if PALA_STAGE3_DIAGNOSTICS
+String stage3DiagnosticStatus();
+bool stage3DiagnosticInput(const String& scenario);
+bool disableStage3Diagnostics();
+#endif
 
 
 enum class HomeButtonInput { Discard, Preserve };
@@ -129,6 +138,17 @@ uint32_t nextBackgroundAttemptAt = 0;
 uint32_t backlogRequestedAt = 0;
 bool backlogRequested = false;
 bool afterRecordingSyncPending = false;
+#if PALA_STAGE3_DIAGNOSTICS
+stage3_diagnostics::Trace<96> diagnosticEvents;
+const char* diagnosticScreen = "boot";
+stage3_diagnostics::ButtonPlayback diagnosticPlayback;
+volatile uint8_t diagnosticButtonLevels = 0;
+void pollDiagnosticInput();
+
+void traceDiagnostic(const char* name, uint32_t detail = 0);
+void traceDiagnosticScreen(const char* screen, uint32_t detail = 0);
+
+#endif
 RecordingSyncSchedule recordingSync;
 #if PALA_STAGE3
 // Accepted audio remains in the durable queue until its transcript is saved.
@@ -222,6 +242,25 @@ struct FlashSetupHeader {
   uint32_t jsonLength;
   uint32_t checksum;
 };
+
+#if PALA_STAGE3_DIAGNOSTICS
+void traceDiagnostic(const char* name, uint32_t detail) {
+  if (!palaDeveloperModeEnabled()) return;
+  const uint32_t now = millis();
+  diagnosticEvents.push(now, name, detail);
+  char line[82];
+  const int length = snprintf(line, sizeof(line), "[S3DBG] %lu %s %lu\n",
+                              static_cast<unsigned long>(now), name, static_cast<unsigned long>(detail));
+  // Logging must yield to the live serial protocol when its TX buffer is full.
+  if (length > 0 && length < int(sizeof(line)) && Serial.availableForWrite() >= length)
+    Serial.write(reinterpret_cast<const uint8_t*>(line), length);
+}
+
+void traceDiagnosticScreen(const char* screen, uint32_t detail) {
+  diagnosticScreen = screen;
+  traceDiagnostic(screen, detail);
+}
+#endif
 
 uint32_t setupChecksum(const uint8_t* data, size_t length) {
   uint32_t hash = 2166136261UL;
@@ -354,12 +393,19 @@ void handleUsbSetup() {
   }
 }
 
+bool ARDUINO_ISR_ATTR buttonDown(int pin) {
+#if PALA_STAGE3_DIAGNOSTICS
+  if (diagnosticButtonLevels & (pin == BTN_REC ? 1 : 2)) return true;
+#endif
+  return digitalRead(pin) == LOW;
+}
+
 bool bothButtonsDown() {
-  return digitalRead(BTN_REC) == LOW && digitalRead(BTN_PWR) == LOW;
+  return buttonDown(BTN_REC) && buttonDown(BTN_PWR);
 }
 
 bool bothButtonsUp() {
-  return digitalRead(BTN_REC) == HIGH && digitalRead(BTN_PWR) == HIGH;
+  return !buttonDown(BTN_REC) && !buttonDown(BTN_PWR);
 }
 
 // Called by the GPIO ISR or by the UI loop with GPIO interrupts disabled.
@@ -384,7 +430,7 @@ void ARDUINO_ISR_ATTR settleButtonEdge(ButtonInput& button, uint32_t now) {
 
 void ARDUINO_ISR_ATTR latchButtonEdge(ButtonInput& button, int pin) {
   const uint32_t now = millis();
-  const bool down = digitalRead(pin) == LOW;
+  const bool down = buttonDown(pin);
   settleButtonEdge(button, now);
   if (down) button.pressLatched = true;
   if (button.rawDown != down) {
@@ -450,6 +496,12 @@ BufferedButtonEdge nextButtonEdge() {
 
 void consumeButtonEdge(const BufferedButtonEdge& next) {
   auto& input = *next.input;
+#if PALA_STAGE3_DIAGNOSTICS
+  // Record the debounced edge timestamp, even when foreground later replays it.
+  traceDiagnostic(next.dropped ? "button-overflow" : next.input == &upperButton
+                  ? (next.down ? "upper-down" : "upper-up") : (next.down ? "lower-down" : "lower-up"),
+                  next.at);
+#endif
   noInterrupts();
   if (next.dropped) clearButtonEdges(input);
   else {
@@ -595,11 +647,6 @@ void powerOnPeripherals() {
   delay(200);
 }
 
-void stopWifi() {
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-}
-
 String localDayKey() {
   String local = utcToLocalDeviceLabel(currentUtcIso());
   return local.length() >= 10 && local != "time not set" ? local.substring(0, 10) : "";
@@ -659,6 +706,9 @@ bool awaitingNextWifiSync(int note) {
 #endif
 
 void beginRecordingSync(SyncTiming event) {
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("sync-request", static_cast<uint32_t>(event));
+#endif
   if (PALA_RECORDER_FIRST && event == SyncTiming::Manual && !waitingManualSync) requestManualHomeRefresh();
   if (!recordingSync.begin(palaSyncTiming(), event, lastActivityMs)) return;
 #if PALA_STAGE3
@@ -728,11 +778,17 @@ bool preferUsbForBacklog() {
 void showBacklogLink(BacklogLink link, int completed, int total, bool authenticated = false) {
   RecordingWindow microphone;
   backlogScreen = {link, completed, total, authenticated};
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("sync", static_cast<uint32_t>(link));
+#endif
   showBacklogProcessing(completed, total, authenticated ? "SYNCING" : "CONNECTING",
                         link, serviceConnectingLinks);
 }
 
 void renderReadyHome() {
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("home");
+#endif
   owner_trace::WorkScope ownerWork(owner_trace::Work::Home);
   backlogScreen.link = BacklogLink::Deferred;
   const BatteryReading battery = readBattery();
@@ -881,11 +937,10 @@ bool connectConfiguredWifi(uint8_t attempts = 20, uint32_t budgetMs = 0) {
     Serial.printf("[WiFi] trying profile %d/%d: %s (%s)\n",
                   selectedProfile + 1, palaWifiProfileCount(), selected.ssid.c_str(),
                   strongestRssi > -2000 ? (String(strongestRssi) + " dBm").c_str() : "not seen");
-    WiFi.disconnect(false);
     // scanNetworks()/disconnect() can leave ESP32 Arduino's STA interface
     // stopped even though the high-level mode still reports WIFI_STA.
     // Fully restart it for every profile before begin().
-    WiFi.mode(WIFI_OFF);
+    stopWifi();
     delay(40);
     WiFi.mode(WIFI_STA);
     delay(80);
@@ -943,6 +998,9 @@ bool refreshCompanionConnection() {
 
 void enterCompanion() {
   if (!palaWifiEnabled()) {
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("companion-wifi-off");
+#endif
     showError("WI-FI OFF");
     delay(1000);
     returnToReady();
@@ -955,9 +1013,18 @@ void enterCompanion() {
   clearLatchedPresses();
   companionDisplay = {};
   companionDisplay.updateBattery(millis(), readBattery().percent);
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("companion-connecting");
+#endif
   showTransferConnecting(companionDisplay.batteryPercent());
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("panel-connecting", note_display::lastPresentationVisibleAt());
+#endif
 
   companionUsesHotspot = !connectConfiguredWifi(12);
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("companion-station", !companionUsesHotspot);
+#endif
   companionApPassword = "";
   if (companionUsesHotspot) {
     stopWifi();
@@ -967,7 +1034,11 @@ void enterCompanion() {
     // Generate a fresh setup password independent of the public device name.
     snprintf(password, sizeof(password), "%08lX", static_cast<unsigned long>(esp_random()));
     companionApPassword = password;
-    if (!WiFi.softAP(accessPointName.c_str(), companionApPassword.c_str())) {
+    const bool hotspotReady = WiFi.softAP(accessPointName.c_str(), companionApPassword.c_str());
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("companion-hotspot", hotspotReady);
+#endif
+    if (!hotspotReady) {
       showError("WIFI ERROR");
       delay(1400);
       returnToReady();
@@ -980,15 +1051,32 @@ void enterCompanion() {
   setupTransferServer();
   transferServer.begin();
   transferServerActive = true;
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("companion-http-up");
+#endif
 #if PALA_RECORDER_FIRST
-  if (!companionUsesHotspot) startCompanionMdns();
+  if (!companionUsesHotspot) {
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("companion-mdns-start");
+#endif
+    startCompanionMdns();
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("companion-mdns-done");
+#endif
+  }
 #endif
   refreshCompanionConnection();
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("companion-address-ready", !transferUrl.isEmpty());
+#endif
   nextCompanionNetworkCheckAt = millis() + 1000;
   redrawCompanionHome(false);
 }
 
 void leaveCompanion() {
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("companion-exit");
+#endif
   setupRequired = (!palaHasWifi() && !PALA_BRIDGE_DISCOVERY) || !(PALA_MAC_BRIDGE || palaHasOpenAiKey());
   soundBack();
   stopTransferMode();
@@ -1008,8 +1096,14 @@ void redrawCompanionHome(bool adjustingVolume) {
   const CompanionLink link = transferUrl.isEmpty() ? CompanionLink::Offline
       : companionUsesHotspot ? CompanionLink::Hotspot : CompanionLink::Wifi;
   const int overlay = adjustingVolume || companionDisplay.volumeVisible() ? palaPlaybackVolume() : -1;
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("companion", static_cast<uint32_t>(link));
+#endif
   showTransferMode(link, companionNetworkName, transferUrl, transferHostname, companionApPassword,
                    companionDisplay.batteryPercent(), overlay);
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("panel-companion", note_display::lastPresentationVisibleAt());
+#endif
   // Start the visible interval after the e-paper refresh finishes.
   if (adjustingVolume) companionDisplay.showVolume(millis());
 }
@@ -1018,6 +1112,9 @@ void redrawCompanionHome(bool adjustingVolume) {
 bool previousRecordingFailed = false;
 
 bool saveHeldRecording() {
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("rec");
+#endif
   // A still-pending modal must be presented again after REC or a storage error.
   redrawRestartPrompt = true;
   pairingView = PairingView::None;
@@ -1119,6 +1216,9 @@ void captureMemory() {
 }
 
 void askBrain() {
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("ask-kubo");
+#endif
   if (!palaHasWifi() || !(PALA_MAC_BRIDGE || palaHasOpenAiKey())) {
     enterCompanion();
     return;
@@ -1316,14 +1416,26 @@ void playWeeklyBriefing() {
 void showAgendaPage() {
 #if PALA_STAGE3
   if (displayPageIndex == kWorkspaceSavedItemsPage) {
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnosticScreen("saved-items", agendaPage);
+#endif
     showWorkspaceSavedItems(agendaPage);
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("panel-saved-items", note_display::lastPresentationVisibleAt());
+#endif
     agendaShownAt = millis();
     return;
   }
 #endif
 #if PALA_WORKSPACE_CALENDAR
   if (displayPageIndex == kWorkspaceCalendarPage) {
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnosticScreen("calendar", agendaPage);
+#endif
     showWorkspaceCalendar(agendaPage);
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("panel-calendar", note_display::lastPresentationVisibleAt());
+#endif
     agendaShownAt = millis();
     return;
   }
@@ -1440,8 +1552,16 @@ void handleIdle() {
 
   if (bothButtonsDown()) {
     clearLatchedPresses();
-    if (companionGestureStartedAt == 0) companionGestureStartedAt = millis();
+    if (companionGestureStartedAt == 0) {
+      companionGestureStartedAt = millis();
+#if PALA_STAGE3_DIAGNOSTICS
+      traceDiagnostic("chord-start");
+#endif
+    }
     if (millis() - companionGestureStartedAt >= COMPANION_HOLD_MS) {
+#if PALA_STAGE3_DIAGNOSTICS
+      traceDiagnostic("chord-long", millis() - companionGestureStartedAt);
+#endif
       soundSelect();
       enterCompanion();
     }
@@ -1449,6 +1569,9 @@ void handleIdle() {
   }
   if (companionGestureStartedAt) {
     if (!bothButtonsUp()) return;
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("chord-release", millis() - companionGestureStartedAt);
+#endif
     companionGestureStartedAt = 0;
     clearLatchedPresses();
     resetActivity();
@@ -1469,6 +1592,10 @@ void handleIdle() {
   }
   const uint8_t tapLimit = replayPageTaps ? 1 : 3;
   const auto input = pollBufferedButtons(tapLimit, tapLimit);
+#if PALA_STAGE3_DIAGNOSTICS
+  if (input.action != ButtonAction::None)
+    traceDiagnostic(input.upper ? "upper-gesture" : "lower-gesture", static_cast<uint32_t>(input.action));
+#endif
   if (input.upper) {
     switch (input.action) {
       case ButtonAction::Single: advanceDisplayPage(true); break;
@@ -1493,7 +1620,7 @@ void handleIdle() {
   switch (input.action) {
     case ButtonAction::None: break;
     case ButtonAction::Single:
-#if PALA_WAV_TIMING
+#if PALA_WAV_TIMING && !PALA_STAGE3_TRIAL
       // Let the operator start a boot trial from Home with the logger already attached.
       requestNoteRestart(NoteRestartMode::Restart);
       break;
@@ -2324,6 +2451,29 @@ bool pollPairingOverlay() {
   return true;
 }
 
+#if PALA_STAGE3_DIAGNOSTICS
+void pollDiagnosticInput() {
+  if (!diagnosticPlayback.active()) return;
+  const bool physical = digitalRead(BTN_REC) == LOW || digitalRead(BTN_PWR) == LOW;
+  if (!physical && usbSyncActive() && !diagnosticButtonLevels) return;
+  int level;
+  if (physical || pendingNoteRestartRequest().ticket || pairingView != PairingView::None) {
+    diagnosticPlayback.cancel();
+    traceDiagnostic("simulated-cancel");
+    level = 0;
+  } else {
+    level = diagnosticPlayback.next(millis(), state == STATE_TRANSFER);
+    if (level < 0) return;
+  }
+  traceDiagnostic("simulated-level", static_cast<uint32_t>(level));
+  noInterrupts();
+  diagnosticButtonLevels = static_cast<uint8_t>(level);
+  latchUpperEdge();
+  latchLowerEdge();
+  interrupts();
+}
+#endif
+
 }  // namespace
 
 void finishDrainedRecordingSync() {
@@ -2407,6 +2557,9 @@ bool recordingSyncAllowed() {
 
 #if PALA_USB_CARD_SERVICE
 void pollUsbStorageRestart() {
+#if PALA_STAGE3_DIAGNOSTICS
+  if (!palaDeveloperModeEnabled()) return;
+#endif
   if (!usbStorageRestartPending() || state != STATE_IDLE || !bothButtonsUp()) return;
   // This runs at the top level, after synchronous SD users have returned.
   // Stop admitting new physical holds before checking the independent writer.
@@ -2415,6 +2568,23 @@ void pollUsbStorageRestart() {
     routeHoldToPrompt(false);
     return;
   }
+#if PALA_STAGE3_DIAGNOSTICS
+  String dump;
+  if (dump.reserve(5600)) {
+    dump = String(PALA_NOTE_VERSION) + "\n" + stage3DiagnosticStatus() + "\n";
+    diagnosticEvents.visit([&](const stage3_diagnostics::Event& event) {
+      dump += String(event.at) + " " + event.name + " " + event.detail + "\n";
+    });
+    const char* path = "/sdcard/.pala-stage3-debug.log";
+    const char* temporary = "/sdcard/.pala-stage3-debug.tmp";
+    if (note_transcript::writeClosed(temporary, dump.c_str(), dump.length())) {
+      // FAT rename cannot overwrite a destination. A failed move leaves the
+      // complete temporary dump readable over USB mass storage.
+      std::remove(path);
+      std::rename(temporary, path);
+    }
+  }
+#endif
   cancelUsbSync();
   Serial.flush();
   SD_MMC.end();
@@ -2424,9 +2594,53 @@ void pollUsbStorageRestart() {
 }
 #endif
 
+#if PALA_STAGE3_DIAGNOSTICS
+bool disableStage3Diagnostics() {
+  diagnosticPlayback.cancel();
+  diagnosticEvents.clear();
+  if (diagnosticButtonLevels) {
+    noInterrupts();
+    diagnosticButtonLevels = 0;
+    latchUpperEdge();
+    latchLowerEdge();
+    interrupts();
+  }
+  cancelUsbStorageRestart();
+  return setNextUsbStorageBoot(false);
+}
+
+bool stage3DiagnosticInput(const String& scenario) {
+  if (!palaDeveloperModeEnabled() || state != STATE_IDLE || !bothButtonsUp() || pendingPriorityRecording() ||
+      buttonInputPending(upperButton) || buttonInputPending(lowerButton) ||
+      pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
+  if (!diagnosticPlayback.start({scenario.c_str(), scenario.length()}, millis())) return false;
+  resetActivity();
+  traceDiagnostic("simulated-armed");
+  return true;
+}
+
+String stage3DiagnosticStatus() {
+  char payload[320];
+  snprintf(payload, sizeof(payload),
+      "ms=%lu screen=%s state=%d panel=%d usb=%d usbAuth=%d bleAuth=%d wifiMode=%d "
+      "wifiStatus=%d http=%d hotspot=%d sync=%d working=%d queueReady=%d processing=%d reset=%d manual=%lu",
+      static_cast<unsigned long>(millis()), diagnosticScreen, int(state),
+      int(display && display->waveAcknowledged()), int(usbDataConnected), int(usbSyncActive()),
+      int(bluetoothSyncActive()), int(WiFi.getMode()), int(WiFi.status()), int(transferServerActive),
+      int(companionUsesHotspot), int(recordingSync.running()), int(usbSyncWorking()), int(syncQueueReady()),
+      int(recorderProcessingPending()), int(esp_reset_reason()), static_cast<unsigned long>(manualHomeRefreshRequest()));
+  return payload;
+}
+#endif
+
 void setup() {
 #if PALA_USB_CARD_SERVICE
+#if PALA_STAGE3_DIAGNOSTICS
+  // Consume armed boot requests even when Developer mode is off.
+  if (takeUsbStorageBoot() && palaDeveloperModeAllowsUsbBoot()) {
+#else
   if (takeUsbStorageBoot()) {
+#endif
     releasePeripheralPowerHolds();
     powerOnPeripherals();
     showUsbStorageBootScreen();
@@ -2463,6 +2677,9 @@ void setup() {
 
   releasePeripheralPowerHolds();
   palaSettingsBegin();
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("boot-reset", static_cast<uint32_t>(esp_reset_reason()));
+#endif
   const bool fullCheck = !PALA_RECORDER_FIRST && claimNoteStorageAuditForBoot();
   importFlashSetup();
   noteConfigSeedEntropy();
@@ -2558,6 +2775,9 @@ void setup() {
 }
 
 void loop() {
+#if PALA_STAGE3_DIAGNOSTICS
+  pollDiagnosticInput();
+#endif
 #if PALA_USB_CARD_SERVICE
   pollUsbStorageRestart();
 #endif

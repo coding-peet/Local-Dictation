@@ -1450,5 +1450,33 @@
   "SettingsReadFailed": [
     "Nastavenia sa nepodarilo načítať. Obnov stránku.",
     "Could not read settings. Refresh the page."
+  ],
+  "DeveloperMode": [
+    "Režim pre vývojárov",
+    "Developer mode"
+  ],
+  "EnableDeveloperMode": [
+    "Povoliť režim pre vývojárov",
+    "Enable developer mode"
+  ],
+  "DeveloperModeHelp": [
+    "Povolí USB diagnostiku, skúšobné stlačenia tlačidiel a priamy prístup ku karte SD.",
+    "Allows USB diagnostics, test button presses and direct access to the SD card."
+  ],
+  "SaveDeveloperMode": [
+    "Uložiť režim pre vývojárov",
+    "Save developer mode"
+  ],
+  "DeveloperModeSaved": [
+    "Režim pre vývojárov je uložený.",
+    "Developer mode saved."
+  ],
+  "ErrDeveloperUsbRequired": [
+    "Na zmenu režimu pre vývojárov pripoj spárovaný Note cez USB.",
+    "Connect the paired Note by USB to change developer mode."
+  ],
+  "ErrDeveloperSaveFailed": [
+    "Režim pre vývojárov sa nepodarilo bezpečne nastaviť.",
+    "Could not safely set developer mode."
   ]
 }

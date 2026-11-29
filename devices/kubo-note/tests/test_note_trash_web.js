@@ -30,7 +30,7 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
 }
 
-function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet } = {}, { html = settings, remoteFetch } = {}) {
+function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
   const script = html.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
   const elements = new Map();
   const buttons = [];
@@ -97,7 +97,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
             ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal },
             targetKey: connected ? targetKey : undefined,
             device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming,
-              pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled,
+              pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, developerMode,
               r: storageAudit ? 1 : undefined, ...health } : undefined,
             wifi: [], peers: [], bridge,
           };
@@ -120,6 +120,9 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
           name = data.name;
           language = data.language;
           if ('weeklyCodexLimit' in data) weeklyCodexLimit = data.weeklyCodexLimit;
+          break;
+        case 'developer.save':
+          developerMode = data.enabled;
           break;
         case 'auth.policy':
           webPasswordRequired = data.required;
@@ -675,6 +678,27 @@ test('sync timing saves and reads back and is hidden with older firmware', async
   const old = fixture();
   await old.refresh();
   assert.equal(old.el('sync-timing').hidden, true);
+});
+
+test('developer mode is writable only for supported paired USB devices', async () => {
+  const usb = fixture({ transport: 'USB', developerMode: false });
+  await usb.refresh();
+  assert.equal(usb.el('developer-mode').hidden, false);
+  assert.equal(usb.el('developer-mode-enabled').checked, false);
+  usb.el('developer-mode-enabled').checked = true;
+  await usb.dispatch('developer-mode-form', 'change');
+  await usb.dispatch('developer-mode-form', 'submit');
+  assert.deepEqual(usb.calls.find(call => call.op === 'developer.save'), { op: 'developer.save', enabled: true });
+  assert.equal(usb.el('developer-mode-enabled').checked, true);
+
+  for (const options of [{ transport: 'USB' }, { transport: 'BLE', developerMode: true },
+                         { transport: 'Wi-Fi', developerMode: true, portal: true }]) {
+    const page = fixture(options);
+    await page.refresh();
+    assert.equal(page.el('developer-mode').hidden, true);
+    await page.dispatch('developer-mode-form', 'submit');
+    assert(!page.calls.some(call => call.op === 'developer.save'));
+  }
 });
 
 test('end-of-pages setting and wireless priority round-trip independently', async () => {

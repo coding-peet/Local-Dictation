@@ -10,6 +10,10 @@
 
 static Preferences prefs;
 static bool ready = false;
+#if PALA_STAGE3_DIAGNOSTICS
+static bool developerModeEnabled = false;
+constexpr char kDeveloperModeKey[] = "dev_mode";
+#endif
 static int cachedWifiCount = -1;
 static int cachedApiConfigured = -1;
 static int cachedIdleSleepMinutes = -1;
@@ -53,6 +57,9 @@ void palaSettingsBegin() {
   ready = prefs.begin("pala", false);
   if (!ready) return;
   enabledRadios = prefs.getUChar("radios", kBothRadios);
+#if PALA_STAGE3_DIAGNOSTICS
+  developerModeEnabled = prefs.getBool(kDeveloperModeKey, false);
+#endif
   // Migrate the original single-network setting without losing it.
   if (!storedString("wifi0s").length()) {
     const String legacySsid = storedString("wifi_ssid");
@@ -223,6 +230,26 @@ bool palaSetBridgeAddress(const String& address) {
   return prefs.putString("bridge_ip", address) == address.length() &&
          storedString("bridge_ip") == address;
 }
+
+#if PALA_STAGE3_DIAGNOSTICS
+bool palaDeveloperModeEnabled() {
+  return developerModeEnabled;
+}
+
+bool palaDeveloperModeAllowsUsbBoot() {
+  Preferences boot;
+  return boot.begin("pala", true) && boot.getBool(kDeveloperModeKey, false);
+}
+
+bool palaSetDeveloperMode(bool enabled) {
+  palaSettingsBegin();
+  if (!ready) return false;
+  if (developerModeEnabled == enabled) return true;
+  if (prefs.putBool(kDeveloperModeKey, enabled) != sizeof(uint8_t)) return false;
+  developerModeEnabled = prefs.getBool(kDeveloperModeKey, false);
+  return developerModeEnabled == enabled;
+}
+#endif
 
 SyncTiming palaSyncTiming() {
   if (cachedSyncTiming < 0) {

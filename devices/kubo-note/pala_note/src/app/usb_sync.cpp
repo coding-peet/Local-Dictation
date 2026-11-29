@@ -970,10 +970,18 @@ void handleCommand(const String& command, const String& first, const String& sec
   }
 #if PALA_STAGE2_BENCH
   else if (command == "BENCH" && owner == Link::Usb) {
+#if PALA_STAGE3_DIAGNOSTICS
+    if (!palaDeveloperModeEnabled()) { reply("ERROR COMMAND"); return; }
+#endif
     uint32_t target = 0;
     if (first == "status" && second.isEmpty()) reply(String("BENCH ") + noteDeviceSerial() + " " + PALA_NOTE_VERSION);
 #if PALA_USB_CARD_SERVICE
 #if PALA_STAGE3_TRIAL
+#if PALA_STAGE3_DIAGNOSTICS
+    else if (first == "diagnostic" && second.isEmpty()) reply(String("BENCH DIAG1 ") + stage3DiagnosticStatus());
+    else if (first == "input" && !second.isEmpty())
+      reply(!usbSyncWorking() && stage3DiagnosticInput(second) ? "OK" : "ERROR BUSY");
+#endif
     else if (first == "trial-card" && second.isEmpty()) {
       if (!syncQueueReady() || !recordingTotalMiB()) reply("ERROR BUSY");
       else {

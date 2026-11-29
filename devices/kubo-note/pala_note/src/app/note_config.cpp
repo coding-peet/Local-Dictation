@@ -140,6 +140,9 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
   device["displayPages"] = palaDisplayPages();
   device["sleepMinutes"] = palaIdleSleepMinutes();
   device["syncTiming"] = static_cast<int>(palaSyncTiming());
+#if PALA_STAGE3_DIAGNOSTICS
+  if (link == NoteConfigTransport::Usb) device["developerMode"] = palaDeveloperModeEnabled();
+#endif
   device["pageWrap"] = palaDisplayPagesWrap();
   device["wifiEnabled"] = palaWifiEnabled();
   const BatteryReading battery = readBattery();
@@ -371,6 +374,17 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
   }
   if (!authenticated) { fillResult(result, &note_error::ErrAuthenticateFirst); return; }
   const bool localUsb = link == NoteConfigTransport::Usb && usbPresent && attachment == usbAttachment && attachment;
+#if PALA_STAGE3_DIAGNOSTICS
+  if (op == "developer.save") {
+    if (!localUsb) { fillResult(result, &note_error::ErrDeveloperUsbRequired); return; }
+    const auto enabled = request["enabled"];
+    if (!enabled.is<bool>() || !palaSetDeveloperMode(enabled.as<bool>()) ||
+        (!enabled.as<bool>() && !disableStage3Diagnostics())) {
+      fillResult(result, &note_error::ErrDeveloperSaveFailed);
+    }
+    return;
+  }
+#endif
   if (op == "auth.policy") {
     if (!localUsb) { fillResult(result, &note_error::ErrUsbRequiredForPolicy); return; }
     const auto required = request["required"];

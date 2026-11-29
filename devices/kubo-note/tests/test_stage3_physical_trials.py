@@ -32,6 +32,16 @@ def trace_rows(case, pcm, edge=100):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_companion_does_not_restart_mdns_and_radio_shutdown_orders_cleanup(self):
+        app = Path(__file__).resolve().parents[1] / "pala_note/src/app"
+        bridge = (app / "bridge_client.cpp").read_text(encoding="utf8")
+        companion = bridge.split("void startCompanionMdns() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertNotIn("stopNoteMdns()", companion)
+        self.assertIn("mdns_hostname_set", companion)
+        network = (app / "network.cpp").read_text(encoding="utf8")
+        shutdown = network.split("void stopWifi() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(shutdown.index("stopNoteMdns()"), shutdown.index("WiFi.disconnect(true)"))
+
     def test_device_lines_and_duplicate_speech(self):
         self.assertEqual(capture.parse("[S3] pcm edge=6 at=356 now=358"), ("pcm", [6, 356, 358]))
         self.assertEqual(capture.parse("[RecCRC] e=6 crc=1234abcd"), ("crc", [6, 0x1234abcd]))
@@ -51,7 +61,7 @@ class CaptureTests(unittest.TestCase):
         import usb_sync
 
         firmware = Path(__file__).resolve().parents[1] / "pala_note/config.h"
-        self.assertIn(f'#if PALA_STAGE3_TRIAL\n#define PALA_NOTE_VERSION "{capture.BUILD}"',
+        self.assertIn(f'#elif PALA_STAGE3_TRIAL\n#define PALA_NOTE_VERSION "{capture.BUILD}"',
                       firmware.read_text(encoding="utf8"))
         port = SimpleNamespace(device="fixture", serial_number=capture.bench.DEV, vid=0x303a, pid=0x1001)
         store = SimpleNamespace(devices=lambda: {capture.bench.DEV: {"id": "fixture", "token": "fixture"}})

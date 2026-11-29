@@ -549,6 +549,48 @@ is outside the approved set. Google items stay in the account. The Note
 resamples SD usage after deletion once recording and sync are idle. Settings
 reads the cached totals.
 
+### Stage 3 diagnostic firmware
+
+Build `pala_note_stage3_diagnostic` for the paired development Note. In
+Note Settings over paired USB, enable **Developer mode** and save. The mode
+is off on first use. The setting persists across restarts. Disable it in the
+same place to close the diagnostic commands and card service.
+
+The USB snapshot reports the current logical screen, last panel acknowledgement,
+radio status, HTTP listener and sync state. Start a passive receiver before
+trying a gesture to see qualifying edges, recognized taps and long holds,
+and the stages of a Companion connection.
+
+~~~powershell
+$env:VIRTUAL_ENV = Join-Path $env:LOCALAPPDATA 'PalaBridge/app/.venv'
+$state = Join-Path $env:LOCALAPPDATA 'PalaBridge-Workspace-Dev'
+py -B devices/kubo-note/tools/stage3_diagnostics.py $state --watch 45
+~~~
+
+Use `--press triple --watch 20` for three upper taps. Use
+`--press companion --watch 70` for the two-button hold and return to
+Home. The first hold opens Companion. After release, the sequence waits
+40 seconds and holds again if the Note is still in Companion. The names
+`upper` and `lower` each reproduce one short tap. Real input cancels any
+remaining simulated sequence. The `simulated-level` events separate virtual
+input from physical attempts. The `panel-*` event detail is the panel's
+acknowledgement timestamp, or zero if the requested image was not confirmed.
+
+Run the recorder with the development USB port free and begin from Home.
+The snapshot uses a paired session. The receiver closes that session before
+printing live diagnostic events. Press Ctrl+C to stop the receiver.
+Timestamps use milliseconds since boot. The detail field on a button edge
+is the original edge timestamp. A gesture detail of 1, 2, 3 or 4 means
+single tap, double tap, triple tap or hold.
+
+Use the same command with `--card` after reproducing the problem. Entering
+USB card service saves the snapshot and the most recent 96 RAM events in `.pala-stage3-debug.log` in the SD root. If publication
+is interrupted, check `.pala-stage3-debug.tmp`. Each successful dump
+replaces the previous one. Copy the file before repeating the experiment.
+The RAM events reset when the Note restarts.
+The log describes logical screens and connection states. It contains no
+pixels, audio, transcripts, addresses or credentials.
+
 ### Recording handoff and later sync
 
 During a configured sync, a paired Stage 3 Bridge checks the WAV length

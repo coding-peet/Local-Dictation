@@ -9,6 +9,11 @@
 extern std::vector<NoteEntry> noteIndex;
 
 extern AppState  state;
+#if PALA_STAGE3_DIAGNOSTICS
+String stage3DiagnosticStatus();
+bool stage3DiagnosticInput(const String& scenario);
+bool disableStage3Diagnostics();
+#endif
 extern int       lastRecNum;
 
 extern uint32_t  lastActivityMs;

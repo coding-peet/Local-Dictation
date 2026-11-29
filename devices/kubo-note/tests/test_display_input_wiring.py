@@ -51,7 +51,7 @@ class DisplayInputWiring(unittest.TestCase):
         self.assertLess(after_frame.index("sleepInputPending()"), after_frame.index("stopTransferMode()"))
         self.assertNotIn("showIdle(", after_frame)
         self.assertIn("cancelSleepFrame()", after_frame)
-        after_radio = after_frame.split("WiFi.mode(WIFI_OFF)", 1)[1]
+        after_radio = after_frame.split("stopTransferMode()", 1)[1]
         self.assertLess(after_radio.index("sleepInputPending()"), after_radio.index("audio_prepare_sleep()"))
 
     def test_archival_trace_follows_publication(self):

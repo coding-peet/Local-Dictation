@@ -13,6 +13,7 @@ constexpr char nextKey[] = "next";
 }
 
 void requestUsbStorageRestart() { restartPending = true; }
+void cancelUsbStorageRestart() { restartPending = false; }
 bool usbStorageRestartPending() { return restartPending; }
 void markImmediateUsbStorageBoot() { immediateBoot = serviceCookie; }
 

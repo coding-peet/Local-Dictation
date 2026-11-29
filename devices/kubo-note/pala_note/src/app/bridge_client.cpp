@@ -55,7 +55,8 @@ IPAddress lookupPairedBridge(const String& host) {
     char localName[19];
     snprintf(localName, sizeof(localName), "palanote-%08lx",
              static_cast<unsigned long>(ESP.getEfuseMac() & 0xffffffffULL));
-    mdnsStarted = MDNS.begin(localName);
+    mdnsStarted = mdns_init() == ESP_OK;
+    if (!mdnsStarted || mdns_hostname_set(localName) != ESP_OK) return {};
   }
   return mdnsStarted ? MDNS.queryHost(host.substring(0, host.length() - 6).c_str(), 1500) : IPAddress();
 }
@@ -152,12 +153,11 @@ void stopNoteMdns() {
 }
 
 void startCompanionMdns() {
-  // A background Bridge lookup can already own the single mDNS responder.
-  stopNoteMdns();
+  // Discovery and Companion share a responder on the same live interface.
+  if (!mdnsStarted) mdnsStarted = mdns_init() == ESP_OK;
   const auto name = companion_host::label(palaNoteName().c_str());
-  mdnsStarted = MDNS.begin(name.c_str());
-  if (mdnsStarted) httpAdvertised = MDNS.addService("http", "tcp", 80);
-  else MDNS.end();
+  httpAdvertised = mdnsStarted && mdns_hostname_set(name.c_str()) == ESP_OK &&
+                   MDNS.addService("http", "tcp", 80);
 }
 
 String companionLocalAddress() {

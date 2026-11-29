@@ -8,7 +8,6 @@
 #include "network.h"
 #include "memory_telemetry.h"
 #include "../../sounds.h"
-#include "WiFi.h"
 #include "SD_MMC.h"
 #include "driver/gpio.h"
 
@@ -50,8 +49,6 @@ void enterUltraSleep() {
       return;
     }
     stopTransferMode();
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
   }
   // The window's destructor disarms an unclaimed capture. A worker that
   // already won the race remains pending and must keep the codec and SD.

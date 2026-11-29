@@ -79,6 +79,8 @@ def note_request(data):
         old = data.get("old")
         return {"op": op, "old": old if valid(old, r"[ -~]{0,48}") else "",
                 "password": password, "repeat": repeat}
+    if op == "developer.save" and type(data.get("enabled")) is bool:
+        return {"op": op, "enabled": data["enabled"]}
     if op == "auth.policy" and type(data.get("required")) is bool:
         return {"op": op, "required": data["required"]}
     if op in ("get", "trash.status", "auth.logout", "restart.status"):
@@ -213,6 +215,8 @@ def note_response(reply, transport, op="get"):
     if not isinstance(device, dict) or not isinstance(wifi, list) or not isinstance(peers, list):
         raise SettingsError(SettingsMessage.ErrInvalidSettingsReply)
     result["device"] = {"name": text(device.get("name"), 24), "language": text(device.get("language"), 8)}
+    if transport == "USB" and type(device.get("developerMode")) is bool:
+        result["device"]["developerMode"] = device["developerMode"]
     if type(device.get("memoryTrash")) is bool:
         result["device"]["memoryTrash"] = device["memoryTrash"]
     if type(device.get("r")) is int and device["r"] == 1:

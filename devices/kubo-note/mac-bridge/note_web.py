@@ -156,6 +156,8 @@ class SettingsMessage(str, Enum):
     ErrMissingRequestHeader = "Missing settings request header."
     ErrInvalidRequestSignature = "Invalid settings request signature."
     ErrOpenNoteAddress = "Open the address shown on the Note."
+    ErrDeveloperUsbRequired = "Connect the paired Note by USB to change developer mode."
+    ErrDeveloperSaveFailed = "Could not safely set developer mode."
     # END generated settings error codes
 
 

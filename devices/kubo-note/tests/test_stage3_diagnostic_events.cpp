@@ -1,0 +1,58 @@
+#include "../pala_note/src/app/stage3_diagnostic_events.h"
+
+#include <cassert>
+#include <string>
+#include <vector>
+
+void checkButtonPlayback() {
+  using stage3_diagnostics::ButtonPlayback;
+  ButtonPlayback sequence;
+  assert(sequence.start("triple", 0xfffffff0u));
+  assert(!sequence.start("triple", 0));
+  assert(sequence.next(0xfffffff0u, false) == -1);
+  assert(sequence.next(184u, false) == 1);
+  assert(sequence.next(253u, false) == -1);
+  assert(sequence.next(254u, false) == 0);
+  assert(sequence.next(339u, false) == 1);
+  assert(sequence.next(409u, false) == 0);
+  assert(sequence.next(640u, false) == 1);
+  assert(sequence.next(641u, false) == -1);
+  assert(sequence.next(710u, false) == 0);
+  assert(!sequence.active());
+
+  assert(sequence.start("companion", 1000u));
+  assert(sequence.next(1200u, false) == 3);
+  assert(sequence.next(4800u, true) == 0);
+  assert(sequence.next(44799u, true) == -1);
+  assert(sequence.next(44800u, true) == 3);
+  assert(sequence.next(48400u, false) == 0);
+  assert(!sequence.active());
+
+  assert(sequence.start("companion", 1000u));
+  assert(sequence.next(1200u, false) == 3);
+  assert(sequence.next(4800u, false) == 0);
+  assert(sequence.next(44800u, false) == -1);
+  assert(!sequence.active());
+  assert(!sequence.start("unknown", 0));
+}
+
+int main() {
+  checkButtonPlayback();
+  stage3_diagnostics::Trace<3> trace;
+  trace.push(0xfffffff0u, "upper-down", 0);
+  trace.push(24, "upper-up", 0);
+  trace.push(55, "triple", 3);
+  trace.push(80, "wifi", 1);
+
+  std::vector<std::string> names;
+  std::vector<uint32_t> times, details;
+  trace.visit([&](const stage3_diagnostics::Event& event) {
+    names.emplace_back(event.name);
+    times.push_back(event.at);
+    details.push_back(event.detail);
+  });
+
+  assert((names == std::vector<std::string>{"upper-up", "triple", "wifi"}));
+  assert((times == std::vector<uint32_t>{24, 55, 80}));
+  assert((details == std::vector<uint32_t>{0, 3, 1}));
+}

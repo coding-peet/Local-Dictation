@@ -3,6 +3,11 @@
 #include "recording_sync_schedule.h"
 
 void palaSettingsBegin();
+#if PALA_STAGE3_DIAGNOSTICS
+bool palaDeveloperModeEnabled();
+bool palaDeveloperModeAllowsUsbBoot();
+bool palaSetDeveloperMode(bool enabled);
+#endif
 constexpr int PALA_MAX_WIFI_PROFILES = 5;
 struct PalaWifiProfile {
   String ssid;

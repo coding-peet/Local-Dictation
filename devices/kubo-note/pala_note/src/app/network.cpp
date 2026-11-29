@@ -1536,7 +1536,7 @@ bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCou
       speechRetryAllowed(attempt, responseStatus, complete, shown, stream.wasCancelled());
     // No further packets are needed; turn off the radio while buffered audio
     // drains, not after the complete spoken answer.
-    if (!retry) { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); }
+    if (!retry) stopWifi();
     if (complete && !shown) { showAskSpeaking(text, sourceCount); shown = true; audioPlaying = true; }
     const bool success = stream.finish(complete);
     audioPlaying = false; palaSoundSetEnabled(true);
@@ -1555,7 +1555,7 @@ bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCou
   // PSRAM/task allocation unavailable: use the proven bounded WAV path.
   if (!synthesizeBrainSpeech(text, fallbackPath, fast)) return false;
   showAskSpeaking(text, sourceCount);
-  WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
+  stopWifi();
   return playWavFile(fallbackPath);
   }
   return false;
@@ -3216,16 +3216,21 @@ void setupTransferServer() {
   });
 }
 
+void stopWifi() {
+#if PALA_BRIDGE_DISCOVERY
+  // Deinitialize mDNS while its network interface is still registered.
+  stopNoteMdns();
+#endif
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+
 void stopTransferMode() {
   if (transferServerActive) {
-#if PALA_RECORDER_FIRST
-    stopNoteMdns();
-#endif
     transferServer.stop();
     transferServerActive = false;
   }
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
+  stopWifi();
   transferUrl = "";
   transferHostname = "";
 }

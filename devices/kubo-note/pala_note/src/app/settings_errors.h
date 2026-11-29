@@ -137,4 +137,6 @@ inline constexpr Message ErrRemoveWifiFailed{"ErrRemoveWifiFailed", "Wi-Fi profi
 inline constexpr Message ErrMissingRequestHeader{"ErrMissingRequestHeader", "Missing settings request header.", "Požiadavke chýbajú údaje stránky nastavení. Obnov stránku."};
 inline constexpr Message ErrInvalidRequestSignature{"ErrInvalidRequestSignature", "Invalid settings request signature.", "Overenie požiadavky zlyhalo. Obnov stránku nastavení."};
 inline constexpr Message ErrOpenNoteAddress{"ErrOpenNoteAddress", "Open the address shown on the Note.", "Otvor adresu zobrazenú na Note."};
+inline constexpr Message ErrDeveloperUsbRequired{"ErrDeveloperUsbRequired", "Connect the paired Note by USB to change developer mode.", "Na zmenu režimu pre vývojárov pripoj spárovaný Note cez USB."};
+inline constexpr Message ErrDeveloperSaveFailed{"ErrDeveloperSaveFailed", "Could not safely set developer mode.", "Režim pre vývojárov sa nepodarilo bezpečne nastaviť."};
 }  // namespace note_error
