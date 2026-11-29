@@ -514,16 +514,91 @@ managed Bridge returned an authenticated HTTPS 200 on port 8443.
 Evidence is in `pala-stage3-dev-button-audio-20261129/autonomous-trial-01`
 under the build directory.
 
-### Next archive checks
+### Archive baseline on diag6
 
 The diag6 pre-push run passed 436 Python tests, 36 Web Companion tests
 and the native host suite. On a synthetic card, the archive job yielded
 to REC, reopened the journal after an interrupted delete, and completed
 the planned month without deleting the newly recorded WAV.
 
-On the development Note, verify REC overlap with active month deletion
-on the disposable fixture. Separately, verify a recovery after power loss
-once the journal is durable and deletion is still in progress.
+The device-side REC overlap and physical power-loss results are recorded
+below.
+
+### FAT32 restart replay on diag6
+
+The development Note used its original 2 GB FAT32 card. The PC staged an
+isolated synthetic month and a complete deletion journal, then removed the
+first approved file before the Note booted. After restart, the Note
+removed the remaining unchanged approved file and cleared the journal.
+It preserved the replacement with the same filename, the new file in that
+month and a file in the adjacent month. Their SHA-256 values matched.
+Only the fixture files were removed during cleanup. Evidence is under
+`pala-stage3-fat-replay-20261129` in the build directory.
+
+This trial validates actual restart replay on FAT32 from a prepared
+post-unlink state. The later diag8 trial verifies a cut during deletion
+on the device itself.
+
+### Diagnostic archive REC fixture
+
+The diag7 image can inject an upper REC hold after the first real unlink
+of a prepared deletion journal on the dev Note. The trigger is limited
+to the verified diagnostic device, Developer mode and the one-use
+fixture marker. The normal archive loop owns the deletion throughout.
+
+The staging helper uses two unused months on the isolated fixture. It
+creates 24 journal entries and a protected file in each month. After
+normal boot, collect the retained REC summary and release pages before
+remounting the card. Save both pages from the same measurement revision
+as `rec-metrics.json` in the evidence directory.
+
+~~~powershell
+$overlap = 'devices/kubo-note/tools/stage3_archive_rec_fixture.py'
+py -B -X utf8 $overlap stage $testCard $trialEvidence
+# Safely eject the card and allow the Note to boot.
+py -B -X utf8 $overlap collect $bridgeState $trialEvidence
+# Set $testCard to the current drive after the collector requests the mount.
+py -B -X utf8 $overlap verify $testCard $trialEvidence --clean
+~~~
+
+### Autonomous archive REC result on diag7
+
+The development Note ran `2.0.0-stage3-trial2-diag7` on its original
+2 GB FAT32 card. At 723 ms from boot the first approved file was removed,
+and the one-use trigger applied REC. The microphone delivered PCM after
+357 ms and stopped at 2,731 ms. No unlink was recorded during PCM
+capture. Deletion resumed and completed all 24 approved files at
+6,065 ms. The one-use marker and journal were gone after the run.
+
+One new WAV survived with all 26,880 microphone frames and CRC32
+`99e95d3a`. Its pending work item remained. Both protected files
+matched the staging SHA-256 values and were removed during fixture cleanup.
+The evidence is in `pala-stage3-archive-rec-diag7-20261129/overlap-trial`.
+The final automated run passed all 437 Python tests.
 
 The rest of the release matrix, including live Workspace views and
 provider checks, is in [Stage 3 PC acceptance](pala-note-stage3-pc-tests.md).
+
+### Archive deletion recovery after power loss
+
+The archive now reads FAT timestamps in the configured local time zone from
+startup, including when the RTC cannot anchor the clock. Network time sync
+uses the same time-zone rule.
+
+On the development Note ending in 16A8, diag8 stopped after the first
+confirmed unlink in an eight-file fixture. The automated trial restarted
+without an RTC anchor. A second trial cut USB power for 11.6 seconds and
+confirmed a cold boot.
+
+Both trials removed all eight approved files and cleared the journal. A
+same-size replacement with a different modification time, a new file in the
+same month, and an adjacent month file matched their original checksums.
+
+After the physical cut, the FAT32 read-only check found no errors and
+all 145 compared current-format archive files matched the pre-trial
+SHA-256 values. Safe eject returned the device to normal USB mode.
+
+Evidence is in `pala-stage3-archive-recovery-diag8-20261129` under the build
+directory, in `restart-trial/verified.json` and `power-trial/verified.json`.
+The power trial also retains the USB timing, cold-boot trace, archive
+checksums and FAT32 scan.

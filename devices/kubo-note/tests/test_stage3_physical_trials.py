@@ -32,6 +32,25 @@ def trace_rows(case, pcm, edge=100):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_archive_rec_fixture_seals_only_the_disposable_members(self):
+        import stage3_archive_rec_fixture as overlap
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            card = Path(tmp) / "card"
+            (card / "recordings").mkdir(parents=True)
+            protected = card / "recordings" / "202611"
+            protected.mkdir()
+            (protected / "existing.txt").write_text("keep this", encoding="utf8")
+            evidence = Path(tmp) / "evidence"
+            overlap.stage(card, evidence)
+            journal = (card / overlap.JOURNAL).read_bytes()
+            self.assertEqual(struct.unpack_from("<IIII", journal), (0x31414C50, 208807, 0, overlap.FILE_COUNT))
+            self.assertEqual(len(journal), 24 + 88 * overlap.FILE_COUNT)
+            self.assertEqual((protected / "existing.txt").read_text(encoding="utf8"), "keep this")
+            self.assertEqual((card / overlap.MARKER).read_bytes(), b"DEV-ARCHIVE-REC-208807\n")
+            with self.assertRaisesRegex(ValueError, "active archive job"):
+                overlap.stage(card, Path(tmp) / "second-evidence")
+
     def test_ask_fixture_uses_real_question_frames_without_calling_a_provider(self):
         from stage3_ask_fixture import ANSWER, ASK, QUESTION, SPEECH, TRANSCRIBE, FixtureBridge
 

@@ -122,6 +122,7 @@ enum class HomeButtonInput { Discard, Preserve };
 namespace {
 void captureMemory();
 void requestBacklogSync();
+void redrawCompanionHome(bool adjustingVolume);
 
 bool idleInputArmed = true;
 bool replayPageTaps = false;
@@ -147,6 +148,7 @@ std::atomic<uint8_t> diagnosticButtonLevels{0};
 std::atomic<bool> diagnosticAskRecActive{false};
 std::atomic<bool> diagnosticAskRecCancel{false};
 std::atomic<bool> diagnosticAskRecSpeech{false};
+std::atomic<bool> diagnosticArchiveRecRunning{false};
 void pollDiagnosticInput();
 
 void traceDiagnostic(const char* name, uint32_t detail = 0);
@@ -2510,6 +2512,16 @@ void runDiagnosticAskRec(void*) {
   vTaskDelete(nullptr);
 }
 
+void releaseDiagnosticArchiveRec(void*) {
+  const uint32_t at = millis();
+  while (millis() - at < 2000 && diagnosticArchiveRecRunning.load() &&
+         digitalRead(BTN_REC) == HIGH && digitalRead(BTN_PWR) == HIGH) {
+    vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
+  }
+  if (diagnosticArchiveRecRunning.exchange(false)) applyDiagnosticButtons(0);
+  vTaskDelete(nullptr);
+}
+
 void pollDiagnosticInput() {
   if (!diagnosticPlayback.active()) return;
   const bool physical = digitalRead(BTN_REC) == LOW || digitalRead(BTN_PWR) == LOW;
@@ -2535,6 +2547,28 @@ bool noteButtonDown(int pin) { return buttonDown(pin); }
 
 void noteDiagnosticSpeechStarted() {
   if (diagnosticAskRecActive.load()) diagnosticAskRecSpeech.store(true);
+}
+
+void noteDiagnosticArchiveUnlink(unsigned count) {
+  traceDiagnostic("archive-bench-unlink", count);
+  if (count != 1 || !palaDeveloperModeEnabled() || !bothButtonsUp() ||
+      diagnosticPlayback.active() || diagnosticAskRecActive.load()) return;
+  diagnosticArchiveRecRunning.store(true);
+  applyDiagnosticButtons(1);
+  traceDiagnostic("archive-bench-rec", recordingPressTime());
+  if (xTaskCreatePinnedToCore(releaseDiagnosticArchiveRec, "dev-archive-rec", 3072,
+                              nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
+    applyDiagnosticButtons(0);
+    diagnosticArchiveRecRunning.store(false);
+  }
+}
+
+void noteDiagnosticArchiveCompleted(unsigned count) {
+  traceDiagnostic("archive-bench-complete", count);
+}
+
+void noteDiagnosticArchiveCutReady(bool restart) {
+  traceDiagnostic("archive-bench-cut-ready", restart ? 1 : 0);
 }
 #endif
 
@@ -2659,6 +2693,7 @@ void pollUsbStorageRestart() {
 #if PALA_STAGE3_DIAGNOSTICS
 bool disableStage3Diagnostics() {
   diagnosticAskRecCancel.store(true);
+  diagnosticArchiveRecRunning.store(false);
   diagnosticPlayback.cancel();
   diagnosticEvents.clear();
   if (diagnosticButtonLevels.load()) applyDiagnosticButtons(0);
@@ -2670,7 +2705,8 @@ bool stage3DiagnosticInput(const String& scenario) {
   if (!palaDeveloperModeEnabled() || state != STATE_IDLE || !bothButtonsUp() || pendingPriorityRecording() ||
       buttonInputPending(upperButton) || buttonInputPending(lowerButton) ||
       pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
-  if (diagnosticAskRecActive.load() || diagnosticPlayback.active()) return false;
+  if (diagnosticAskRecActive.load() || diagnosticArchiveRecRunning.load() ||
+      diagnosticPlayback.active()) return false;
   if (scenario == "ask-rec") {
     diagnosticAskRecCancel.store(false);
     diagnosticAskRecSpeech.store(false);
@@ -2718,6 +2754,10 @@ void setup() {
   }
 #endif
   owner_trace::WorkScope ownerWork(owner_trace::Work::Boot);
+  // FatFs converts on-card wall times through mktime(). Keep archive member
+  // comparisons stable across restarts, even when the RTC cannot be read.
+  setenv("TZ", LOCAL_TZ_RULE, 1);
+  tzset();
   homeBridgeStatus.reset();
   // Seed a key already held at reset and retain edges throughout boot.
   pinMode(BTN_REC, INPUT_PULLUP);
@@ -2787,6 +2827,9 @@ void setup() {
   if (supportedMemory) {
     i2c_master_Init();
     rtcSyncSystemFromChip();
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("boot-rtc", timeReady.load());
+#endif
     delay(50);
     audio_bsp_init();
     audio_play_init();

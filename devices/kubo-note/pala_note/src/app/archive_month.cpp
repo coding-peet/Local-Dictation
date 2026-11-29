@@ -5,6 +5,12 @@
 #include "record.h"
 #include "recorder_store.h"
 #include "usb_sync.h"
+#if PALA_STAGE3_DIAGNOSTICS
+#include "note_button.h"
+#include "note_peers.h"
+#include "settings.h"
+#include "stage2_bench.h"
+#endif
 
 #include <array>
 #include <dirent.h>
@@ -19,6 +25,37 @@ bool mounted = false, failed = false;
 std::optional<ArchiveMonthConfirmation> confirmation;
 uint32_t promptedAt = 0;
 constexpr uint32_t confirmationLifetimeMs = 120000;
+#if PALA_STAGE3_DIAGNOSTICS
+constexpr int diagnosticFixtureMonth = 208807;
+unsigned diagnosticFixtureUnlinks = 0;
+bool diagnosticFixtureArmed = false;
+
+enum class DiagnosticRecovery { None, Restart, PowerCut };
+constexpr int diagnosticRecoveryMonth = 208809;
+DiagnosticRecovery diagnosticRecovery = DiagnosticRecovery::None;
+std::optional<uint32_t> diagnosticCutAt;
+
+template<size_t N>
+bool consumeDiagnosticMarker(const char* path, const char (&expected)[N]) {
+  auto* file = std::fopen(path, "rb");
+  if (!file) return false;
+  char bytes[N];
+  const size_t length = std::fread(bytes, 1, sizeof(bytes), file);
+  const bool valid = length == N - 1 && std::feof(file) && !std::memcmp(bytes, expected, N - 1);
+  return std::fclose(file) == 0 && valid && std::remove(path) == 0;
+}
+
+void armDiagnosticFixture() {
+  if (!palaDeveloperModeEnabled() || !noteDeviceSerial().equalsIgnoreCase("70041dd816a8")) return;
+  diagnosticFixtureArmed = consumeDiagnosticMarker("/sdcard/.pala-stage3-archive-rec-fixture-v1",
+                                                    "DEV-ARCHIVE-REC-208807\n");
+  constexpr char path[] = "/sdcard/.pala-stage3-archive-recovery-fixture-v1";
+  if (consumeDiagnosticMarker(path, "DEV-ARCHIVE-RESTART-208809\n"))
+    diagnosticRecovery = DiagnosticRecovery::Restart;
+  else if (consumeDiagnosticMarker(path, "DEV-ARCHIVE-POWER-208809\n"))
+    diagnosticRecovery = DiagnosticRecovery::PowerCut;
+}
+#endif
 
 std::string monthPath(Month month) {
   char date[8];
@@ -72,7 +109,16 @@ bool removeMember(Month month, const Member& member) {
   // after the confirmation, even if it matches an approved filename.
   if (!S_ISREG(info.st_mode) || static_cast<uint64_t>(info.st_size) != member.size ||
       static_cast<uint64_t>(info.st_mtime) != member.modified) return true;
-  return ::unlink(path.c_str()) == 0;
+  if (::unlink(path.c_str()) != 0) return false;
+#if PALA_STAGE3_DIAGNOSTICS
+  if (diagnosticFixtureArmed && !month.legacy && month.key == diagnosticFixtureMonth)
+    noteDiagnosticArchiveUnlink(++diagnosticFixtureUnlinks);
+  if (diagnosticRecovery != DiagnosticRecovery::None && !month.legacy && month.key == diagnosticRecoveryMonth) {
+    diagnosticCutAt = millis();
+    noteDiagnosticArchiveCutReady(diagnosticRecovery == DiagnosticRecovery::Restart);
+  }
+#endif
+  return true;
 }
 
 void finishMonth(Month month) {
@@ -97,7 +143,12 @@ std::string newToken() {
 
 void mountArchiveMonthDeletion() {
   mounted = true;
-  job.active();
+  const bool pending = job.active();
+#if PALA_STAGE3_DIAGNOSTICS
+  if (pending) armDiagnosticFixture();
+#else
+  (void)pending;
+#endif
 }
 
 bool archiveMonthDeletionActive() { return mounted && job.active(); }
@@ -111,8 +162,29 @@ void maintainArchiveMonthDeletion() {
     capacity.service(storageBusy, refreshRecordingSpace);
     return;
   }
+#if PALA_STAGE3_DIAGNOSTICS
+  if (diagnosticCutAt) {
+    const uint32_t elapsed = millis() - *diagnosticCutAt;
+    if (diagnosticRecovery == DiagnosticRecovery::Restart && elapsed >= 1500) {
+      stage2::configure("clock-fail-next-boot", 0);
+      ESP.restart();
+      return;
+    }
+    if (elapsed < 120000) return;
+    diagnosticCutAt.reset();
+    diagnosticRecovery = DiagnosticRecovery::None;
+  }
+  const auto progress = job.advance(removeMember, finishMonth, [] { return diagnosticCutAt || storageBusy(); });
+#else
   const auto progress = job.advance(removeMember, finishMonth, storageBusy);
+#endif
   capacity.observe(progress);
+#if PALA_STAGE3_DIAGNOSTICS
+  if (diagnosticFixtureArmed && progress == Progress::Completed) {
+    noteDiagnosticArchiveCompleted(diagnosticFixtureUnlinks);
+    diagnosticFixtureArmed = false;
+  }
+#endif
   if (progress == archive_month::Progress::Error) {
     failed = true;
     Serial.println("[Archive] Cannot replay the month deletion journal.");

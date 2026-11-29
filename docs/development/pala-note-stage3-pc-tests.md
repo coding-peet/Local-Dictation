@@ -1,5 +1,68 @@
 # Stage 3 PC acceptance
 
+## Production candidate RC2
+
+Build `pala_note_stage3` for `2.0.0-stage3-rc2`. This candidate includes
+the archive recovery fix verified on the development Note. Its production
+image excludes diagnostic gesture injection, archive test triggers, and
+the USB card-service commands. The application uses 82.4% of its flash
+partition and 31.4% of static RAM.
+
+- Application size is 2,754,928 bytes.
+- Application SHA-256 is
+  `b6ce6cc1fedd8ee1d12129c6a71046f0f8df8acd64ade63ef11522fb7fb5f199`.
+- The image checksum, embedded validation digest, ELF digest and partition
+  table passed verification. An offline update against the last verified
+  main Note flash readback preserved every byte outside the application image.
+
+The candidate is in `pala-stage3-release-rc2-20261129` under the build
+directory. It includes the production image, partition table, build receipt
+and a 31-file Bridge bundle. The Bridge manifest matches the previously
+qualified RC1 bundle, and the packaged settings page passed the Slovak and
+English loopback check. The release check also passed 438 Note and Bridge
+Python tests and 36 Web Companion tests. The native host suite passed on the
+same application logic before the RC2 version bump.
+
+The [hardware results](pala-note-stage3-physical-tests.md#archive-deletion-recovery-after-power-loss)
+cover archive REC priority and replay after a software restart without an RTC
+anchor and a physical USB power cut. They were obtained on the development
+Note with diagnostic firmware. RC2 has not yet been installed on the main
+Note.
+
+Before deployment, connect only the main Note ending in B128 over data USB,
+with its microSD removed. Verify its identity, current partition table and a
+fresh full flash backup. Check full flash readback before inserting the
+card. Set up the Stage 3 Bridge under Local Dictation before relying on
+Stage 3 Ask Kubo, recording intake or status routes. Live Calendar and Docs
+writes still need scoped test destinations and provider readback.
+
+## Historical production candidate RC1
+
+Build `pala_note_stage3` for `2.0.0-stage3-rc1`. It uses the same partition
+table as the diagnostic image and excludes bench input and trace commands.
+The build uses 82.4% of the application partition and 31.4% of static RAM.
+The app SHA-256 is
+`01d8a7a497ff110e9b1d100659409f2d6624baae7ead573f3748fb42dd42a258`.
+
+The candidate and 31-file Stage 3 Bridge bundle are in
+`pala-stage3-release-rc1-20261129` under the build directory. The Bridge
+package serves both Slovak and English Settings over loopback. The Note
+and Bridge suite passed 436 Python tests. The scoped live Workspace read
+returned four Calendar rows and three Saved items.
+
+The installed managed Bridge lacks the Stage 3 Ask Kubo, recorder intake
+and recorder status routes. Qualify the bundled Bridge for the deployment
+with the existing pairing. The development write grant covers Tasks.
+Calendar and Docs still need a scoped test destination and live readback.
+
+The bundled Bridge was tested as an isolated listener on 8443. The dev
+Note authenticated over Wi-Fi using its existing pin and pairing. A PC
+request using that pairing uploaded a synthetic WAV and retrieved a local
+70-byte transcript from the Stage 3 status route. A request without
+authentication returned 401. Ask Kubo returned 409 in the transcription-only
+profile. The actual Note was limited to readiness requests during the test.
+The trial evidence is under `paired-bridge-trial` in the RC1 build directory.
+
 The [physical test procedure](pala-note-stage3-physical-tests.md) lists the
 hardware checks that follow PC qualification.
 

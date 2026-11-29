@@ -1,4 +1,5 @@
 #include "Arduino.h"
+#include "../../config.h"
 #include "../../globals.h"
 #include "../../types.h"
 #include "rtc.h"
@@ -177,7 +178,7 @@ String rtcUtcIso() {
 
 bool syncTimeFromNTP(uint32_t timeoutMs) {
   if (WiFi.status() != WL_CONNECTED) return false;
-  configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+  configTzTime(LOCAL_TZ_RULE, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   uint32_t start = millis();
   struct tm timeinfo;
   while (millis() - start < timeoutMs) {

@@ -43,6 +43,16 @@ class RecorderFirstWiring(unittest.TestCase):
         work = source.split('if (command == "WORK-NEXT")', 1)[1].split("SyncQueueEntry selected;", 1)[0]
         self.assertIn('reply(owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY")', work)
 
+    def test_archive_recovery_uses_the_same_fat_timezone_before_and_after_clock_sync(self):
+        firmware = FIRMWARE.read_text(encoding="utf-8")
+        setup = firmware.split("void setup() {", 1)[1].split("void loop() {", 1)[0]
+        self.assertLess(setup.index('setenv("TZ", LOCAL_TZ_RULE, 1)'),
+                        setup.index("rtcSyncSystemFromChip()"))
+        self.assertLess(setup.index("tzset()"), setup.index("initializeStorage()"))
+        rtc = (APP / "rtc.cpp").read_text(encoding="utf-8")
+        ntp = rtc.split("bool syncTimeFromNTP(", 1)[1]
+        self.assertIn("configTzTime(LOCAL_TZ_RULE,", ntp)
+
     def test_archive_only_enumerates_the_requested_month(self):
         source = (APP / "network.cpp").read_text(encoding="utf-8")
         archive = source.split("static void handleRecorderArchive()", 1)[1].split("static bool positiveFormValue", 1)[0]
