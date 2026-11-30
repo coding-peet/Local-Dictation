@@ -26,15 +26,30 @@ same application logic before the RC2 version bump.
 The [hardware results](pala-note-stage3-physical-tests.md#archive-deletion-recovery-after-power-loss)
 cover archive REC priority and replay after a software restart without an RTC
 anchor and a physical USB power cut. They were obtained on the development
-Note with diagnostic firmware. RC2 has not yet been installed on the main
-Note.
+Note with diagnostic firmware.
 
-Before deployment, connect only the main Note ending in B128 over data USB,
-with its microSD removed. Verify its identity, current partition table and a
-fresh full flash backup. Check full flash readback before inserting the
-card. Set up the Stage 3 Bridge under Local Dictation before relying on
-Stage 3 Ask Kubo, recording intake or status routes. Live Calendar and Docs
-writes still need scoped test destinations and provider readback.
+### Main Note deployment and Workspace readback
+
+RC2 was installed on the main Note ending in B128 after verifying its USB
+identity and backing up the full flash. The post-install flash readback
+matched the RC2 application and preserved the bytes outside it. The Note
+booted with its microSD in place, and the USB archive check found all three
+sampled original transcripts.
+
+On 30 November 2026, paired USB settings readback confirmed Wi-Fi enabled
+and preferred, with Bluetooth still enabled. The Bridge managed by Local
+Dictation returned HTTPS 200 on port 8443 for the paired B128. Its online
+Workspace response contained one Calendar event and ten open items from
+the Google Tasks list configured under Notes.
+
+The HTTPS check ran from the PC. No new authenticated HTTPS contact was
+observed from B128 during the follow-up window. Physical display acceptance
+for both views remains open. On the undocked Note, triple-tap the upper
+button on Home to refresh over Wi-Fi, then open Calendar and Saved items
+and check their contents.
+
+Live Calendar and Docs writes still need scoped test destinations and
+provider readback.
 
 ## Historical production candidate RC1
 
