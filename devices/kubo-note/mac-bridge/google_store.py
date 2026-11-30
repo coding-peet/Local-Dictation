@@ -28,10 +28,13 @@ def google_credentials(state, interactive=False, *, scopes=None,
     return creds
 
 
-def apply_google(config, state, action, key):
+def apply_google(config, state, action, key, *, write=True, credentials=None):
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
-    events = build("calendar", "v3", credentials=google_credentials(state), cache_discovery=False).events()
+
+    if credentials is None:
+        credentials = google_credentials(state)
+    events = build("calendar", "v3", credentials=credentials, cache_discovery=False).events()
     zone = ZoneInfo(config.get("timezone", "Europe/Bratislava"))
     body = {"id": hashlib.sha256(key.encode()).hexdigest(), "summary": action["title"],
             "start": {"dateTime": action["due"] + ":00", "timeZone": zone.key},
@@ -39,11 +42,12 @@ def apply_google(config, state, action, key):
     if action["minutes"] >= 0:
         body["reminders"] = {"useDefault": False, "overrides": [
             {"method": "popup", "minutes": min(40320, action["minutes"])}]}
-    try:
-        events.insert(calendarId=config["calendar"], body=body).execute()
-    except HttpError as err:
-        if err.resp.status != 409:
-            raise
+    if write:
+        try:
+            events.insert(calendarId=config["calendar"], body=body).execute()
+        except HttpError as err:
+            if err.resp.status != 409:
+                raise
     saved = events.get(calendarId=config["calendar"], eventId=body["id"]).execute()
     if (saved.get("id") != body["id"] or saved.get("summary") != action["title"] or
             saved.get("status") == "cancelled"):
@@ -52,3 +56,7 @@ def apply_google(config, state, action, key):
         value = datetime.fromisoformat(saved[field]["dateTime"])
         if value.tzinfo is None or value.astimezone(zone).replace(tzinfo=None) != datetime.fromisoformat(action[key]):
             raise RuntimeError("Google Calendar did not confirm the selected interval.")
+    if "reminders" in body:
+        reminders = saved.get("reminders") or {}
+        if reminders.get("useDefault") is not False or body["reminders"]["overrides"][0] not in reminders.get("overrides", []):
+            raise RuntimeError("Google Calendar did not confirm the requested reminder.")

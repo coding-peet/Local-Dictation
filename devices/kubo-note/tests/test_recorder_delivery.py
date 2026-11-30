@@ -49,6 +49,72 @@ class RecorderDeliveryTest(unittest.TestCase):
                 self.assertEqual(resumed.actions[0][1], body)
             caption.assert_called_once_with(body)
 
+    def test_explicit_calendar_reminder_uses_a_frozen_calendar_plan(self):
+        from datetime import datetime, timedelta, timezone
+        from pala_google import classify_transcript
+        from recorder_delivery import prepare_delivery
+
+        text = ("Udalosť do kalendára aj s upozornením na 12. decembra, "
+                "7 hodín 10 minút, obsah poznámky skontroluj batérie.")
+        captured = datetime.now(timezone.utc).isoformat()
+        date = (datetime.now(timezone.utc) + timedelta(days=2)).date()
+        start = f"{date}T07:10"
+        end = f"{date}T07:40"
+        result = json.dumps({"kind": "event", "title": "Skontroluj batérie", "due": start,
+                             "end": end, "minutes": 0, "yearless": False,
+                             "originalTimeText": "12. decembra, 7 hodín 10 minút"})
+        config = {"destination": "google", "calendar": "primary", "processing_mode": "kubo"}
+        credentials = Mock(refresh_token="test-calendar-account", account="")
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("bridge.codex", return_value=result) as model, \
+                patch("google_store.google_credentials", return_value=credentials), \
+                patch("google_store.apply_google") as calendar, \
+                patch("recorder_delivery._api") as tasks:
+            self.assertEqual(classify_transcript(text)[0], "calendar")
+            with prepare_delivery(Path(folder), config, DEVICE, 42, captured, text, plan="") as first:
+                saved, digest = first.plan, first.digest
+                self.assertEqual(first.kind, "calendar")
+                self.assertTrue(first.settle("write"))
+            with prepare_delivery(Path(folder), config, DEVICE, 42, captured, text, plan=saved) as resumed:
+                self.assertEqual(resumed.digest, digest)
+                self.assertTrue(resumed.settle("reconcile"))
+            model.assert_called_once()
+            tasks.assert_not_called()
+            self.assertEqual([call.kwargs["write"] for call in calendar.call_args_list], [True, False])
+            self.assertEqual([call.args[2]["due"] for call in calendar.call_args_list], [start, start])
+            self.assertEqual([call.args[2]["minutes"] for call in calendar.call_args_list], [0, 0])
+
+    def test_home_last_delivery_uses_confirmed_recorder_settlement_once(self):
+        from datetime import datetime, timezone
+        from pala_google import DeliveryQueue, home_dashboard_payload
+        from recorder_delivery import dispatch_work
+
+        received = datetime(2026, 11, 30, 21, 11, tzinfo=timezone.utc).timestamp()
+        plan = Mock(digest="abc", plan="V2")
+        plan.settle.side_effect = [False, True, True]
+
+        @contextmanager
+        def planned(*args, **kwargs):
+            yield plan
+
+        request = {"note": 42, "text": "Test note", "mode": "write", "digest": "abc"}
+        config = {"processing_mode": "transcribe"}
+        with tempfile.TemporaryDirectory() as folder, patch(
+                "recorder_delivery.prepare_delivery", new=planned):
+            state = Path(folder)
+            queue = DeliveryQueue(state)
+            def settle(second, mode="write"):
+                with patch("pala_google.time.time", return_value=second):
+                    return dispatch_work(state, config, "/pala/recorder-apply", DEVICE,
+                                         {**request, "mode": mode})["confirmed"]
+            self.assertFalse(settle(received - 5))
+            self.assertEqual(home_dashboard_payload(state, config, DEVICE, queue=queue), "h2,-1,0,-")
+            self.assertTrue(settle(received))
+            self.assertTrue(settle(received + 80, "reconcile"))
+            self.assertEqual(home_dashboard_payload(state, config, DEVICE, queue=queue),
+                             "h2,-1,0,22:11")
+            self.assertEqual(home_dashboard_payload(state, config, "another", queue=queue), "h2,-1,0,-")
+
     def test_other_account_list_or_text_cannot_reuse_a_claim(self):
         def digest(account="account", target="target", text="dictation"):
             return plan_digest("MAC", 1073743000, "2026-11-25T10:00:00Z", text, account, target, "general")

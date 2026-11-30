@@ -983,7 +983,7 @@ def _recorder_protocol(link, *, intake=False):
 
 def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_note=None, one=False):
     from pala_google import DestinationUnavailable
-    from recorder_delivery import prepare_delivery
+    from recorder_delivery import prepare_delivery, settle_recorder_delivery
 
     after = only_note - 1 if only_note is not None else 0
     if "workspace_tasks_delivery" in bridge.config:
@@ -1053,7 +1053,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                 if claim not in (["CLAIMED"], ["RECONCILE"]):
                     raise UsbSyncError("Invalid recorder delivery claim.")
                 mode = "write" if claim == ["CLAIMED"] else "reconcile"
-                if not plan.settle(mode):
+                if not settle_recorder_delivery(bridge.state, device, note, plan, mode):
                     continue
                 _check_stop(stop)
                 if _exchange(link, f"WORK-DONE {note} {plan.digest}") != ["DELIVERED", str(note)]:

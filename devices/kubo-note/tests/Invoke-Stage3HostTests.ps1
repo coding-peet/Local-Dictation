@@ -10,7 +10,11 @@ $vcvars = (Get-Item -LiteralPath $VsEnvironment).FullName
 $stage3Output = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $include = Join-Path $stage3Output 'stage3_archive_handlers.inc'
 
-py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include --recording-screen (Join-Path $stage3Output 'recording_screen_host.inc') --wifi-intake (Join-Path $stage3Output 'stage3_wifi_intake.inc') --silent-work (Join-Path $stage3Output 'stage3_silent_work.inc')
+py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include `
+    --recording-screen (Join-Path $stage3Output 'recording_screen_host.inc') `
+    --wifi-intake (Join-Path $stage3Output 'stage3_wifi_intake.inc') `
+    --silent-work (Join-Path $stage3Output 'stage3_silent_work.inc') `
+    --display-pages (Join-Path $stage3Output 'stage3_display_pages.inc')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $viewTests = ''
@@ -38,6 +42,11 @@ set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemR
 call "$vcvars" >nul
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 set "NOTE=$note"
+cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_display_pages.cpp" /Fe:test_stage3_display_pages.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_stage3_display_pages.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 monthly display page cases passed.
 cl /nologo /EHsc /std:c++20 /utf-8 /DPALA_SPEECH_STREAM_HOST_TEST /I"%NOTE%\tests" /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_speech_stream.cpp" "%NOTE%\pala_note\src\app\speech_stream.cpp" /Fe:test_stage3_speech_stream.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_speech_stream.exe

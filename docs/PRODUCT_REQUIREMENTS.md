@@ -1176,9 +1176,18 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   offline snapshot for up to 24 hours. Workspace MCP read access requests
   only Tasks read access and Calendar events read access. Ask Kubo can search
   the web and read tasks on request. Account writes use dictation and sync.
+- Open the enabled monthly overviews with the upper button on Home, then
+  advance to Calendar and Saved items. The lower button opens Saved items
+  directly from Home.
 - Refresh Home from an available paired Bridge on an upper triple tap.
   This includes Codex allowance, open tasks and weather with an empty queue
   and with transcript delivery or local transcription unavailable.
+- Show a stopwatch and the count of completely transferred recordings
+  awaiting transcription or filing. Keep the open task count separate. Show
+  the time of the latest verified delivery when there is no work waiting.
+- Route an explicit, unambiguous future appointment to the configured Google
+  Calendar with its requested alert. Preserve a locally saved transcript if
+  the start is ambiguous or provider delivery is unconfirmed.
 - Use the configured AI model to title long saved notes. Keep the details
   and reuse the title if delivery is retried.
 - Keep purchase items free of internal delivery codes. Merge known forms of

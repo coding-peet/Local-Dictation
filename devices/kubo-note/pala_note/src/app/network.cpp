@@ -1731,7 +1731,9 @@ static bool deliverRecorderText(int note) {
   if (!exchange("/pala/recorder-apply", receipt) || !(receipt["confirmed"] | false) ||
       digest != String(receipt["digest"] | "")) return false;
   stage2::transport("wifi", "confirmed", note);
-  return finishRecorderDelivery(note, digest);
+  if (!finishRecorderDelivery(note, digest)) return false;
+  if (!recordingRequestedDuringSync() && selectedWifiBridge().id == peer) refreshHomeDelivery();
+  return true;
 }
 #endif
 

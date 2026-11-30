@@ -866,9 +866,9 @@ void drawHomeOpenLabel(int center, bool slovak) {
 
 enum class HomeDeliveryIcon { None, Stopwatch, Check };
 
-void drawHomeGoogleLabel(int center, HomeDeliveryIcon icon, bool slovak) {
+void drawHomeDeliveryLabel(int center, HomeDeliveryIcon icon, TextId text, note_ui::Language language) {
   const bool checked = icon == HomeDeliveryIcon::Check;
-  const char* label = checked ? note_ui::epaperText(slovak ? note_ui::Language::Slovak : note_ui::Language::English, TextId::Delivered) : "Google";
+  const char* label = note_ui::epaperText(language, text);
   const int iconWidth = checked ? 11 : 14;
   const int iconSpace = icon == HomeDeliveryIcon::None ? 0 : iconWidth + 4;
   const int x = center - (iconSpace + textW(label, 1)) / 2;
@@ -889,12 +889,19 @@ void drawHomeGoogleLabel(int center, HomeDeliveryIcon icon, bool slovak) {
   }
   const int labelX = x + iconSpace;
   drawStr(labelX, y, label, 1, BLACK);
-  if (checked && slovak) {
-    // The native font is ASCII. Place the caron and acute above their lowercase glyphs.
+  if (language != note_ui::Language::Slovak) return;
+  // The native font is ASCII. Draw the accents above the corresponding glyphs.
+  if (text == TextId::Delivered) {
     const int caron = labelX + textW("Doru", 1) + textW("c", 1) / 2;
     const int acute = labelX + textW("Dorucen", 1) + textW("e", 1) / 2;
     line(caron - 2, y - 1, caron, y + 1, BLACK);
     line(caron, y + 1, caron + 2, y - 1, BLACK);
+    line(acute - 1, y + 1, acute + 2, y - 1, BLACK);
+  } else if (text == TextId::HomeWaiting) {
+    const int caron = labelX + textW("C", 1) / 2;
+    const int acute = labelX + textW("Cak", 1) + textW("a", 1) / 2;
+    line(caron - 2, y - 3, caron, y - 1, BLACK);
+    line(caron, y - 1, caron + 2, y - 3, BLACK);
     line(acute - 1, y + 1, acute + 2, y - 1, BLACK);
   }
 }
@@ -971,17 +978,20 @@ void showIdle(int pendingCount, int batteryPercent) {
   drawHomeOpenLabel(left, slovak);
   drawHomeDeliveryCount(left, counts.generalOpen);
 #if PALA_STAGE3
-  if (recorderProcessingPending()) {
-    drawHomeDeliveryValue(right, note_ui::epaperText(screenLanguage(), TextId::HomeProcessing));
-  } else
+  const int waiting = recorderAwaitingFilingCount();
+  const auto waitingLabel = TextId::HomeWaiting;
+#else
+  const int waiting = counts.waiting;
+  const auto waitingLabel = TextId::HomeGoogle;
 #endif
-  if (counts.waiting > 0) {
-    drawHomeGoogleLabel(right, HomeDeliveryIcon::Stopwatch, false);
-    drawHomeDeliveryCount(right, counts.waiting);
+  const auto language = screenLanguage();
+  if (waiting > 0) {
+    drawHomeDeliveryLabel(right, HomeDeliveryIcon::Stopwatch, waitingLabel, language);
+    drawHomeDeliveryCount(right, waiting);
   } else {
-    const bool delivered = counts.waiting == 0 && counts.lastDelivery[0];
-    drawHomeGoogleLabel(right, delivered ? HomeDeliveryIcon::Check : HomeDeliveryIcon::None,
-                        slovak);
+    const bool delivered = waiting == 0 && counts.lastDelivery[0];
+    drawHomeDeliveryLabel(right, delivered ? HomeDeliveryIcon::Check : HomeDeliveryIcon::None,
+                          delivered ? TextId::Delivered : TextId::HomeGoogle, language);
     drawHomeDeliveryValue(right, delivered ? counts.lastDelivery : "-");
   }
   note_display::present(note_display::Refresh::Regular, nullptr, true);
@@ -1087,8 +1097,12 @@ void showCalendarMonth(int monthOffset, bool moreDisplayPages) {
       }
     }
   }
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+  drawFooter(caption(moreDisplayPages ? TextId::Next : TextId::Calendar), caption(TextId::Home), BLACK);
+#else
   if (moreDisplayPages) drawFooter(caption(TextId::Next), caption(TextId::Home), BLACK);
   else drawFooterCentered(caption(TextId::Home), BLACK);
+#endif
   refresh();
 }
 

@@ -48,8 +48,35 @@ for both views remains open. On the undocked Note, triple-tap the upper
 button on Home to refresh over Wi-Fi, then open Calendar and Saved items
 and check their contents.
 
-Live Calendar and Docs writes still need scoped test destinations and
-provider readback.
+### B128 field-test follow-up on 30 November 2026
+
+The production follow-up build restores the enabled monthly overviews and
+adds an explicit waiting count on Home. The count covers recordings fully
+accepted by the Bridge while transcription or filing is pending. Home uses
+the latest confirmed device delivery time when no recording is waiting.
+
+The build from `pala-stage3-feedback-20261130` was installed on the main Note
+ending in B128. Its application SHA-256 is
+`8b49e05fafa0cb5797ca700c9733d9c9bd7a0ed978d4174290f11545372a9670`.
+Full 8 MiB readback matched the expected image and verified all bytes outside
+the application write. The Note answered on the existing paired USB link.
+USB readback also confirmed restoration of the default sleep policy.
+
+The managed Bridge returned HTTPS 200 on port 8443. A Google OAuth client in
+Personal mode was authorized only for events in calendars owned by the
+account. A forced offline refresh succeeded. The existing read grant
+independently verified the test event and its requested alert.
+
+A new dictation from the physical B128 created a Google Calendar event with
+an explicit 15-minute alert. Provider readback confirmed the interval and a
+popup alert 15 minutes before the start. The Bridge stored the delivery at
+23:39:47 local time and returned 23:39 in the Home response for B128.
+The operator confirmed the recording went through. Direct observation of
+the waiting and delivered indicators on the Note display remains open.
+
+The Python suite ran 440 tests with one skip. The native Stage 3 suite
+covered monthly navigation, waiting counts, Wi-Fi intake, and Workspace
+views. Live Docs writes still need a scoped test destination and readback.
 
 ## Historical production candidate RC1
 

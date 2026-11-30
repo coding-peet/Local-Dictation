@@ -24,14 +24,21 @@ bool loaded = false;
 std::vector<int> obsolete;
 #if PALA_STAGE3
 std::atomic<bool> processingActive{false};
+std::atomic<int> awaitingFiling{0};
 // A readable user-modified status log and its original queue evidence both
 // survive until deletion of the archive month. These IDs consume no job slot.
 std::vector<int> conflictingSilenceLogs;
 
 void refreshProcessingStatus() {
-  processingActive.store(std::any_of(noteIndex.begin(), noteIndex.end(),
-      [](const NoteEntry& note) { return note.processing; }),
-      std::memory_order_relaxed);
+  bool processing = false;
+  int waiting = 0;
+  for (const auto& note : noteIndex) {
+    processing |= note.processing;
+    // An active transcript still needs organization, even after audio processing ends.
+    if (note.processing || note.hasText) ++waiting;
+  }
+  processingActive.store(processing, std::memory_order_relaxed);
+  awaitingFiling.store(waiting, std::memory_order_relaxed);
 }
 #endif
 
@@ -283,6 +290,7 @@ bool recorderHasUnsubmittedAudio() {
 }
 
 bool recorderProcessingPending() { return processingActive.load(std::memory_order_relaxed); }
+int recorderAwaitingFilingCount() { return awaitingFiling.load(std::memory_order_relaxed); }
 
 bool discardRecorderArchiveWork(int note) {
   if (!monthly_recordings::sequence(note) || !cleanup(note)) return false;
@@ -340,6 +348,9 @@ bool finishRecorderDelivery(int note, const String& digest) {
   if (!cleanup(note)) return false;
   const auto at = findWork(note);
   if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
+#if PALA_STAGE3
+  refreshProcessingStatus();
+#endif
   return true;
 }
 

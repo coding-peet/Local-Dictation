@@ -20,18 +20,17 @@ constexpr char directory[] = "./sdcard/.pala-work";
 constexpr size_t maxActive = 4096;
 bool loaded = true;
 std::vector<NoteEntry> noteIndex;
-std::vector<int> obsolete, conflictingSilenceLogs;
+std::vector<int> obsolete;
 enum class SyncQueueKind { None, Audio, Organization };
 struct SyncQueueEntry { int note; SyncQueueKind kind; };
-std::atomic<bool> processingActive{false};
-void refreshProcessingStatus() {
-  processingActive = std::any_of(noteIndex.begin(), noteIndex.end(), [](auto row) { return row.processing; });
-}
+void refreshProcessingStatus();
+extern std::vector<int> conflictingSilenceLogs;
 void startRecorderWork() { loaded = false; noteIndex.clear(); obsolete.clear(); conflictingSilenceLogs.clear(); refreshProcessingStatus(); }
 std::string workPath(int note, const char* suffix);
 std::string archivePath(int note, const char* ext);
 bool recorderArchivedNoSpeech(int note);
 auto storedNoteTranscript(int note) { return note_transcript::inspect(archivePath(note, "txt").c_str()); }
+bool noteHasCommittedTranscript(int note) { return note_transcript::committed(storedNoteTranscript(note)); }
 String queueField(int note, const char* key, const char* archivedValue) {
   String field;
   assert(note_transcript::readField(workPath(note, ".queue").c_str(), key, field));
@@ -62,10 +61,40 @@ void captureJob(int note, std::string_view reason = "no speech recognized") {
     queue << "state=blocked\nerror=" << reason << "\n";
   }
 }
+void checkHomeFilingCount() {
+  const int first = monthly_recordings::makeId(7, capture);
+  const int second = monthly_recordings::makeId(8, capture);
+  captureJob(first, "");
+  captureJob(second, "");
+  assert(registerRecorderWork(first) && registerRecorderWork(second));
+  // An audio job with no final acceptance marker may have sent only some parts.
+  assert(recorderAwaitingFilingCount() == 0);
+  assert(markRecorderProcessing(first) && markRecorderProcessing(first));
+  assert(recorderAwaitingFilingCount() == 1);
+  assert(markRecorderProcessing(second) && recorderAwaitingFilingCount() == 2);
+
+  startRecorderWork();
+  assert(loadJob(first, true) && loadJob(second, true));
+  loaded = true;
+  refreshProcessingStatus();
+  assert(recorderAwaitingFilingCount() == 2);
+
+  assert(note_transcript::storeOnce(archivePath(first, "txt").c_str(), "Complete transcript."));
+  assert(registerRecorderWork(first) && recorderAwaitingFilingCount() == 2);
+  const String digest(64, 'a');
+  assert(claimRecorderDelivery(first, digest) == recorder_work::Claim::Granted);
+  assert(finishRecorderDelivery(first, digest) && recorderAwaitingFilingCount() == 1);
+
+  { std::ofstream queue(workPath(second, ".queue")); queue << "state=blocked\nerror=no speech recognized\n"; }
+  assert(clearRecorderProcessing(second) && recorderAwaitingFilingCount() == 0);
+  assert(recorderArchivedNoSpeech(second) && fs::exists(receiptPath(first)));
+}
+
 void run() {
   fs::create_directories(directory);
   fs::create_directories("./sdcard/notes");
   monthly_recordings::firstNewSequence = 3;
+  checkHomeFilingCount();
   const int legacy = monthly_recordings::makeId(2,capture);
   const int current = monthly_recordings::makeId(3,capture);
   const int next = monthly_recordings::makeId(4,capture);

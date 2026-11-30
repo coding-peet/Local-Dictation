@@ -34,3 +34,12 @@ constexpr int nextDisplayPageIndex(const char* order, int after, bool wrap = tru
   }
   return wrap ? -1 : after;
 }
+
+constexpr int nextMonthDisplayPageIndex(const char* order, int after) {
+  for (int index = after + 1; index < kDisplayPageCount; ++index) {
+    const auto page = static_cast<DisplayPage>(order[index]);
+    if (page == DisplayPage::CurrentMonth || page == DisplayPage::NextMonth ||
+        page == DisplayPage::MonthAfterNext) return index;
+  }
+  return -1;
+}

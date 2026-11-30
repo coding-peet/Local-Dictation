@@ -232,7 +232,8 @@ enum class WeekdayWidth { Short, Narrow };
   X(UnitKeys, "kľúče", "kluce", "keys") \
   X(UnitItems, "položky", "polozky", "items") \
   X(AuditStorage, "Kontrolujem úložisko", "Kontrolujem ulozisko", "Checking storage") \
-  X(HomeProcessing, "Spracovanie", "Spracovanie", "Processing")
+  X(HomeGoogle, "Google", "Google", "Google") \
+  X(HomeWaiting, "Čaká sa", "Caka sa", "Waiting")
 
 enum class TextId : std::size_t {
 #define NOTE_UI_ID(id, sk, epaperSk, en) id,

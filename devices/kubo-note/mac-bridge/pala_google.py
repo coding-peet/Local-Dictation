@@ -71,7 +71,7 @@ CALENDAR = re.compile(
     r"^(?:prosim[\s,:]+)?(?:termin\s*[:,]"
     rf"|(?:pridaj|naplanuj|zapis|vytvor|napis|vloz){SPOKEN_COURTESY}[\s,]+"
     r"(?:osobny\s+)?(?:termin|udalost)\b"
-    rf"|(?:{CALENDAR_COMMAND})?{CALENDAR_TARGET})",
+    rf"|(?:(?:{CALENDAR_COMMAND})|(?:(?:udalost|termin|pripomienka)\s+))?{CALENDAR_TARGET})",
     re.IGNORECASE,
 )
 CALENDAR_SUFFIX = re.compile(
@@ -226,6 +226,10 @@ class DeliveryQueue:
             if "recording_id" not in columns:
                 db.execute("ALTER TABLE google_actions ADD COLUMN recording_id TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS google_actions_device ON google_actions(device)")
+            db.execute("""CREATE TABLE IF NOT EXISTS recorder_deliveries (
+                device TEXT NOT NULL, note INTEGER NOT NULL, confirmed_at REAL NOT NULL,
+                PRIMARY KEY (device, note)
+            )""")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcript_receipts'").fetchone():
                 db.execute("""CREATE TABLE transcript_receipts (
                     recording TEXT PRIMARY KEY, route INTEGER NOT NULL, captured TEXT)""")
@@ -348,6 +352,11 @@ class DeliveryQueue:
                 FROM transcript_receipts r JOIN note_transcripts n ON n.id=r.recording
                 WHERE n.device=? ORDER BY r.rowid""", (device.casefold(),)).fetchall()
 
+    def record_recorder_delivery(self, device, note):
+        with self.database() as db:
+            db.execute("INSERT OR IGNORE INTO recorder_deliveries VALUES(?,?,?)",
+                       (device.casefold(), note, time.time()))
+
     def home_counts(self, device, bindings, *, now=None, with_last=False):
         # The firmware clock uses the Central European time and DST rules.
         zone = ZoneInfo("Europe/Bratislava")
@@ -367,10 +376,16 @@ class DeliveryQueue:
                     waiting.add(recording)
                 if complete and confirmation is not None:
                     confirmed[recording] = max(confirmed.get(recording, 0), confirmation)
+            latest_recorder = db.execute("SELECT MAX(confirmed_at) FROM recorder_deliveries WHERE device=?",
+                                         (device.casefold(),)).fetchone()[0] if with_last else None
         completed = [stamp for recording, stamp in confirmed.items() if recording not in waiting]
         delivered = sum(start <= stamp < end for stamp in completed)
         result = (today.isoformat(), delivered, len(waiting))
-        return (*result, max(completed, default=None)) if with_last else result
+        if not with_last:
+            return result
+        if latest_recorder is not None:
+            completed.append(latest_recorder)
+        return (*result, max(completed, default=None))
 
     def pending(self):
         with self.database() as db:

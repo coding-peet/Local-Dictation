@@ -1478,7 +1478,11 @@ void showAgendaPage() {
     showTodayAgenda(true, agendaPage, AgendaNavigation::EventsShortcut);
   } else {
     const auto page = static_cast<DisplayPage>(activeDisplayPages[displayPageIndex]);
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+    const bool morePages = nextMonthDisplayPageIndex(activeDisplayPages.c_str(), displayPageIndex) >= 0;
+#else
     const bool morePages = nextDisplayPageIndex(activeDisplayPages.c_str(), displayPageIndex) >= 0;
+#endif
     if (page == DisplayPage::Tasks || page == DisplayPage::Events) {
       const auto navigation = morePages ? AgendaNavigation::MoreDisplayPages : AgendaNavigation::LastDisplayPage;
       showTodayAgenda(page == DisplayPage::Events, agendaPage, navigation);
@@ -1498,6 +1502,14 @@ void returnFromAgenda() {
 }
 
 void advanceDisplayPage(bool fromHome) {
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+  if (fromHome) {
+    activeDisplayPages = palaDisplayPages();
+    displayPageIndex = -1;
+  }
+  const int next = nextMonthDisplayPageIndex(activeDisplayPages.c_str(), displayPageIndex);
+  displayPageIndex = next >= 0 ? next : kWorkspaceCalendarPage;
+#else
 #if PALA_WORKSPACE_CALENDAR
   if (fromHome) {
     displayPageIndex = kWorkspaceCalendarPage;
@@ -1522,6 +1534,7 @@ void advanceDisplayPage(bool fromHome) {
     if (!fromHome) returnFromAgenda();
     return;
   }
+#endif
   state = STATE_AGENDA;
   agendaPage = 0;
   showAgendaPage();
@@ -1726,7 +1739,7 @@ void handleAgenda() {
     } else if (input.upper && agendaPage + 1 < workspaceSavedItemsPages()) {
       ++agendaPage;
       showAgendaPage();
-    } else {
+    } else if (!input.upper || palaDisplayPagesWrap()) {
       returnFromAgenda();
     }
     return;

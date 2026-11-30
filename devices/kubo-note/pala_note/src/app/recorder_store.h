@@ -18,6 +18,7 @@ bool markRecorderProcessing(int note);
 bool clearRecorderProcessing(int note);
 bool recorderArchivedNoSpeech(int note);
 bool recorderProcessingPending();
+int recorderAwaitingFilingCount();
 bool recorderHasUnsubmittedAudio();
 #endif
 bool recorderDeliveryPlan(int note, const String& proposed, String& selected);

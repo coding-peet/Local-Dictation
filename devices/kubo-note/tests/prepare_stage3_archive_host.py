@@ -50,13 +50,15 @@ def silent_work(store):
         return store[start:store.index(end, start)]
 
     # The native scenario uses a private ./sdcard directory instead of a device mount.
+    processing = span("std::atomic<bool> processingActive", "#endif\n\nstd::string workPath(")
     replay = span("std::string workPath(", "int jobNumber(")
-    reserve = span("bool reserveRecorderWork(", "bool registerRecorderWork(")
+    reserve = span("bool reserveRecorderWork(", "bool visitRecorderWork(")
     visits = span("bool visitRecorderWork(", "#if PALA_STAGE3\nbool markRecorderProcessing(")
     status = span("bool markRecorderProcessing(", "#endif\n\nSyncQueueCounts recorderWorkCounts(")
     replay = replay.replace("  return base;", '  return "." + std::string(base);')
     replay = replay.replace('String("/sdcard")', 'String("./sdcard")')
-    return replay + reserve + visits + status
+    filing = store[store.index("recorder_work::Claim claimRecorderDelivery("):store.rindex("\n#endif")]
+    return processing + replay + reserve + visits + status + filing
 
 
 def main():
@@ -65,6 +67,7 @@ def main():
     parser.add_argument("--recording-screen",type=Path)
     parser.add_argument("--wifi-intake", type=Path)
     parser.add_argument("--silent-work", type=Path)
+    parser.add_argument("--display-pages", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     source = (root / "pala_note/src/app/network.cpp").read_text(encoding="utf-8")
@@ -72,9 +75,17 @@ def main():
     if args.silent_work:
         store = (root / "pala_note/src/app/recorder_store.cpp").read_text(encoding="utf-8")
         args.silent_work.write_text(silent_work(store), encoding="utf-8", newline="\n")
-    if args.wifi_intake:
+    if args.wifi_intake or args.display_pages:
         sketch = (root / "pala_note/pala_note.ino").read_text(encoding="utf-8")
+    if args.wifi_intake:
         args.wifi_intake.write_text(wifi_intake(source, sketch), encoding="utf-8", newline="\n")
+    if args.display_pages:
+        start = sketch.index("void advanceDisplayPage(bool fromHome) {")
+        stop = sketch.index("void enterAquarium()", start)
+        input_start = sketch.index("void handleAgenda() {")
+        input_stop = sketch.index("#if PALA_BRIDGE_DISCOVERY\nbool yieldBacklogToUsb()", input_start)
+        args.display_pages.write_text(sketch[start:stop] + sketch[input_start:input_stop],
+                                      encoding="utf-8", newline="\n")
     if args.recording_screen:
         ui=(root / "pala_note/src/app/ui.cpp").read_text(encoding="utf-8")
         start=ui.index("void paintRecordingScreen(")
