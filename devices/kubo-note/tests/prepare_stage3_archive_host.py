@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def handlers(source):
-    first = "static void sendFileByNum("
+    first = "#if PALA_RECORDER_FIRST\nstatic bool streamArchiveText("
     end = "static bool positiveFormValue(const char* name, int& value) {"
     if source.count(first) != 1 or source.count(end) != 1:
         raise ValueError("Archive handler boundaries changed. Update the host harness.")
@@ -68,10 +68,16 @@ def main():
     parser.add_argument("--wifi-intake", type=Path)
     parser.add_argument("--silent-work", type=Path)
     parser.add_argument("--display-pages", type=Path)
+    parser.add_argument("--archive-settings-version", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     source = (root / "pala_note/src/app/network.cpp").read_text(encoding="utf-8")
     args.output.write_text(handlers(source), encoding="utf-8", newline="\n")
+    if args.archive_settings_version:
+        config = (root / "pala_note/src/app/note_config.cpp").read_text(encoding="utf-8")
+        start = config.index("void addHeapUsage(")
+        end = config.index("void startPair(", start)
+        args.archive_settings_version.write_text(config[start:end], encoding="utf-8", newline="\n")
     if args.silent_work:
         store = (root / "pala_note/src/app/recorder_store.cpp").read_text(encoding="utf-8")
         args.silent_work.write_text(silent_work(store), encoding="utf-8", newline="\n")

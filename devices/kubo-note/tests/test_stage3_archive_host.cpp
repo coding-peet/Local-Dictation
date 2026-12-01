@@ -3,6 +3,7 @@
 
 #include "stage3_archive_host.h"
 #include "archive_month.h"
+#include "html_escape.h"
 #include "viewer_catalog.h"
 #include <cassert>
 
@@ -229,7 +230,66 @@ void testLongRecordingDownloadAndTranscript() {
   sendFileByNum("txt","text/plain",true);
   assert(transferServer.socket.bytes=="all words");
 }
+void testTranscriptReaderShowsTheCompleteEscapedTextAndKeepsDownload() {
+  reset();
+  const int note = id(1);
+  const auto base = "/recordings/202612/" + filename(note, "wav");
+  const auto full = std::string(511, 'a') + "\xc5\xa1 <script>&</script>\n\n" + std::string(700, 'b');
+  fixture::files["/recordings/202612/" + filename(note, "txt")] = "short copy";
+  fixture::files[base + ".transcript"] = full;
+  fixture::directories["/sdcard/recordings/202612"] = {filename(note, "wav"), filename(id(2), "wav")};
+
+  transferServer.args["month"] = "202612";
+  handleRecorderArchive();
+  const String link = "/txt?num=" + String(note);
+  assert(transferServer.body.find(link + "&amp;view=1") != std::string::npos);
+  assert(occurrences(transferServer.body, "view=1") == 1);
+  assert(fixture::openedFiles.empty());
+
+  transferServer = {};
+  transferServer.args = {{"num", String(note)}, {"view", "1"}};
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.status == 200 && transferServer.complete);
+  assert(transferServer.mime == "text/html; charset=utf-8");
+  assert(transferServer.headers.count("Content-Disposition") == 0);
+  assert(transferServer.body.find(link + "'") != std::string::npos);
+  assert(transferServer.body.find("month=202612") != std::string::npos);
+  assert(transferServer.body.find(std::string(511, 'a') + "\xc5\xa1 &lt;script&gt;&amp;&lt;/script&gt;\n\n" +
+                                 std::string(700, 'b')) != std::string::npos);
+  assert(transferServer.body.find("short copy") == std::string::npos);
+  assert(fixture::maxRead == 512 && fixture::closedFiles == 1);
+
+  transferServer = {};
+  transferServer.args = {{"num", String(note)}, {"view", "1"}};
+  transferServer.recAfterChunk = true;
+  sendFileByNum("txt", "text/plain", true);
+  assert(!transferServer.complete && !transferServer.client().connected());
+  assert(transferServer.body.find(std::string(600, 'b')) == std::string::npos);
+
+  fixture::rec = false;
+  transferServer = {};
+  transferServer.args = {{"num", String(note)}};
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.headers.count("Content-Disposition") == 1);
+  assert(transferServer.socket.bytes == full);
+
+  reset();
+  monthly_recordings::firstNewSequence = 2;
+  fixture::files["/notes/202612/" + filename(note, "txt")] = "earlier transcript";
+  transferServer.args = {{"num", String(note)}, {"view", "1"}};
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.status == 200 && transferServer.complete);
+  assert(transferServer.body.find("month=202612&amp;legacy=1") != std::string::npos);
+  assert(transferServer.body.find("earlier transcript") != std::string::npos);
+
+  transferServer = {};
+  transferServer.args = {{"num", String(id(2))}, {"view", "1"}};
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.status == 404);
+}
+
 int main() {
+  testTranscriptReaderShowsTheCompleteEscapedTextAndKeepsDownload();
   testLongRecordingDownloadAndTranscript();
   testValidateMonthBeforeOpeningCardAndLoadOnlyTheSelectedDirectory();
   testMonthAgreementAndPaginationWithoutOpeningWavFiles();

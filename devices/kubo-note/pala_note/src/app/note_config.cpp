@@ -3,6 +3,7 @@
 #include "../../config.h"
 
 #include "note_access.h"
+#include "archive_settings.h"
 
 #include "battery.h"
 #include "bluetooth_sync.h"
@@ -49,6 +50,7 @@ Enrollment pending;
 uint32_t usbAttachment = 0;
 bool usbPresent = false;
 bool bleEnableRequested = false;
+uint32_t bleEnableRequestedAt = 0;
 String csrf;
 mbedtls_hmac_drbg_context randomGenerator;
 bool entropyReady = false;
@@ -109,10 +111,43 @@ void addHeapUsage(JsonObject device, const char* key, const HeapUsage& usage) {
   values.add(usage.peakPercent());
 }
 
+void addDeviceHealth(JsonObject device, bool recorderDetails) {
+  const BatteryReading battery = readBattery();
+  if (battery.valid) device["batteryPercent"] = battery.percent;
+  const MemoryTelemetry memory = readMemoryTelemetry();
+  addHeapUsage(device, "ramUsage", memory.internal);
+  addHeapUsage(device, "psramUsage", memory.psram);
+#if PALA_RECORDER_FIRST
+  if (recorderDetails) {
+    device["firmware"] = FIRMWARE_VERSION;
+    if (syncQueueReady()) {
+      const auto counts = syncQueueCounts();
+      device["pendingAudio"] = counts.audio;
+      device["pendingDelivery"] = counts.organization;
+    }
+    const auto total = recordingTotalMiB();
+    if (total) {
+      device["sdUsedMiB"] = recordingUsedMiB();
+      device["sdTotalMiB"] = total;
+    }
+  }
+#endif
+}
+
 void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocument& result) {
   const String section = request["section"] | "";
   const int wifiCount = palaWifiProfileCount();
   const int peerCount = notePeerCount();
+  const bool bluetooth = link == NoteConfigTransport::Bluetooth;
+  const bool pagedHealth = bluetooth && request["pagedHealth"] == true;
+  if (bluetooth && section == "health") {
+    addDeviceHealth(result["health"].to<JsonObject>(), true);
+#if PALA_STAGE3
+    result["health"]["archiveVersion"] = 2;  // Paired BLE archive continuation.
+#endif
+    result["enableBlePairing"] = bluetoothEnrollmentAvailable();
+    return;
+  }
   if (!section.isEmpty()) {
     if (!request["index"].is<int>()) { fillResult(result, &note_error::ErrInvalidPageIndex); return; }
     const int index = request["index"].as<int>();
@@ -134,6 +169,9 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
   device["weeklyCodexLimit"] = palaPrefersWeeklyCodexLimit();
   device["keepsWifiPassword"] = true;
   device["memoryTrash"] = !PALA_RECORDER_FIRST;
+#if PALA_STAGE3
+  if (link == NoteConfigTransport::Usb) device["archiveVersion"] = 1;
+#endif
   device["r"] = 1;  // Compact wire capability within the BLE settings frame.
   device["webPasswordConfigured"] = noteAccessConfigured();
   device[link == NoteConfigTransport::Web ? "webPasswordRequired" : "pa"] = noteAccessPasswordRequired();
@@ -145,26 +183,11 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
 #endif
   device["pageWrap"] = palaDisplayPagesWrap();
   device["wifiEnabled"] = palaWifiEnabled();
-  const BatteryReading battery = readBattery();
-  if (battery.valid) device["batteryPercent"] = battery.percent;
-  const MemoryTelemetry memory = readMemoryTelemetry();
-  addHeapUsage(device, "ramUsage", memory.internal);
-  addHeapUsage(device, "psramUsage", memory.psram);
+  if (!pagedHealth) addDeviceHealth(device, !bluetooth);
+  if (link == NoteConfigTransport::Usb) result["enableBlePairing"] = bluetoothEnrollmentAvailable();
 #if PALA_RECORDER_FIRST
   device["rf"] = 1;
-  if (link == NoteConfigTransport::Web) {
-    const auto pending = syncQueueCounts();
-    if (syncQueueReady()) {
-      device["pendingAudio"] = pending.audio;
-      device["pendingDelivery"] = pending.organization;
-    }
-    if (recordingTotalMiB()) {
-      device["sdUsedMiB"] = recordingUsedMiB();
-      device["sdTotalMiB"] = recordingTotalMiB();
-    }
-    device["recorderFirst"] = true;
-    device["firmware"] = FIRMWARE_VERSION;
-  }
+  if (link == NoteConfigTransport::Web) device["recorderFirst"] = true;
 #endif
 #if PALA_BRIDGE_DISCOVERY
   device["preferBluetooth"] = palaPreferBluetooth();
@@ -181,6 +204,7 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
     JsonObject counts = result["pageCounts"].to<JsonObject>();
     counts["wifi"] = wifiCount;
     counts["peers"] = peerCount;
+    if (pagedHealth) counts["health"] = 1;
   } else {
     for (int i = 0; i < wifiCount; ++i) addWifi(wifi, i);
     for (int i = 0; i < peerCount; ++i) addPeer(peers, i);
@@ -424,6 +448,17 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
     noteAccessLogout(link);
     if (link == NoteConfigTransport::Web) csrf = "";
   } else if (op == "get") getSettings(request, link, result);
+#if PALA_STAGE3
+  else if (op.startsWith("archive.") && link != NoteConfigTransport::Web) {
+    if (const auto* error = readArchiveSettings(op, request, link, result)) {
+      result.clear();
+      fillResult(result, error);
+    } else {
+      if (link == NoteConfigTransport::Bluetooth) noteBluetoothArchiveActivity();
+      resetActivity();
+    }
+  }
+#endif
   else if (op.startsWith("trash.")) trashSettings(op, request, result);
   else if (op == "restart.status") {
     addNoteStorageAuditSettings(result["storageAudit"].to<JsonObject>(), noteIndex.size());
@@ -441,7 +476,12 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
       } else fillResult(result, &note_error::ErrDeviceBusy);
     }
   }
-  else if (op == "pair.enableBle" && link == NoteConfigTransport::Web && bluetoothEnrollmentAvailable()) {
+  else if (op == "pair.enableBle" && bluetoothEnrollmentAvailable()) {
+    if (state != STATE_IDLE && state != STATE_TRANSFER) {
+      fillResult(result, &note_error::ErrDeviceBusy);
+      return;
+    }
+    bleEnableRequestedAt = millis();
     bleEnableRequested = true;
     result["state"] = "listening";
   } else if (op == "wifi.save" && request["ssid"].is<const char*>() && request["password"].is<const char*>()) {
@@ -556,15 +596,28 @@ bool noteConfigRandom(uint8_t* output, size_t length) {
 }
 
 String noteConfigRequest(const String& json, NoteConfigTransport transport, bool authenticated,
-                         uint32_t attachment, bool enrollment) {
+                         uint32_t attachment, bool enrollment, bool* usbArchiveReply) {
   owner_trace::WorkScope ownerWork(owner_trace::Work::Settings);
   JsonDocument result;
   JsonDocument request;
+  if (usbArchiveReply) *usbArchiveReply = false;
   if (json.length() > kConfigRequestLimit || deserializeJson(request, json) ||
       !request.is<JsonObject>()) fillResult(result, &note_error::ErrInvalidDeviceRequest);
-  else dispatch(request.as<JsonVariantConst>(), transport, authenticated, attachment, enrollment, result);
+  else {
+#if PALA_STAGE3
+    if (usbArchiveReply && transport == NoteConfigTransport::Usb) {
+      const char* op = request["op"] | "";
+      *usbArchiveReply = strncmp(op, "archive.", 8) == 0;
+    }
+#endif
+    dispatch(request.as<JsonVariantConst>(), transport, authenticated, attachment, enrollment, result);
+  }
   String response;
-  serializeJson(result, response);
+  if (usbArchiveReply && *usbArchiveReply) {
+    const size_t size = measureJson(result);
+    if (!response.reserve(size) || serializeJson(result, response) != size || response.length() != size)
+      return F("{\"ok\":false,\"errorCode\":\"ErrSettingsUnavailable\"}");
+  } else serializeJson(result, response);
   return response;
 }
 
@@ -632,7 +685,7 @@ void notePairingDetach(NoteConfigTransport source, uint32_t attachment) {
 }
 
 bool takeNoteBleEnableRequest() {
-  const bool wanted = bleEnableRequested;
+  const bool wanted = bleEnableRequested && millis() - bleEnableRequestedAt < 5000;
   bleEnableRequested = false;
   return wanted;
 }

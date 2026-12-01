@@ -14,7 +14,8 @@ py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include `
     --recording-screen (Join-Path $stage3Output 'recording_screen_host.inc') `
     --wifi-intake (Join-Path $stage3Output 'stage3_wifi_intake.inc') `
     --silent-work (Join-Path $stage3Output 'stage3_silent_work.inc') `
-    --display-pages (Join-Path $stage3Output 'stage3_display_pages.inc')
+    --display-pages (Join-Path $stage3Output 'stage3_display_pages.inc') `
+    --archive-settings-version (Join-Path $stage3Output 'archive_settings_version.inc')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $viewTests = ''
@@ -26,6 +27,11 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_workspace_view.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 Workspace view cases passed.
+cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"$jsonHeaders" /I"$note\pala_note\src\app" "$note\tests\test_archive_settings_version.cpp" /Fe:test_archive_settings_version.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_archive_settings_version.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 archive capability and BLE frame cases passed.
 cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"$jsonHeaders" /I"$note\pala_note\src\app" "$note\tests\test_stage3_wifi_intake.cpp" /Fe:test_stage3_wifi_intake.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_wifi_intake.exe
@@ -57,6 +63,11 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_archive_host.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 archive cases passed.
+cl /nologo /EHsc /std:c++17 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_archive_settings_read.cpp" /Fe:test_archive_settings_read.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_archive_settings_read.exe "$captureFixture-settings"
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 USB and BLE archive file cases passed.
 cl /nologo /EHsc /O2 /std:c++17 /utf-8 /I. /DPALA_TEST_RECORDING_SCREEN "%NOTE%\tests\test_long_recording.cpp" /Fe:test_long_recording.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_long_recording.exe "$captureFixture"

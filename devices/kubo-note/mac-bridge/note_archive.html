@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Recording archive</title>
+<style>
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --page: #fef7ff; --card: #fffbfe; --text: #1d1b20; --muted: #49454f;
+  --line: #cac4d0; --accent: #6750a4; --tonal: #e8def8; --on-tonal: #1d192b; --error: #8c1d18;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #141218; --card: #1d1b20; --text: #e6e0e9; --muted: #cac4d0;
+    --line: #49454f; --accent: #d0bcff; --tonal: #4a4458; --on-tonal: #e8def8; --error: #ffb4ab;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--text); }
+main { width: min(100% - 2rem, 48rem); margin: 1rem auto 3rem; }
+h1, h2, h3 { line-height: 1.25; }
+h1 { margin: .25rem 0 1rem; font-size: clamp(1.7rem, 4vw, 2.25rem); }
+h2 { font-size: 1.35rem; margin: .5rem 0; }
+h3 { font-size: 1.05rem; margin: .25rem 0; }
+nav, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+section { margin-top: .75rem; background: var(--card); border: 1px solid var(--line); border-radius: 1.5rem; padding: clamp(.85rem, 3vw, 1.4rem); }
+a { color: var(--accent); font-weight: 650; }
+a, button { display: inline-flex; align-items: center; min-height: 3rem; }
+button, .root {
+  font: inherit; font-weight: 600; cursor: pointer; color: var(--text); background: transparent;
+  border: 1px solid var(--line); border-radius: 9999px; padding: .35rem 1rem; text-decoration: none;
+}
+.root[aria-current] { background: var(--tonal); border-color: var(--tonal); color: var(--on-tonal); }
+button:hover, .root:hover { border-color: var(--accent); }
+:where(a, button, audio, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul { padding: 0; margin: 0; list-style: none; }
+li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+li:first-child { border-top: none; }
+li:has(.month) { padding: 0; }
+.month { width: 100%; }
+#status, .muted { color: var(--muted); }
+#status:empty { margin: 0; }
+#status.error { color: var(--error); }
+audio { display: block; width: min(100%, 28rem); margin-top: .6rem; }
+pre { margin: .75rem 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <a id="settings" href="/settings">Note settings</a>
+  <h1 id="title">Recording archive</h1>
+  <p id="wireless" class="muted" hidden></p>
+</header>
+<nav id="roots" aria-label="Recordings" hidden>
+  <a class="root" id="current" href="#current">Current recordings</a>
+  <a class="root" id="earlier" href="#earlier">Earlier recordings</a>
+</nav>
+<section id="archive" hidden>
+  <a id="months" href="#current" hidden>All months</a>
+  <h2 id="heading" tabindex="-1"></h2>
+  <ul id="items"></ul>
+  <p id="empty" class="muted" hidden></p>
+  <button id="more" type="button" hidden>Show more</button>
+</section>
+<p id="status" role="status" aria-live="polite"></p>
+<button id="retry" type="button" hidden>Try again</button>
+</main>
+<script>
+'use strict';
+const copy = {
+  en: {
+    title: 'Recording archive', settings: 'Note settings', current: 'Current recordings',
+    earlier: 'Earlier recordings', roots: 'Recordings', months: 'All months', undated: 'Time not set',
+    more: 'Show more', noMonths: 'No recordings in this archive.', noEntries: 'No recordings in this month.',
+    recording: 'Recording', play: 'Play recording', wav: 'Download WAV', txt: 'Download TXT',
+    view: 'View transcript', hide: 'Hide transcript', emptyText: 'The transcript is empty.',
+    retryPlay: 'Resume playback', interrupted: 'Playback was interrupted. Resume to reconnect to this recording.',
+    pending: 'No transcript available.', loading: 'Reading from Note…', retry: 'Try again',
+    select: 'Open the archive from Note settings to select a recorder.',
+    changed: 'The connected Note has changed. Open the archive from its settings.',
+    wireless: 'Bluetooth transfers can be slow, especially for longer recordings.',
+    loadingBle: 'Reading from Note over Bluetooth…',
+    signIn: 'Open the archive again from Note settings. Sign in if prompted.',
+    unavailable: 'The recorder does not offer an archive on this connection.',
+    offline: 'Could not reach the recorder. Check its connection and try again.',
+    failed: 'Could not read the archive. Try again to reload this list.',
+    busy: 'The Note is busy. Try again when the current transfer finishes.'
+  },
+  sk: {
+    title: 'Archív nahrávok', settings: 'Nastavenia Note', current: 'Aktuálne nahrávky',
+    earlier: 'Staršie nahrávky', roots: 'Nahrávky', months: 'Všetky mesiace', undated: 'Čas nenastavený',
+    more: 'Zobraziť ďalšie', noMonths: 'V tomto archíve nie sú žiadne nahrávky.', noEntries: 'V tomto mesiaci nie sú žiadne nahrávky.',
+    recording: 'Nahrávka', play: 'Prehrať nahrávku', wav: 'Stiahnuť WAV', txt: 'Stiahnuť TXT',
+    view: 'Zobraziť prepis', hide: 'Skryť prepis', emptyText: 'Prepis je prázdny.',
+    retryPlay: 'Pokračovať v prehrávaní', interrupted: 'Prehrávanie sa prerušilo. Pokračovaním znova otvoríš nahrávku.',
+    pending: 'Prepis nie je k dispozícii.', loading: 'Načítavam z Note…', retry: 'Skúsiť znova',
+    select: 'Otvor archív z nastavení vybraného rekordéra.',
+    changed: 'Pripojené zariadenie sa zmenilo. Otvor archív z jeho nastavení.',
+    wireless: 'Prenos nahrávok cez Bluetooth môže byť pomalý, najmä pri dlhších nahrávkach.',
+    loadingBle: 'Načítavam z rekordéra cez Bluetooth…',
+    signIn: 'Otvor archív znova z nastavení rekordéra. Ak sa zobrazí výzva, zadaj heslo.',
+    unavailable: 'Rekordér cez toto pripojenie nesprístupňuje archív.',
+    offline: 'Rekordér je nedostupný. Skontroluj pripojenie a skús to znova.',
+    failed: 'Archív sa nepodarilo načítať. Skús znova načítať zoznam.',
+    busy: 'Rekordér práve prenáša údaje. Skús to znova po dokončení prenosu.'
+  }
+};
+const el = id => document.getElementById(id);
+let language = /^sk\b/i.test(navigator.language) ? 'sk' : 'en';
+try { language = localStorage.getItem('note.settings.language') || language; } catch {}
+let words;
+function translate(code) {
+  language = code === 'sk' ? 'sk' : 'en';
+  words = copy[language];
+  document.documentElement.lang = language;
+  document.title = words.title;
+  for (const id of ['settings', 'title', 'current', 'earlier', 'months', 'more', 'retry', 'wireless']) el(id).textContent = words[id];
+  el('roots').setAttribute('aria-label', words.roots);
+}
+translate(language);
+let target = history.state?.archiveTarget;
+let transport = history.state?.archiveTransport || 'USB';
+if (!target) {
+  try {
+    target = sessionStorage.getItem('note.archive.target');
+    transport = sessionStorage.getItem('note.archive.transport') || 'USB';
+  } catch {}
+}
+// Preserve this visit's selected Note when Settings opens another archive in the same tab.
+function rememberTarget() {
+  if (target) history.replaceState({archiveTarget: target, archiveTransport: transport}, '');
+}
+rememberTarget();
+
+let csrf = '';
+let view = null;
+let pending = false;
+let next = null;
+let player = null;
+function stopPlayback() {
+  const audio = player;
+  player = null;
+  if (!audio) return;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  audio.remove();
+}
+function clearPage() {
+  view?.abort();
+  view = null;
+  pending = false;
+  csrf = '';
+  next = null;
+  stopPlayback();
+  el('items').replaceChildren();
+  el('heading').textContent = '';
+  for (const id of ['roots', 'archive', 'more', 'empty', 'retry', 'wireless']) el(id).hidden = true;
+  el('archive').removeAttribute('aria-busy');
+  el('status').textContent = '';
+  el('status').className = '';
+}
+function fail(message) {
+  clearPage();
+  el('status').textContent = message;
+  el('status').className = 'error';
+  el('retry').hidden = !target || message === words.changed || message === words.signIn;
+}
+async function request(data, signal) {
+  const headers = { Accept: 'application/json', 'X-Pala-Settings': '1' };
+  const options = {headers, signal, cache: 'no-store', mode: 'same-origin', redirect: 'error'};
+  if (!data && transport === 'BLE') {
+    headers['X-Pala-Archive-Target'] = target;
+    headers['X-Pala-Archive-Transport'] = transport;
+  }
+  if (data) {
+    headers['X-Pala-CSRF'] = csrf;
+    headers['Content-Type'] = 'application/json';
+    options.method = 'POST';
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch('/api/note-settings', options);
+  const result = await response.json();
+  if (!response.ok || result?.ok !== true) {
+    const code = result?.errorCode;
+    if (result?.access === 'locked' || result?.access === 'setup' || code === 'ErrPasswordRequired' || code === 'ErrInvalidSession')
+      throw Error(words.signIn);
+    if (code === 'ErrTransferBusy') throw Error(words.busy);
+    if (code === 'ErrUsbAttachmentChanged' || code === 'ErrRefreshDeviceIdentity') throw Error(words.changed);
+    throw Error(data ? words.failed : words.offline);
+  }
+  return result;
+}
+async function checkNote(signal) {
+  const settings = await request(null, signal);
+  signal.throwIfAborted();
+  if (settings.targetKey !== target || settings.transport !== transport) throw Error(words.changed);
+  translate(settings.device?.language);
+  if (!['USB', 'BLE'].includes(transport) || settings.capabilities?.archive !== true || !settings.csrf)
+    throw Error(words.unavailable);
+  csrf = settings.csrf;
+  el('wireless').hidden = transport !== 'BLE';
+}
+function showFailure(error) {
+  fail(Object.values(words).includes(error.message) ? error.message : words.offline);
+}
+async function work(action) {
+  if (!view || pending) return;
+  const signal = view.signal;
+  pending = true;
+  el('archive').setAttribute('aria-busy', 'true');
+  el('status').textContent = transport === 'BLE' ? words.loadingBle : words.loading;
+  try {
+    await action(signal);
+    if (!signal.aborted) el('status').textContent = '';
+  } catch (error) {
+    if (!signal.aborted) showFailure(error);
+  } finally {
+    if (!signal.aborted) {
+      pending = false;
+      el('archive').removeAttribute('aria-busy');
+    }
+  }
+}
+function monthLabel(value) {
+  if (value === '000000') return words.undated;
+  const date = new Date(Number(value.slice(0, 4)), Number(value.slice(4)) - 1, 1);
+  return new Intl.DateTimeFormat(language, {month: 'long', year: 'numeric'}).format(date);
+}
+const monthPattern = /^(?:000000|[0-9]{4}(?:0[1-9]|1[0-2]))$/;
+function route() {
+  const match = /^#(current|earlier)(?:\/([0-9]{6}))?$/.exec(location.hash);
+  return {legacy: match?.[1] === 'earlier', month: monthPattern.test(match?.[2]) ? match[2] : ''};
+}
+function node(tag, label, parent) {
+  const item = document.createElement(tag);
+  if (label !== null) item.textContent = label;
+  parent.append(item);
+  return item;
+}
+function action(parent, label, handler) {
+  const item = node('button', label, parent);
+  item.type = 'button';
+  item.addEventListener('click', () => work(signal => handler(signal)));
+  return item;
+}
+async function fileUrl(id, kind, signal) {
+  const reply = await request({op: 'archive.file', id, kind}, signal);
+  if (!/^\/archive\/file\/[A-Za-z0-9_-]+$/.test(reply.url)) throw Error(words.failed);
+  signal.throwIfAborted();
+  return reply.url;
+}
+async function download(id, kind, signal) {
+  const url = await fileUrl(id, kind, signal);
+  const link = document.createElement('a');
+  link.href = url + '?download=1';
+  link.download = '';
+  link.click();
+}
+function addRecording(entry, row) {
+  if (!Number.isSafeInteger(entry?.id) || entry.id <= 0 || typeof entry.utc !== 'string' || typeof entry.text !== 'boolean')
+    throw Error(words.failed);
+  const id = entry.id;
+  const date = new Date(entry.utc);
+  const label = Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(language, {dateStyle: 'medium', timeStyle: 'short'}).format(date) : words.undated;
+  node('h3', words.recording + ' #' + id + ' · ' + label, row);
+  const actions = node('div', null, row);
+  actions.className = 'actions';
+  let resumeAt = 0;
+  const play = action(actions, words.play, async signal => {
+    const url = await fileUrl(id, 'wav', signal);
+    stopPlayback();
+    play.textContent = words.play;
+    const audio = node('audio', null, row);
+    player = audio;
+    audio.controls = true;
+    audio.preload = 'none';
+    audio.setAttribute('aria-label', words.recording + ' #' + id);
+    async function interrupted() {
+      if (signal.aborted || player !== audio) return;
+      resumeAt = audio.currentTime || resumeAt;
+      stopPlayback();
+      el('archive').hidden = true;
+      try {
+        await checkNote(signal);
+        play.textContent = words.retryPlay;
+        el('archive').hidden = false;
+        el('status').textContent = words.interrupted;
+        play.focus();
+      } catch (error) { if (!signal.aborted) showFailure(error); }
+    }
+    audio.addEventListener('error', interrupted, {once: true});
+    audio.addEventListener('loadedmetadata', () => {
+      if (resumeAt && Number.isFinite(audio.duration)) audio.currentTime = Math.min(resumeAt, audio.duration);
+      resumeAt = 0;
+    }, {once: true});
+    audio.src = url;
+    audio.focus();
+    audio.play().catch(error => { if (error.name !== 'NotAllowedError') interrupted(); });
+  });
+  action(actions, words.wav, signal => download(id, 'wav', signal));
+  if (!entry.text) {
+    node('span', words.pending, row).className = 'muted';
+    return;
+  }
+  const text = node('pre', null, row);
+  text.id = 'text-' + id;
+  text.dir = 'auto';
+  text.hidden = true;
+  const toggle = action(actions, words.view, async signal => {
+    if (text.hidden) {
+      const url = await fileUrl(id, 'txt', signal);
+      const response = await fetch(url, {signal, cache: 'no-store', mode: 'same-origin', redirect: 'error'});
+      if (!response.ok || !/^text\/plain\b/i.test(response.headers.get('Content-Type') || '')) throw Error(words.failed);
+      const content = await response.text();
+      signal.throwIfAborted();
+      text.textContent = content || words.emptyText;
+      text.hidden = false;
+    } else {
+      text.hidden = true;
+      text.textContent = '';
+    }
+    toggle.setAttribute('aria-expanded', String(!text.hidden));
+    toggle.textContent = text.hidden ? words.view : words.hide;
+  });
+  toggle.setAttribute('aria-controls', text.id);
+  toggle.setAttribute('aria-expanded', 'false');
+  action(actions, words.txt, signal => download(id, 'txt', signal));
+}
+async function list(cursor, signal) {
+  const {legacy, month} = route();
+  const result = await request({op: 'archive.list', legacy, month, cursor}, signal);
+  signal.throwIfAborted();
+  if (!Array.isArray(result.items) || (result.next !== null && !(Number.isSafeInteger(result.next) && result.next > cursor)))
+    throw Error(words.failed);
+  for (const item of result.items) {
+    const row = node('li', null, el('items'));
+    if (month) addRecording(item, row);
+    else {
+      if (typeof item !== 'string' || !monthPattern.test(item)) throw Error(words.failed);
+      const link = node('a', monthLabel(item), row);
+      link.className = 'month';
+      link.href = (legacy ? '#earlier/' : '#current/') + item;
+    }
+  }
+  next = result.next;
+  el('more').hidden = next === null;
+  el('empty').textContent = month ? words.noEntries : words.noMonths;
+  el('empty').hidden = el('items').childElementCount > 0 || next !== null;
+}
+function openArchive(focus = false) {
+  clearPage();
+  if (!target) { fail(words.select); return; }
+  view = new AbortController();
+  return work(async signal => {
+    await checkNote(signal);
+    const {legacy, month} = route();
+    const root = legacy ? 'earlier' : 'current';
+    for (const id of ['current', 'earlier']) {
+      if (id === root) el(id).setAttribute('aria-current', 'true');
+      else el(id).removeAttribute('aria-current');
+    }
+    el('months').href = '#' + root;
+    el('months').hidden = !month;
+    el('heading').textContent = month ? monthLabel(month) : words.months;
+    el('roots').hidden = false;
+    el('archive').hidden = false;
+    if (focus) el('heading').focus();
+    await list(0, signal);
+  });
+}
+el('more').addEventListener('click', () => { if (next !== null) work(signal => list(next, signal)); });
+el('retry').addEventListener('click', () => openArchive(true));
+window.addEventListener('hashchange', () => { rememberTarget(); openArchive(true); });
+window.addEventListener('pagehide', clearPage);
+window.addEventListener('pageshow', () => openArchive());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearPage();
+  else if (!view) openArchive();
+});
+</script>
+</body>
+</html>

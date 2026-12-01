@@ -3,6 +3,7 @@
 #include "../../globals.h"
 #include "../../types.h"
 #include "sleep.h"
+#include "archive_settings.h"
 #include "record.h"
 #include "ui.h"
 #include "network.h"
@@ -62,6 +63,9 @@ void enterUltraSleep() {
 
   // Flush/unmount storage before power domains are reduced. A wake is a full
   // boot, so the card and audio codec will be initialized again in setup().
+#if PALA_STAGE3
+  closeArchiveSettings();
+#endif
   SD_MMC.end();
 
   board.POWEER_Audio_OFF();

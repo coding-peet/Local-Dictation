@@ -61,7 +61,7 @@ class BluetoothBacklogTest(unittest.TestCase):
         bridge.local_transcription_ready.return_value = True
         replies = iter([["BATCH", "2"], ["WORK", "17", "AUDIO"], ["WORK", "17", "TEXT"], ["OK"]])
         with patch.object(usb_sync, "_paired_session"), patch.object(usb_sync, "_recorder_protocol", return_value=False), \
-             patch.object(usb_sync, "_exchange", side_effect=lambda *_: next(replies)) as exchange, \
+             patch.object(usb_sync, "_exchange", side_effect=lambda *args, reply_timeout=None: next(replies)) as exchange, \
              patch.object(usb_sync, "processing_config", return_value={"processing_mode": "kubo"}), \
              patch.object(usb_sync, "sync_one", return_value=usb_sync.SyncedNote(17, 8000)) as sync, \
              patch.object(usb_sync, "_organize_bluetooth_note", return_value=False) as organize:
@@ -69,6 +69,7 @@ class BluetoothBacklogTest(unittest.TestCase):
 
         self.assertEqual([call.args[1] for call in exchange.call_args_list],
                          ["BATCH FULL", "BATCH-NEXT", "BATCH-NEXT", "CLOSE"])
+        self.assertIsNone(exchange.call_args.kwargs.get("reply_timeout"))
         self.assertEqual(sync.call_args.kwargs["note"], 17)
         self.assertTrue(sync.call_args.kwargs["organize"])
         self.assertTrue(sync.call_args.kwargs["session_open"])

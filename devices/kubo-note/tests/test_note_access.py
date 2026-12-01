@@ -49,10 +49,14 @@ class NoteAccessTests(unittest.TestCase):
 class NoteSessionRelayTests(unittest.TestCase):
     def test_usb_password_save_waits_for_a_short_background_transfer(self):
         class Transfer:
-            acquired = False
+            def __init__(self):
+                self.acquired = False
+                self.attempts = []
 
-            def acquire(self, *, timeout):
-                self.acquired = timeout >= 1
+            def acquire(self, blocking=True, timeout=-1):
+                self.attempts.append((blocking, timeout))
+                # The watcher releases its background transfer one second later.
+                self.acquired = blocking and timeout >= 1
                 return self.acquired
 
             def release(self):
@@ -71,6 +75,7 @@ class NoteSessionRelayTests(unittest.TestCase):
         reply, link = transport.request({"op": "auth.save", "_target": "a1"})
         self.assertEqual((reply, link), ({"ok": True}, "USB"))
         self.assertEqual(received, [{"op": "auth.save"}])
+        self.assertEqual(transfer.attempts, [(False, -1), (True, 10)])
         self.assertFalse(transfer.acquired)
 
     def test_csrf_protected_loopback_uses_only_the_opaque_session_header(self):

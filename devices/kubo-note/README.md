@@ -9,7 +9,18 @@ On Windows, open **Connections → Note Configuration → Open Note
 settings** in Local Dictation. The local Bridge uses the paired USB data
 connection or a Bluetooth connection. To make an awake Note available by
 Bluetooth with an empty recording queue, briefly press and release both
-buttons on its Home screen, then refresh the page.
+buttons on its Home screen, then refresh the page. USB takes priority while
+connected. The Bridge serves the page on this computer. Refresh reads the
+Note and Save sends changes back to it. Firmware, SD usage and both recorder
+queue counts are available over either connection on supported firmware.
+
+On paired USB or Bluetooth, open **Recording archive** and select a month.
+If prompted on Bluetooth, unlock the Note with its password.
+Use the earlier recordings link for months saved under the older layout.
+Play a recording, download its WAV, or open its full transcript and save the
+TXT file. Transfers read the Note's SD card on demand. Keep the connection
+open while listening or downloading. Large WAV files can take considerably
+longer over Bluetooth.
 
 For first pairing, use **Pair over USB** or **Pair over Bluetooth**. Over
 USB, check the computer name on the Note and follow the button prompt.
@@ -540,7 +551,9 @@ Tasks for today, tomorrow or the next seven days. The paired Bridge keeps
 Tasks reads local to that route. Calendar and Tasks changes use dictation
 and delivery. The existing voice player can stop an answer with REC.
 
-Under Settings, open Archive recordings and select a month. View logs shows
+Under Settings, open Archive recordings and select a month. **View transcript**
+opens the full text for a recording with a saved transcript. Select
+**Download TXT** on the transcript page to keep a copy. **View logs** shows
 local recording and transcript status and streams any log files in that
 month as plain text. Delete month shows the two pending counts before a
 destructive confirmation. Files and work approved in that confirmation

@@ -880,6 +880,12 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 - Show current and peak internal RAM and PSRAM under the Companion battery
   indicator and in Note settings. Include battery percentage in Note
   settings. Retain peaks over deep sleep and reset them on a reboot.
+- Serve the Recorder settings menu locally through the paired USB or BLE Bridge.
+  Report the same firmware, SD usage and pending transcription and delivery counts
+  as the Wi-Fi portal. On paired USB, browse current and earlier months, read
+  and download full transcripts, and play and download the original WAV from
+  the Note. Measure archive latency and transfer rate on the target hardware
+  before exposing audio over BLE.
 - Provide Restart and Restart and check storage in Note settings. Both
   require confirmation on the Note screen. The upper button (No) cancels
   and the lower button (Yes) restarts. A full check validates index,
@@ -1155,7 +1161,13 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   destination. Keep Bridge audio transient.
 - Open Web Companion at Settings and show SD utilization alongside battery
   and RAM. Provide a monthly archive with playback, WAV download, logs,
-  transcript export and explicit month deletion with pending counts.
+  transcript export and explicit month deletion with pending counts. Open
+  each available full transcript in a readable page with a TXT download.
+  Stream the text in bounded chunks and keep REC preemption active.
+  Offer month browsing, the full transcript, playback and TXT/WAV downloads
+  in Local Dictation over paired USB and Bluetooth. Show a short warning
+  about transfer speed on Bluetooth. Keep password protection active through
+  the archive page, media requests and reconnects.
 - Put the Note card first in Settings. Use Note and Bridge as the default
   hardware and service labels. Keep delivery controls in Bridge settings.
   Recorder transcript delivery routes saved text to configured Tasks lists.

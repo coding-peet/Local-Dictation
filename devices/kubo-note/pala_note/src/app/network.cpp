@@ -2399,6 +2399,54 @@ static recording_parts::State readArchiveParts(const char* path,std::vector<reco
   return recording_parts::read(std::string("/sdcard")+path,parts);
 }
 
+#if PALA_RECORDER_FIRST
+static bool streamArchiveText(File& file, bool escapeHtml = false) {
+  char bytes[512];
+  while (file.available() && transferServer.client().connected() && !pendingPriorityRecording()) {
+    const size_t count = file.read(reinterpret_cast<uint8_t*>(bytes), sizeof(bytes));
+    if (!count) return false;
+    if (escapeHtml) {
+      const auto text = escapeViewerHtml(std::string_view(bytes, count));
+      transferServer.sendContent(text.data(), text.size());
+    } else {
+      transferServer.sendContent(bytes, count);
+    }
+  }
+  return !file.available();
+}
+#endif
+
+#if PALA_STAGE3
+static void sendArchiveTranscript(File& file, int num) {
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  const char* heading = note_ui::text(language, note_ui::TextId::Transcript);
+  char month[7];
+  snprintf(month, sizeof(month), "%06d", monthly_recordings::folderMonth(num));
+  const String monthUrl = String("/archive?month=") + month +
+      (monthly_recordings::inRecordings(num) ? "" : "&amp;legacy=1");
+  const String date = noteCreatedUtc(num);
+  transferServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  transferServer.sendHeader("Cache-Control", "no-store");
+  transferServer.sendHeader("X-Content-Type-Options", "nosniff");
+  transferServer.send(200, "text/html; charset=utf-8", "");
+  transferServer.sendContent(portalPageStart(heading) + "<main><div class='top'><h1>" +
+      String(heading) + "</h1></div><div class='actions'><a class='btn' href='" + monthUrl + "'>" +
+      String(note_ui::text(language, note_ui::TextId::Archive)) + "</a>"
+      "<a class='btn' href='/txt?num=" + String(num) + "'>" + String(viewerText(ViewerId::DownloadTxt)) +
+      "</a></div><article class='card'>");
+  if (!date.isEmpty())
+    transferServer.sendContent("<p class='meta'>" + htmlEscape(date) + "</p>");
+  transferServer.sendContent("<div class='text' style='max-width:72ch;margin:0 auto;"
+      "font-size:clamp(1rem,2.2vw,1.125rem);line-height:1.65;overflow-wrap:anywhere'>");
+  if (!streamArchiveText(file, true) || pendingPriorityRecording()) {
+    transferServer.client().stop();
+    return;
+  }
+  transferServer.sendContent("</div></article></main></div></body></html>");
+  transferServer.sendContent("");
+}
+#endif
+
 static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   if (!transferServer.hasArg("num")) { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::MissingNum)); return; }
   int num = transferServer.arg("num").toInt();
@@ -2421,7 +2469,14 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
     if (SD_MMC.exists(full)) selectedPath=full;
   }
   File f = SD_MMC.open(selectedPath);
-  if (!f) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
+  if (!f || f.isDirectory()) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
+#if PALA_STAGE3
+  if (strcmp(ext, "txt") == 0 && transferServer.arg("view") == "1") {
+    sendArchiveTranscript(f, num);
+    f.close();
+    return;
+  }
+#endif
   if (attachment) {
     String filename = String("note_") + String(num) + "." + String(ext);
     transferServer.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
@@ -2492,16 +2547,6 @@ static int archivedNote(std::string_view filename, int month, std::string_view e
     return 0;
   const int id = note_trash::fileNumber(filename);
   return monthly_recordings::sequence(id) && monthly_recordings::folderMonth(id) == month ? id : 0;
-}
-
-static bool streamArchiveText(File& file) {
-  char bytes[512];
-  while (file.available() && transferServer.client().connected() && !pendingPriorityRecording()) {
-    const size_t count = file.read(reinterpret_cast<uint8_t*>(bytes), sizeof(bytes));
-    if (!count) return false;
-    transferServer.sendContent(bytes, count);
-  }
-  return true;
 }
 
 static void handleRecorderArchive() {
@@ -2608,11 +2653,21 @@ static void handleRecorderArchive() {
     if (match > skip + 40) { more = true; break; }
     const String number(id);
     const String date = noteCreatedUtc(id);
+    String transcriptLink;
+    if (noteHasCommittedTranscript(id)) {
+#if PALA_STAGE3
+      transcriptLink = "<a class='btn' href='/txt?num=" + number + "&amp;view=1'>" +
+          String(labelText(note_ui::TextId::ViewTranscript)) + "</a>";
+#else
+      transcriptLink = "<a class='btn' href='/txt?num=" + number + "'>" +
+          String(labelText(note_ui::TextId::Transcript)) + "</a>";
+#endif
+    }
     transferServer.sendContent("<section class='card'><h2 class='title'>" +
         htmlEscape(date.isEmpty() ? String(labelText(note_ui::TextId::Undated)) : date) + "</h2>"
         "<audio controls preload='none' src='/audio?num=" + number + "'></audio>"
         "<div class='actions'><a class='btn' href='/wav?num=" + number + "'>" + String(labelText(note_ui::TextId::DownloadWav)) + "</a>" +
-        (noteHasCommittedTranscript(id) ? "<a class='btn' href='/txt?num=" + number + "'>" + String(labelText(note_ui::TextId::Transcript)) + "</a>" : "") +
+        transcriptLink +
         "</div></section>");
   }
   readError |= closedir(directory) != 0;

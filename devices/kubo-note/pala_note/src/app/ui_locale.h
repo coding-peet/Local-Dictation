@@ -187,6 +187,7 @@ enum class WeekdayWidth { Short, Narrow };
   X(Undated, "Čas nenastavený", "Cas nenastaveny", "Time not set") \
   X(DownloadWav, "Stiahnuť WAV", "Stiahnut WAV", "Download WAV") \
   X(Transcript, "Prepis", "Prepis", "Transcript") \
+  X(ViewTranscript, "Zobraziť prepis", "Zobrazit prepis", "View transcript") \
   X(NextRecordings, "Ďalšie nahrávky", "Dalsie nahravky", "Next recordings") \
   X(InvalidMonth, "Neplatný mesiac archívu", "Neplatny mesiac archivu", "Invalid archive month") \
   X(MonthUnavailable, "Mesiac archívu je nedostupný", "Mesiac archivu je nedostupny", "Archive month unavailable") \

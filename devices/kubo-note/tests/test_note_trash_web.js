@@ -30,7 +30,7 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
 }
 
-function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
+function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
   const script = html.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
   const elements = new Map();
   const buttons = [];
@@ -55,10 +55,14 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
     ({ num: index + 1, tag: 'Recording', capturedUtc: '', trashedAt: 0 }));
   const calls = [];
   const timers = [];
+  const window = new Element();
+  const archiveStorage = new Map();
+  window.sessionStorage = {setItem: (key, value) => archiveStorage.set(key, value)};
+  window.location = {assign: path => { window.destination = path; }};
   const context = vm.createContext({
     setTimeout: callback => timers.push(callback),
     location: { hash },
-    window: new Element(),
+    window,
     document: {
       getElementById: id => elements.get(id),
       createElement: tag => {
@@ -94,13 +98,17 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
             break;
           }
           reply = {
-            ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal },
+            ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal, archive },
             targetKey: connected ? targetKey : undefined,
             device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming,
               pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, developerMode,
               r: storageAudit ? 1 : undefined, ...health } : undefined,
             wifi: [], peers: [], bridge,
           };
+          break;
+        case 'archive.open':
+          if (!connected || locked || (webPasswordRequired && options.headers['X-Pala-Note-Session'] !== 'fixture-session'))
+            reply = {ok: false, errorCode: 'ErrPasswordRequired', access: 'locked', transport};
           break;
         case 'auth.login':
           if (data.password === 'correct-fixture-password') {
@@ -181,7 +189,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, count = 0, ha
   vm.runInContext(script, context);
   const el = id => elements.get(id);
   return {
-    calls, el,
+    calls, el, window, archiveStorage,
     label: key => labels.find(node => node.dataset.noteText === key).textContent,
     title: () => vm.runInContext('document.title', context),
     disconnect() { connected = false; },
@@ -395,6 +403,58 @@ test('Recorder shows delivery and hides legacy calendar and processing controls'
   const portal = fixture({ transport: 'Wi-Fi', portal: true, recorderFirst: true });
   await portal.refresh();
   assert.equal(portal.el('recorder-archive').hidden, false);
+  const archiveForm = settings.match(/<form\b[^>]*\bid="recorder-archive"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? '';
+  assert.match(archiveForm, /\baction="\/archive"/);
+  assert.match(archiveForm, /\bmethod="get"/);
+  assert.match(archiveForm, /<button\b[^>]*\btype="submit"[^>]*>/);
+});
+
+test('the recorder archive binds a capable USB Note and preserves the native Wi-Fi navigation', async () => {
+  const page = fixture({transport: 'USB', recorderFirst: true, archive: true});
+  await page.refresh();
+  assert.equal(page.el('recorder-archive').hidden, false);
+  assert.equal(await page.dispatch('recorder-archive', 'submit'), true);
+  assert.deepEqual([...page.archiveStorage], [['note.archive.target', 'note-a'], ['note.archive.transport', 'USB']]);
+  assert.equal(page.el('archive-ble-hint').hidden, true);
+  assert(!page.calls.some(call => call.op === 'archive.open'));
+  assert.equal(page.window.destination, '/archive');
+  page.disconnect();
+  await page.refresh();
+  assert.equal(page.el('recorder-archive').hidden, true);
+
+  const wifi = fixture({transport: 'Wi-Fi', portal: true, recorderFirst: true});
+  await wifi.refresh();
+  assert.equal(await wifi.dispatch('recorder-archive', 'submit'), false);
+  assert.equal(wifi.archiveStorage.size, 0);
+  assert.equal(wifi.el('archive-ble-hint').hidden, true);
+});
+
+test('the unlocked Bluetooth archive opens with its session, stores only the device and transport, and shows the slow link hint', async () => {
+  for (const language of ['en', 'sk']) {
+    const page = fixture({transport: 'BLE', recorderFirst: true, archive: true, language, locked: true, webPasswordRequired: true});
+    await page.refresh();
+    assert.equal(page.el('recorder-archive').hidden, true);
+    assert.equal(page.el('archive-ble-hint').hidden, true);
+    page.el('access-password').value = 'correct-fixture-password';
+    await page.dispatch('access-login-form', 'submit');
+    assert.equal(page.el('recorder-archive').hidden, false);
+    assert.equal(page.el('archive-ble-hint').hidden, false);
+    assert.match(page.label('ArchiveBluetoothHint'), language === 'sk' ? /Bluetooth môže byť pomalý/ : /Bluetooth transfers can be slow/);
+    await page.dispatch('recorder-archive', 'submit');
+    assert.deepEqual(page.calls.filter(call => call.op === 'archive.open'), [{op: 'archive.open'}]);
+    assert.deepEqual([...page.archiveStorage], [['note.archive.target', 'note-a'], ['note.archive.transport', 'BLE']]);
+    assert.equal(page.window.destination, '/archive');
+  }
+});
+
+test('a failed Bluetooth handoff keeps the user in Settings', async () => {
+  const page = fixture({transport: 'BLE', recorderFirst: true, archive: true});
+  await page.refresh();
+  page.expireWritePermission();
+  await page.dispatch('recorder-archive', 'submit');
+  assert.equal(page.window.destination, undefined);
+  assert.equal(page.archiveStorage.size, 0);
+  assert.match(page.el('status').textContent, /Refresh/);
 });
 
 test('password opt-out is visible over paired USB and wireless settings can show open status', async () => {
@@ -747,6 +807,21 @@ test('disabling the active Bluetooth connection acknowledges the save without re
   assert.deepEqual(page.calls.slice(firstSaveCall).map(call => call.op), ['radios.save']);
   assert.equal(page.el('wireless-radios').hidden, true);
   assert.match(page.el('status').textContent, /Reconnect by USB/);
+});
+
+test('paired recorder settings show firmware, SD and zero queues without the archive', async () => {
+  for (const transport of ['USB', 'BLE']) {
+    const health = { firmware: 'v2.0.0-stage3-rc3', sdUsedMiB: 512, sdTotalMiB: 2048,
+      pendingAudio: 0, pendingDelivery: 0 };
+    const page = fixture({ transport, health, recorderFirst: true });
+    await page.refresh();
+    for (const [id, value] of [['note-fw', health.firmware], ['note-sd', '0.50 / 2.00 GiB'],
+                                ['note-audio', '0'], ['note-delivery', '0']]) {
+      assert.equal(page.el(id + '-row').hidden, false);
+      assert.equal(page.el(id).textContent, value);
+    }
+    assert.equal(page.el('recorder-archive').hidden, true);
+  }
 });
 
 test('Settings reflects new cached SD usage after a month deletion', async () => {

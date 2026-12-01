@@ -121,12 +121,17 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(local_name="Kubo-" + tag.hex(), service_data={}, service_uuids=[SERVICE]),
             SimpleNamespace(local_name="Peter-Note Settings", service_data={SERVICE: b"P" + enrolled_tag},
                             service_uuids=[]),
+            SimpleNamespace(local_name="Peter-Note", service_data={SERVICE: b"S" + enrolled_tag}, service_uuids=[]),
             SimpleNamespace(local_name="Peter-Note", service_data={SERVICE: b"D" + enrolled_tag},
                             service_uuids=[]),
         ):
             with self.subTest(accepted=accepted.local_name):
                 stop = asyncio.Event()
                 found = []
+                state = {"pending": False, "pairing_calls": 0}
+                def claim_pairing():
+                    state["pairing_calls"] += 1
+                    return None
 
                 class Scanner:
                     def __init__(self, *, detection_callback):
@@ -141,6 +146,11 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
                             local_name="Kubo-" + tag.hex(), service_data={}, service_uuids=[]))
                         self.detect("other-settings-device", SimpleNamespace(
                             local_name="Other-Note", service_data={SERVICE: b"PFFFFFF"}, service_uuids=[]))
+                        self.detect("idle-paired-continuation", SimpleNamespace(
+                            local_name="Peter-Note", service_data={SERVICE: b"S" + enrolled_tag}, service_uuids=[]))
+                        state["pending"] = True
+                        self.detect("unknown-continuation", SimpleNamespace(
+                            local_name="Other-Note", service_data={SERVICE: b"SFFFFFF"}, service_uuids=[]))
                         self.detect("other-delivery-device", SimpleNamespace(
                             local_name="Other-Note", service_data={SERVICE: b"DFFFFFF"}, service_uuids=[]))
                         self.detect("paired-device", accepted)
@@ -173,9 +183,13 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
                     watcher = watch_bluetooth(
                         {"fixture": self.token}, stop, drain, fail,
                         enrollments=lambda: {"fixture": {"advertiser": enrolled_tag.hex(), "token": self.token}},
-                        settings_pending=lambda device: device == "fixture")
+                        pairing=SimpleNamespace(claim_ble=claim_pairing),
+                        settings_pending=lambda device: state["pending"] and device == "fixture")
                     await asyncio.wait_for(watcher, timeout=2)
-                settings_window = accepted.service_data.get(SERVICE, b"") == b"P" + enrolled_tag
+                # Only the physical "P" advertisements (including the unknown Note above)
+                # may claim a pairing job. "S" is for an existing, pending peer only.
+                self.assertEqual(state["pairing_calls"], 1 + (accepted.service_data.get(SERVICE) == b"P" + enrolled_tag))
+                settings_window = accepted.service_data.get(SERVICE, b"") in (b"P" + enrolled_tag, b"S" + enrolled_tag)
                 self.assertEqual(found, [
                     ("paired-device", {"timeout": 18 if settings_window else 6, "services": [SERVICE],
                                        "winrt": {"use_cached_services": False}}),

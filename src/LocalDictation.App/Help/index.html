@@ -530,8 +530,11 @@
         <p>In <strong>Recording sync</strong>, choose <strong>Immediately on wake</strong>,
           <strong>After recording</strong>, <strong>Before sleep</strong> (default),
           or <strong>Manual only</strong>. Before sleep allows up to two extra minutes
-          for queued recordings after the idle timeout. The upper-button triple tap
-          works in every mode.</p>
+          for queued recordings after the idle timeout. On supported firmware, three
+          quick upper-button taps from <strong>Home</strong> request a manual sync.
+          Stage 3 also requests a refresh of Calendar and Saved items. If the triple
+          tap does not respond on the Stage 3 trial build, use one of the automatic
+          recording sync timings above.</p>
         <p>In <strong>Sleep timeout</strong>, set 1 to 99 idle minutes for Home and
           Web Companion. <strong>Default</strong> restores 1 minute on Home, up to
           3 minutes with queued work, and 5 minutes in Web Companion.</p>
@@ -539,7 +542,19 @@
           for desktop settings. To pair a new Bridge, start pairing on the Note,
           choose USB or Bluetooth on the page, and confirm on the Note. For Bluetooth,
           compare the six digits shown on the Note and in the browser before confirming
-          on both. The Note’s Web Companion offers the same settings page over Wi-Fi.</p>
+          on both. Local Dictation serves the page on your computer. Refresh reads the Note,
+          and saving a Note setting writes it back to the device. Recorder status includes
+          the firmware version, SD usage, and pending transcription and delivery counts.
+          For browser access without Local Dictation, open Web Companion over Wi-Fi
+          or connect to the Note’s hotspot. To browse recordings from the computer,
+          choose <strong>Recording archive</strong> in the paired Note’s USB or
+          Bluetooth settings. Pick a month to read a complete transcript, play
+          a recording or download its TXT or WAV file. Bluetooth transfers can
+          be slow, especially for long recordings.</p>
+        <p>Hold the upper REC button to record. After five seconds, press the lower
+          <strong>LOCK</strong> button. Once the screen shows <strong>LOCKED</strong>,
+          release both buttons. Press either button again to finish. The REC screen
+          shows the battery and elapsed time.</p>
         <h3>Recording and delivery status on Stage 3 firmware</h3>
         <p>Once the Bridge has accepted the full recording, Home shows
           <strong>Waiting</strong> (<strong>Čaká sa</strong>), a stopwatch and the
@@ -550,9 +565,23 @@
           (<strong>Doručené</strong>) with the time of the most recent
           confirmed delivery. An explicit calendar dictation can include
           an appointment time and a reminder.</p>
+        <h3>Archive recordings in Web Companion</h3>
+        <p>Open <strong>Settings → Archive recordings</strong> and choose a month.
+          Use <strong>Download WAV</strong> for the complete recording, including
+          long recordings stored in five-minute parts. On Stage 3, choose
+          <strong>View transcript</strong> to read the complete text, then
+          <strong>Download TXT</strong> to keep a copy. The archive holds the
+          full transcript when Tasks has a shorter preview.
+          <strong>View logs</strong> shows activity for the month. <strong>Delete month</strong> shows counts of
+          recordings awaiting transcription and transcripts awaiting delivery before
+          you confirm removal from the Note. Delivered Google items stay in your account.</p>
         <p>With Recorder mDNS firmware, a Note named <strong>Kubo Note</strong> opens at
           <code>http://kubo-note.local</code> while Web Companion is open on the same Wi-Fi network.
           After changing the Note name, reopen Companion. Its screen also shows the IP address.</p>
+        <p>Wait for Companion to show an address before opening it in your browser.
+          If the name does not resolve, try the displayed IP address. If <strong>Connecting</strong>
+          returns to Home without an address, use <strong>Connections → Open Note settings</strong>
+          over paired USB to check the Note's saved Wi-Fi networks.</p>
         <ul>
           <li><strong>USB</strong> takes priority when the Note is connected with a data cable.</li>
           <li><strong>Wi-Fi</strong> requires the Note and PC to be on the same approved network. Select

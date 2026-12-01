@@ -33,6 +33,9 @@ READ_ATTEMPTS = 3
 ATTACHMENT_ATTEMPTS = 3
 ATTACHMENT_RETRY_SECONDS = 15
 USB_HELLO_TIMEOUT_SECONDS = 35
+USB_SETTINGS_FIRST_HELLO_SECONDS = 0.45
+USB_SETTINGS_HELLO_SECONDS = 3
+USB_SETTINGS_ACK_SECONDS = 3
 MAX_REPLY = 2200
 REPLY_TYPES = {
     "HELLO": ("CHALLENGE",),
@@ -250,12 +253,12 @@ def _matches_audio_block(reply, offset, length):
             and len(reply[2]) == length * 2 and re.fullmatch(r"[0-9a-f]+", reply[2]))
 
 
-def _expect_ok(port, command):
-    if _exchange(port, command) != ["OK"]:
+def _expect_ok(port, command, *, reply_timeout=None):
+    if _exchange(port, command, reply_timeout=reply_timeout) != ["OK"]:
         raise UsbSyncError("Pala did not acknowledge the USB command.")
 
 
-def _authenticate(port, tokens):
+def _authenticate(port, tokens, *, hello_timeout=None, ack_timeout=None):
     host = secrets.token_hex(16)
     identity = getattr(port, "peer_id", None)
     hello = f"HELLO {host}" + (f" {identity}" if identity else "")
@@ -277,20 +280,21 @@ def _authenticate(port, tokens):
 
     # On USB the recorder can finish a long storage or display step after a
     # previous host attempt timed out. Only use a challenge for this nonce.
+    if hello_timeout is None and isinstance(port, BufferedSerial):
+        hello_timeout = USB_HELLO_TIMEOUT_SECONDS
     try:
-        reply = _exchange(port, hello, accept_reply=matches_challenge,
-                          reply_timeout=USB_HELLO_TIMEOUT_SECONDS if isinstance(port, BufferedSerial) else None)
+        reply = _exchange(port, hello, accept_reply=matches_challenge, reply_timeout=hello_timeout)
     except UsbReplyTimeout as error:
         if rejected is not None:
             raise UsbSyncError(rejected) from error
         raise
     device = reply[1]
     try:
-        _expect_ok(port, f"AUTH {_proof(token, 'host', host, device)}")
+        _expect_ok(port, f"AUTH {_proof(token, 'host', host, device)}", reply_timeout=ack_timeout)
     except UsbReplyTimeout:
         # The paired device may have accepted AUTH before its reply was lost.
         with contextlib.suppress(OSError, UsbSyncError):
-            _expect_ok(port, "CLOSE")
+            _expect_ok(port, "CLOSE", reply_timeout=ack_timeout)
         raise
     return token, host, device
 
@@ -368,12 +372,29 @@ def _require_note(note):
         raise UsbSyncError("Choose a positive Pala note number.")
 
 
-def _paired_session(port, tokens):
+def _paired_session(port, tokens, *, settings=False):
     usable = tuple(token for token in tokens
                    if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", token))
     if not usable:
         raise UsbSyncError("No device pairing token is available.")
-    return _authenticate(port, usable)
+    if not settings or not isinstance(port, BufferedSerial):
+        return _authenticate(port, usable)
+    # After idle, the first USB HELLO can wake the recorder without returning
+    # a challenge. Retry only handshake timeouts, still on this exact handle.
+    # An AUTH timeout already attempted CLOSE in _authenticate. Every attempt
+    # starts with a new host nonce and verifies the peer before sending AUTH.
+    remaining_retries = {"HELLO", "AUTH"}
+    hello_timeout = USB_SETTINGS_FIRST_HELLO_SECONDS
+    while True:
+        try:
+            return _authenticate(port, usable, hello_timeout=hello_timeout,
+                                 ack_timeout=USB_SETTINGS_ACK_SECONDS)
+        except UsbReplyTimeout as error:
+            command = _failure(error).Command
+            if command not in remaining_retries:
+                raise
+            remaining_retries.remove(command)
+            hello_timeout = USB_SETTINGS_HELLO_SECONDS
 
 
 def config_exchange(port, data):
@@ -395,7 +416,10 @@ def config_exchange(port, data):
         if line.endswith(b"\n"):
             if line.startswith(CONFIG):
                 return decode_response(line)
+            # Firmware separates settings replies from logs with a leading newline.
+            # The payload may already be buffered immediately after that separator.
             line.clear()
+            continue
         elif len(line) >= MAX_LINE:
             raise SettingsError(SettingsMessage.ErrReplyTooLarge)
         if not line:
@@ -405,18 +429,44 @@ def config_exchange(port, data):
     raise SettingsError(SettingsMessage.ErrFirmwareNoReply)
 
 
+@contextlib.contextmanager
+def paired_archive_session(port, token):
+    """Authenticate once for multiple bounded read-only archive commands."""
+    _paired_session(port, (token,), settings=True)
+    try:
+        yield lambda data: config_exchange(port, data)
+    finally:
+        with contextlib.suppress(OSError, UsbSyncError):
+            _expect_ok(port, "CLOSE", reply_timeout=USB_SETTINGS_ACK_SECONDS if isinstance(port, BufferedSerial) else None)
+
+
 def paired_config(port, token, request):
     from note_web import SettingsMessage
 
     from note_settings import SettingsError
 
-    _paired_session(port, (token,))
+    _paired_session(port, (token,), settings=True)
     try:
-        reply = config_exchange(port, request)
+        reading = request["op"] == "get"
+        reply = config_exchange(port, {**request, "pagedHealth": True} if reading else request)
         if reply["ok"] and request["op"] == "get" and "pageCounts" in reply:
             counts = reply["pageCounts"]
             if not isinstance(counts, dict):
                 raise SettingsError(SettingsMessage.ErrInvalidPageList)
+            if "health" in counts:
+                if type(counts["health"]) is not int or counts["health"] != 1 or not isinstance(reply.get("device"), dict):
+                    raise SettingsError(SettingsMessage.ErrInvalidPageList)
+                page = config_exchange(port, {**request, "section": "health"})
+                if not page["ok"]:
+                    return page
+                health = page.get("health")
+                if not isinstance(health, dict):
+                    raise SettingsError(SettingsMessage.ErrSettingsListReadFailed)
+                for field in ("batteryPercent", "ramUsage", "psramUsage", "firmware", "pendingAudio",
+                              "pendingDelivery", "sdUsedMiB", "sdTotalMiB", "archiveVersion"):
+                    if field in health:
+                        reply["device"][field] = health[field]
+                reply["enableBlePairing"] = page.get("enableBlePairing") is True
             for section in ("wifi", "peers"):
                 count = counts.get(section)
                 if type(count) is not int or not 0 <= count <= 16:
@@ -428,13 +478,15 @@ def paired_config(port, token, request):
                         page_request["session"] = request["session"]
                     page = config_exchange(port, page_request)
                     items = page.get(section)
-                    if not page["ok"] or not isinstance(items, list) or len(items) != 1:
+                    if not page["ok"]:
+                        return page
+                    if not isinstance(items, list) or len(items) != 1:
                         raise SettingsError(SettingsMessage.ErrSettingsListReadFailed)
                     reply[section].extend(items)
         return reply
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
-            _expect_ok(port, "CLOSE")
+            _expect_ok(port, "CLOSE", reply_timeout=USB_SETTINGS_ACK_SECONDS if isinstance(port, BufferedSerial) else None)
 
 
 def _export_transcript(port, note, stop=None):
@@ -1386,6 +1438,13 @@ def main():
                 with usb_activity.step("settings"), paired_link(name, token) as link:
                     return paired_config(link, token, request)
 
+            @contextlib.contextmanager
+            def open_archive_usb(port):
+                name, _, token = port
+                with usb_activity.step("settings"), paired_link(name, token) as link:
+                    with paired_archive_session(link, token) as exchange:
+                        yield exchange
+
             def enroll(job, exchange, *, attached_serial=None):
                 from bridge_discovery import bridge_name
 
@@ -1463,17 +1522,20 @@ def main():
 
                 if transfer_lock.acquire(blocking=False):
                     try:
-                        if settings_window or delivery_only:
-                            # The paired Bridge can refresh Home with no recordings queued.
+                        if delivery_only:
                             with bluetooth_activity.step("settings"):
                                 refresh_home(4)
-                        if delivery_only:
                             return
                         if web_owner:
-                            transport.serve_bluetooth(device, lambda request: paired_config(link, token, request),
-                                                      keep_open=settings_window)
+                            archive_served = transport.serve_bluetooth(
+                                device, lambda request: paired_config(link, token, request), keep_open=settings_window,
+                                archive_session=lambda: paired_archive_session(link, token))
+                            if settings_window and archive_served:
+                                return
                         if settings_window:
-                            # The Note can close its dedicated settings window mid-transfer.
+                            # Serve the local menu before any potentially slow Home data source.
+                            with bluetooth_activity.step("settings"):
+                                refresh_home(4)
                             return
                         manual = refresh_requested_home(link, token, bluetooth_activity)
                         previous_dashboard = None
@@ -1527,7 +1589,15 @@ def main():
                         settings_pending=transport.wants_bluetooth if web_owner else None, pairing_lock=transfer_lock)
             try:
                 route = SettingsRoute(STATE, local_dictation_settings, transport.request, pairing)
-                web = serve_settings(STATE, web_owner, route) if web_owner else contextlib.nullcontext()
+                if web_owner:
+                    from note_archive import NoteArchive
+
+                    def archive_session(target, cancelled):
+                        return transport.archive_session(target, cancelled, open_archive_usb)
+
+                    web = serve_settings(STATE, web_owner, route, archive=NoteArchive(archive_session, transport.archive_bluetooth))
+                else:
+                    web = contextlib.nullcontext()
                 with web:
                     watch_paired(
                         comports, enrollments.tokens, lambda: True, drain_usb, stop,

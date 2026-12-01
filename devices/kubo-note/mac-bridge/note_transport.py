@@ -1,9 +1,12 @@
 """Synchronize local settings jobs with the watcher's transport ownership."""
+import contextlib
+from collections.abc import Callable
 import queue
 import threading
 import time
 from dataclasses import dataclass, field
 
+from note_archive import supported_version
 from note_web import SettingsMessage
 from note_settings import SettingsError
 
@@ -16,9 +19,10 @@ BLUETOOTH_SETTINGS_TIMEOUT = 40
 class BluetoothRequest:
     body: dict
     done: threading.Event = field(default_factory=threading.Event)
-    result: dict | None = None
+    result: dict | bytes | int | None = None
     error: str = ""
     cancelled: bool = False
+    archive_work: Callable | None = None
 
 
 class SettingsTransport:
@@ -28,6 +32,7 @@ class SettingsTransport:
         self.known_devices = known_devices
         self.bluetooth = queue.Queue(maxsize=1)
         self.device = None
+        self.usb_settings_waiting = threading.Event()
 
     def _exchange(self, body, device, exchange):
         device = device.casefold()
@@ -40,13 +45,21 @@ class SettingsTransport:
             return {**reply, "_selectedDevice": device}
         return reply
 
+    def _acquire_usb(self, timeout):
+        if not self.lock.acquire(blocking=False):
+            self.usb_settings_waiting.set()
+            if not self.lock.acquire(timeout=timeout):
+                return False
+        self.usb_settings_waiting.clear()
+        return True
+
     def request(self, body):
         if self.stop.is_set():
             raise SettingsError(SettingsMessage.ErrWatcherStopping)
         port = self.connected_usb()
         if port is not None:
             timeout = 10 if body["op"] in ("get", "auth.save") else .3
-            if not self.lock.acquire(timeout=timeout):
+            if not self._acquire_usb(timeout):
                 raise SettingsError(SettingsMessage.ErrTransferBusy)
             try:
                 if self.stop.is_set():
@@ -58,16 +71,31 @@ class SettingsTransport:
                 return reply, "USB"
             finally:
                 self.lock.release()
+        return self._request_bluetooth(BluetoothRequest(body)), "BLE"
+
+    def archive_bluetooth(self, target, cancelled, work):
+        if not isinstance(target, str) or not target or self.stop.is_set() or cancelled():
+            raise SettingsError(SettingsMessage.ErrRefreshDeviceIdentity)
+        request = BluetoothRequest({"op": "archive.batch", "_target": target}, archive_work=work)
+        return self._request_bluetooth(request, cancelled)
+
+    def _request_bluetooth(self, request, cancelled=None):
         if not self.bluetooth_available:
             raise SettingsError(SettingsMessage.ErrBluetoothUnavailable)
         if not self.known_devices():
             raise SettingsError(SettingsMessage.ErrPairedDeviceRequired)
-        request = BluetoothRequest(body)
         try:
             self.bluetooth.put_nowait(request)
         except queue.Full as error:
             raise SettingsError(SettingsMessage.ErrSettingsBusy) from error
-        if not request.done.wait(BLUETOOTH_SETTINGS_TIMEOUT):
+        if cancelled is None:
+            complete = request.done.wait(BLUETOOTH_SETTINGS_TIMEOUT)
+        else:
+            deadline = time.monotonic() + BLUETOOTH_SETTINGS_TIMEOUT
+            while not (complete := request.done.wait(.1)):
+                if self.stop.is_set() or cancelled() or time.monotonic() >= deadline:
+                    break
+        if not complete:
             request.cancelled = True
             with self.bluetooth.mutex:
                 if request in self.bluetooth.queue:
@@ -77,7 +105,33 @@ class SettingsTransport:
             raise SettingsError(SettingsMessage.ErrRequestTimeout)
         if request.error:
             raise SettingsError(request.error)
-        return request.result, "BLE"
+        return request.result
+
+    @contextlib.contextmanager
+    def archive_session(self, target, cancelled, open_usb):
+        """Use only the USB peer authorized by the page which requested this file."""
+        if not isinstance(target, str) or not target:
+            raise SettingsError(SettingsMessage.ErrRefreshDeviceIdentity)
+        deadline = time.monotonic() + 40
+        while True:
+            if self.stop.is_set():
+                raise SettingsError(SettingsMessage.ErrWatcherStopping)
+            if cancelled():
+                raise ConnectionAbortedError
+            if self._acquire_usb(.2):
+                break
+            if time.monotonic() >= deadline:
+                raise SettingsError(SettingsMessage.ErrTransferBusy)
+        try:
+            if self.stop.is_set() or cancelled():
+                raise ConnectionAbortedError
+            port = self.connected_usb()
+            if port is None or port[1].casefold() != target:
+                raise SettingsError(SettingsMessage.ErrUsbAttachmentChanged)
+            with open_usb(port) as exchange:
+                yield exchange
+        finally:
+            self.lock.release()
 
     def wants_bluetooth(self, device):
         with self.bluetooth.mutex:
@@ -86,31 +140,74 @@ class SettingsTransport:
             body = self.bluetooth.queue[0].body
             return body["op"] == "get" or body.get("_target", self.device) == device.casefold()
 
-    def serve_bluetooth(self, device, exchange, *, keep_open=False):
+    def serve_bluetooth(self, device, exchange, *, keep_open=False, archive_session=None):
         deadline = time.monotonic() + .2
-        while not self.stop.is_set():
-            remaining = min(.5, deadline - time.monotonic())
-            if remaining <= 0:
-                return
-            if not self.bluetooth.empty() and not self.wants_bluetooth(device):
-                return
-            try:
-                request = self.bluetooth.get(timeout=remaining)
-            except queue.Empty:
-                continue
-            if request.cancelled:
-                continue
-            try:
-                request.result = self._exchange(request.body, device, exchange)
-                if keep_open:
-                    # The dedicated settings window permits time for interactive edits.
-                    deadline = time.monotonic() + 20
-            except SettingsError as error:
-                request.error = str(error)
-            except (OSError, ValueError, RuntimeError):
-                request.error = SettingsMessage.ErrBluetoothTransferFailed
-                return
-            finally:
-                request.done.set()
-            if not keep_open:
-                return
+        archive_exchange = None
+        archive_served = False
+        with contextlib.ExitStack() as active:
+            while not self.stop.is_set():
+                remaining = min(.5, deadline - time.monotonic())
+                if (remaining <= 0 or self.usb_settings_waiting.is_set()
+                        or (not self.bluetooth.empty() and not self.wants_bluetooth(device))):
+                    self.usb_settings_waiting.clear()
+                    return archive_served
+                try:
+                    request = self.bluetooth.get(timeout=remaining)
+                except queue.Empty:
+                    continue
+                if request.cancelled:
+                    continue
+                try:
+                    if request.archive_work is not None:
+                        if request.body.get("_target") != device.casefold() or archive_session is None:
+                            raise SettingsError(SettingsMessage.ErrRefreshDeviceIdentity)
+                        if archive_exchange is None:
+                            archive_exchange = active.enter_context(archive_session())
+                            version_checked = False
+                            # An ordinary recording advertisement also needs time for synchronization.
+                            archive_deadline = time.monotonic() + 3
+                        archive_served = True
+
+                        def checked_exchange(payload):
+                            nonlocal version_checked
+                            if self.stop.is_set() or request.cancelled:
+                                raise ConnectionAbortedError
+                            if not version_checked:
+                                health = {"op": "get", "section": "health"}
+                                if "session" in payload:
+                                    health["session"] = payload["session"]
+                                reply = archive_exchange(health)
+                                if not reply.get("ok"):
+                                    return reply
+                                fields = reply.get("health")
+                                if not isinstance(fields, dict) or not supported_version("BLE", fields.get("archiveVersion")):
+                                    raise SettingsError(SettingsMessage.ErrRefreshDeviceIdentity)
+                                version_checked = True
+                                if payload == health:
+                                    return reply
+                            return archive_exchange(payload)
+
+                        request.result = request.archive_work(checked_exchange)
+                        # Reuse the encrypted GATT connection and inner protocol authentication
+                        # for the next HTTP batch. Release them promptly if the reader pauses.
+                        deadline = time.monotonic() + .35
+                        if not keep_open:
+                            deadline = min(deadline, archive_deadline)
+                    else:
+                        active.close()
+                        archive_exchange = None
+                        request.result = self._exchange(request.body, device, exchange)
+                        if keep_open:
+                            deadline = time.monotonic() + 20
+                except SettingsError as error:
+                    request.error = error.cause
+                    if request.archive_work is not None:
+                        return archive_served
+                except (OSError, ValueError, RuntimeError):
+                    request.error = SettingsMessage.ErrBluetoothTransferFailed
+                    return archive_served
+                finally:
+                    request.done.set()
+                if not keep_open and request.archive_work is None:
+                    return archive_served
+        return archive_served

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from urllib.request import urlopen
 
 
 NOTE = Path(__file__).resolve().parents[1]
@@ -22,10 +23,11 @@ def check(candidate):
     sys.path.insert(0, str(bridge_dir))
     import bridge
     import bluetooth_sync
+    import note_archive
     import note_web
     import usb_sync
 
-    for module in (bridge, bluetooth_sync, note_web, usb_sync):
+    for module in (bridge, bluetooth_sync, note_archive, note_web, usb_sync):
         if Path(module.__file__).resolve().parent != bridge_dir:
             raise AssertionError(f"{module.__name__} was loaded outside the candidate.")
     if note_web.PAGE != candidate / PAGE:
@@ -58,10 +60,17 @@ def check(candidate):
             return {"ok": True}
         raise AssertionError(data["op"])
 
-    with note_web.SettingsHTTPServer(route, note_web.settings_page()) as server:
+    def unexpected_archive_session(*args):
+        raise AssertionError("Opening the archive page must not start a USB transfer.")
+
+    archive = note_archive.UsbArchive(unexpected_archive_session)
+    with note_web.SettingsHTTPServer(route, note_web.settings_page(), archive=archive) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
+            with urlopen(server.origin + "/archive", timeout=5) as response:
+                if response.read() != (bridge_dir / "note_archive.html").read_bytes():
+                    raise AssertionError("The package did not serve its own archive page.")
             subprocess.run(["node", "--test", "--test-isolation=none",
                             "--test-name-pattern=packaged Bridge serves", str(NOTE / "tests/test_note_trash_web.js")],
                            env={**os.environ, "PALA_TEST_PACKAGED_ORIGIN": server.origin},

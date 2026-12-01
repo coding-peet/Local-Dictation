@@ -1,5 +1,141 @@
 # Stage 3 PC acceptance
 
+## Paired archive qualification
+
+The main B128 received the RC4 production build on 1 December 2026.
+The full 8 MiB readback matched the expected flash contents. Its USB
+settings response advertised the archive and returned two archive months.
+Testing also reached file reads, where the recorder intermittently stopped
+answering. RC5 restores a short USB handshake window, retries short USB writes, and
+renews the normal idle timer after a successful archive operation.
+
+The subsequent RC5 production image is 2,769,616 bytes, SHA-256
+`ae62005f5de4e667a1b0ac532cb10b09de52463f8291a87d65db04bc7690e7c7`.
+The main B128 passed the full 8 MiB readback again. The verified image is the
+only change relative to the fresh pre-installation backup.
+
+On B128, the USB month list took 14.4 ms, the first recording list took
+274.5 ms and the entire 166-byte UTF-8 transcript took 34.8 ms. The raw USB
+protocol read the full 655,404-byte WAV in 8.849 s (72.33 KiB/s). Its
+20.48 s of PCM audio requires 31.25 KiB/s for continuous playback.
+These timings come from a single recording and start after authorization.
+
+On the same B128, Edge opened the archive using the settings button. The
+displayed transcript and the downloaded TXT and WAV matched the direct USB
+SHA-256 hashes. A 32 KiB HTTP range also matched. With 16 blocks per batch,
+the WAV download took 35.547 s and playback started after 20.573 s.
+
+The tuned Bridge returns the first batch after at most four blocks. Later
+batches yield USB after 40 blocks or 1.2 s, whichever comes first. On the
+same recording, the range began returning data after 180 ms, the WAV
+download took 12.888 s (49.66 KiB/s) and Edge started playback after 9.434 s.
+The complete TXT download took 3.898 s. These browser times include opening
+the authorized USB sessions. The full Note and Bridge suite passed 457 tests.
+
+The paired BLE connection negotiated ATT MTU 247. Discovery and encrypted
+connection took 3.522 s. Eight locked settings requests had a median round
+trip of 60.85 ms. This measures settings latency only.
+
+RC6 adds paired BLE archive continuation after the original enrollment window
+ends. The production image is 2,770,976 bytes and its SHA-256 is
+`71028619da21b090d61343ffea5d0bfc99ef771b7a9603c0f1f068fcce8b6da3`.
+The main B128 passed a complete 8 MiB readback after installation, reported
+RC6 over paired USB and presented its protected settings page in Edge over
+the paired Bluetooth radio.
+
+The companion offers BLE archive access on recorders advertising archive
+version 2 in their authenticated Bluetooth health response. USB archive
+version 1 remains supported. Both the settings button and the archive page
+explain that Bluetooth transfers can be slow for longer recordings.
+
+With emulated BLE hardware, Edge verified login, the localized warning,
+native playback, and complete matching TXT and WAV downloads. Firmware host
+tests streamed 2,200 requests across more than twelve simulated minutes and
+verified paired reconnection, rejection of other peers and idle expiry.
+
+On the main B128, the real BLE Companion showed the slow-transfer note
+after password login, opened the archive in 1.205 s and displayed the full
+166-byte transcript in 0.989 s. Edge verified the complete transcript hash.
+The 32 KiB WAV range came from the Note in 48.419 s (0.66 KiB/s), with
+response headers after 599 ms. Its SHA-256 matched the direct USB sample.
+The 20.48-second recording requires 31.25 KiB/s for uninterrupted audio.
+The hardware run measured the 32 KiB prefix of the 655,404-byte file.
+
+A subsequent hardware acceptance run used the existing short recording
+1073837139 on the main B128, with 16,428 WAV bytes and 0.512 s of audio.
+The normal BLE Companion archive downloaded the entire WAV in 29.319 s
+(0.55 KiB/s). Its SHA-256 matched the direct USB source. The complete TXT
+download matched as well and took 0.978 s. Native browser playback reached
+the natural ended state at currentTime 0.512 s, matching duration 0.512 s,
+with no media error. The playback operation completed after 30.456 s,
+including reading the audio over BLE. Edge audio output was muted during
+automation. The test kept its archive tab active to allow the controls to
+complete while the operator used Codex.
+
+Enable Note sync was restored using the installed Local Dictation settings
+UI after the BLE check. Its saved PalaIntegrationEnabled value is true and
+the managed USB/BLE watcher is running. The individual timing and media
+results are in ble-short-complete.json in the RC6 build directory.
+
+### RC6 pre-commit verification
+
+A fresh production build passed on 1 December 2026. All 462 Note and Bridge
+Python tests, all 44 web-interface tests, the complete native Stage 3 suite
+and the generated-translation check passed. The Python suite included the
+isolated Bridge-package check. An independent read-only review found no
+Critical or Important issue in the scoped RC6 archive/settings changes.
+These checks cover the RC6 change set. The Calendar, Ask Kubo and wake
+acceptance items remain open.
+
+### Repeat the transport measurement
+
+Run the following from the repository root with the Bridge's PySerial
+and Bleak dependencies available. Temporarily turn off **Enable Note sync**
+to release the USB port. Wake the paired recorder and leave it connected.
+
+```powershell
+py -B devices/kubo-note/tools/measure_archive.py --serial 70041dd7b128 --transport USB --output usb-archive.json
+```
+
+Read the recording ID from the USB result and use it in the BLE command.
+The password prompt appears locally. Both measurements retain only byte
+counts, times and file hashes. Add `--legacy` to both commands to measure
+the earlier recordings folder.
+
+```powershell
+$sample = Get-Content -Raw usb-archive.json | ConvertFrom-Json
+py -B devices/kubo-note/tools/measure_archive.py --serial 70041dd7b128 --transport BLE --open-ble --password-window --note $sample.note --wav-limit 32768 --output ble-archive.json
+```
+
+Compare the recording ID, complete transcript hash and WAV prefix hash.
+Throughput includes the file-size lookup and reads. BLE discovery and
+authentication are timed separately. The WAV header supplies the byte rate
+needed for continuous playback. Re-enable Note sync after testing.
+
+## RC3 paired Recorder settings
+
+Build `pala_note_stage3` for `2.0.0-stage3-rc3`. The production application
+is 2,759,136 bytes. Its SHA-256 is
+`143b9cc4687a350b6b081d1757ea336e5d91ec2b3524d5d82b9020c5f45b4b71`.
+
+All 444 Note and Bridge tests, 37 settings page tests and the native Stage 3
+suite passed. With maximum-width inputs, the firmware settings serializer
+produced a 467-byte base reply and a 261-byte health reply over BLE.
+Each fits the 496-byte plaintext limit including the protocol envelope.
+
+On the main B128, all 8 MiB matched the expected flash after installation.
+The paired USB loopback settings page reported RC3, 49 of 29,801 MiB used
+and zero recordings awaiting transcription or delivery. One write during
+startup returned a connection error. A subsequent complete read/save/read
+changed the sleep timeout from Default to two minutes and verified restoration
+to Default.
+
+B128 accepted the command to open its Bluetooth settings window over paired
+USB. Windows saw its matching settings advertisement, completed the encrypted
+paired GATT handshake and received the locked settings response. On 2026-12-01,
+Peter entered the Note password and confirmed that the settings page showed
+the BLE connection and firmware version `v2.0.0-stage3-rc3` on the main B128.
+
 ## Production candidate RC2
 
 Build `pala_note_stage3` for `2.0.0-stage3-rc2`. This candidate includes
@@ -71,12 +207,34 @@ A new dictation from the physical B128 created a Google Calendar event with
 an explicit 15-minute alert. Provider readback confirmed the interval and a
 popup alert 15 minutes before the start. The Bridge stored the delivery at
 23:39:47 local time and returned 23:39 in the Home response for B128.
-The operator confirmed the recording went through. Direct observation of
-the waiting and delivered indicators on the Note display remains open.
+The operator confirmed the recording went through and saw the matching
+Delivered time on B128. Direct observation of the waiting stopwatch and
+count remains open.
 
 The Python suite ran 440 tests with one skip. The native Stage 3 suite
 covered monthly navigation, waiting counts, Wi-Fi intake, and Workspace
 views. Live Docs writes still need a scoped test destination and readback.
+
+### Archive transcript reader on 1 December 2026
+
+The Stage 3 Web Companion archive now opens the complete saved transcript
+in a readable page. The TXT action still downloads the original bytes. The
+host test runs the actual archive HTTP handlers with an isolated SD fixture.
+It checks both archive roots, safe HTML rendering, a UTF-8 character across
+a chunk boundary, missing transcripts and REC interruption. All 440 Python
+tests, 36 Web Companion tests and the native Stage 3 suite passed.
+
+Settings opens the archive with a Material 3 tonal button. Edge verified the
+40 px face, 48 px target and Tab focus at 320 px and 760 px in both color
+schemes. The production-profile firmware compiled. The new interface and
+WAV download still need a browser check on a physical Note.
+
+The build was installed on the main Note B128. The application SHA-256 is
+`2fddc71a147a8fe2877a3e812f67cbbfa36160410cf76f93331b0daf6b6e1ab6`.
+The full 8 MiB readback matched the expected flash. Bytes outside the
+application matched the fresh pre-flash backup. Paired USB settings responded
+after reboot. The password-protected Companion still needs the live browser
+check.
 
 ## Historical production candidate RC1
 

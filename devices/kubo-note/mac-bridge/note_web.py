@@ -1,5 +1,6 @@
 """Loopback-only settings for the Local Dictation-owned Note watcher."""
 import contextlib
+from dataclasses import dataclass, field, replace
 from enum import Enum
 import hmac
 import json
@@ -7,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
+import socket
 import tempfile
 import threading
 import time
@@ -161,6 +164,7 @@ class SettingsMessage(str, Enum):
     # END generated settings error codes
 
 
+ARCHIVE_PAGE = Path(__file__).with_name("note_archive.html")
 PAGE = Path(__file__).resolve().parents[1] / "pala_note" / "src" / "app" / "note_settings_page.inc"
 API = "/api/note-settings"
 NOTE_SESSION_HEADER = "X-Pala-Note-Session"
@@ -173,6 +177,7 @@ PROCESSING = "bridge-processing.json"
 DISCOVERY = "note-settings-runtime.json"
 MAX_BODY = 2_048
 NO_CACHE = "no-store"
+FILE_IDLE_SECONDS = 300
 
 
 def read_object(path):
@@ -286,35 +291,57 @@ def settings_page(path=PAGE):
     return source[len(start):-len(end)]
 
 
+@dataclass(frozen=True)
+class PageGrant:
+    device: str | None
+    archive_link: str | None
+    language: str = "en"
+    session: str | None = field(default=None, repr=False)
+    archive_only: bool = False
+
+
 class SettingsHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, route, page):
+    def __init__(self, route, page, *, archive=None):
         super().__init__(("127.0.0.1", 0), SettingsHandler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
+        self.archive = archive
+        self.files = {}
+        self.archive_visits = {}
         self.nonces = {}
         self.nonce_lock = threading.Lock()
         self.target_key = secrets.token_bytes(32)
         self.route = route
         self.page = page
 
-    def issue_nonce(self, device):
+    def issue(self, store, value, lifetime):
         with self.nonce_lock:
             now = time.monotonic()
-            self.nonces = {key: value for key, value in self.nonces.items() if value[0] > now}
-            if len(self.nonces) >= 64:
-                self.nonces.pop(next(iter(self.nonces)))
+            for key in [key for key, (expiry, _) in store.items() if expiry <= now]:
+                del store[key]
+            if len(store) >= 64:
+                del store[next(iter(store))]
             token = secrets.token_urlsafe(32)
-            self.nonces[token] = (now + 900, device)
+            store[token] = (now + lifetime, value)
             return token
 
-    def check_nonce(self, value):
+    def file_used(self, key, file):
+        # Audio players may make a series of Range requests several minutes apart.
         with self.nonce_lock:
-            for token, (expires, device) in self.nonces.items():
-                if hmac.compare_digest(token, value) and expires > time.monotonic():
-                    return True, device
-        return False, None
+            entry = self.files.get(key)
+            now = time.monotonic()
+            if entry is not None and entry[0] > now and entry[1] is file:
+                del self.files[key]
+                self.files[key] = (now + FILE_IDLE_SECONDS, file)
+
+    def lookup(self, store, key):
+        with self.nonce_lock:
+            entry = store.get(key)
+            if entry is not None and entry[0] > time.monotonic():
+                return entry[1]
+        return None
 
 
 class SettingsHandler(BaseHTTPRequestHandler):
@@ -338,29 +365,41 @@ class SettingsHandler(BaseHTTPRequestHandler):
 
     def _same_site(self):
         origins = self.headers.get_all("Origin", [])
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
+        destinations = self.headers.get_all("Sec-Fetch-Dest", [])
+        refs = self.headers.get_all("Referer", [])
         return (self.client_address[0] == "127.0.0.1" and self._header("Host", self.server.host)
-                and origins in ([], [self.server.origin]))
+                and origins in ([], [self.server.origin]) and sites in ([], ["none"], ["same-origin"])
+                and len(destinations) <= 1 and not any(d in ("iframe", "frame", "embed", "object") for d in destinations)
+                and (not refs or (len(refs) == 1 and refs[0].startswith(self.server.origin + "/"))))
 
-    def _send(self, status, payload, content_type):
+    def _headers(self, status, content_type, length):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", NO_CACHE)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                         "img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
-                         "frame-ancestors 'none'; form-action 'none'")
+                         "img-src 'self' data:; connect-src 'self'; media-src 'self'; base-uri 'none'; "
+                         "frame-ancestors 'none'; form-action 'self'")
+
+    def _send(self, status, payload, content_type, *, cookie=None):
+        self._headers(status, content_type, len(payload))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         with contextlib.suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             self.wfile.write(payload)
 
-    def _json(self, status, result):
+    def _json(self, status, result, *, cookie=None):
         cause = result.get("error")
         if isinstance(cause, SettingsMessage):
             result = {**result, "errorCode": cause.name}
-        self._send(status, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+        self._send(status, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
+                   cookie=cookie)
 
     def _error(self, status, message):
         self._json(status, {"ok": False, "error": message})
@@ -370,13 +409,138 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._error(403, SettingsMessage.ErrOpenFromLocalDictation)
         elif self.path in ("/settings", "/note-settings"):
             self._send(200, self.server.page, "text/html; charset=utf-8")
+        elif self.path in ("/archive", "/archive?") and self.server.archive is not None:
+            self._send(200, ARCHIVE_PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif self.path.startswith("/archive/file/"):
+            self._archive_file()
         elif self.path == API:
             if self._header("X-Pala-Settings", "1"):
-                self._dispatch(self._note_session({"op": "get"}), include_csrf=True)
+                if "X-Pala-Archive-Target" in self.headers or "X-Pala-Archive-Transport" in self.headers:
+                    self._archive_visit()
+                else:
+                    self._dispatch(self._note_session({"op": "get"}), include_csrf=True)
             else:
                 self._error(403, SettingsMessage.ErrOpenFromLocalDictation)
         else:
             self._error(404, SettingsMessage.ErrUnknownPage)
+
+    def _cancelled(self):
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+
+    def _target_key(self, device):
+        return hmac.digest(self.server.target_key, device.encode("utf-8"), "sha256").hex()
+
+    def _open_archive(self, grant):
+        # The tab retains only its public target key and link across navigation.
+        # This HttpOnly cookie contains an opaque key to an archive-only grant.
+        visit = self.server.issue(self.server.archive_visits, replace(grant, archive_only=True), 900)
+        name = f"PalaArchive_{self._target_key(grant.device)}_{grant.archive_link}"
+        cookie = f"{name}={visit}; Path={API}; Max-Age=900; HttpOnly; SameSite=Strict"
+        self._json(200, {"ok": True}, cookie=cookie)
+
+    def _archive_visit(self):
+        target = self.headers.get("X-Pala-Archive-Target", "")
+        link = self.headers.get("X-Pala-Archive-Transport", "")
+        if (not self._header("X-Pala-Archive-Target", target) or not re.fullmatch(r"[a-f0-9]{64}", target)
+                or not self._header("X-Pala-Archive-Transport", link) or link not in ("USB", "BLE")):
+            self._error(403, SettingsMessage.ErrRefreshDeviceIdentity)
+            return
+        name = f"PalaArchive_{target}_{link}="
+        values = [part.strip()[len(name):] for header in self.headers.get_all("Cookie", [])
+                  for part in header.split(";") if part.strip().startswith(name)]
+        token = values[0] if len(values) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{43}", values[0]) else None
+        grant = self.server.lookup(self.server.archive_visits, token)
+        if grant is None:
+            self._error(403, SettingsMessage.ErrPasswordRequired if link == "BLE" else SettingsMessage.ErrRefreshPage)
+            return
+        if grant.archive_link != link or self._target_key(grant.device) != target or self.server.archive is None:
+            self._error(403, SettingsMessage.ErrRefreshDeviceIdentity)
+            return
+        try:
+            self.server.archive.verify(grant.device, link, grant.session, self._cancelled)
+        except SettingsError as error:
+            self._error(409, error.cause)
+            return
+        except (OSError, ValueError, RuntimeError):
+            self._error(503, SettingsMessage.ErrSettingsUnavailable)
+            return
+        nonce = self.server.issue(self.server.nonces, grant, 900)
+        self._json(200, {"ok": True, "capabilities": {"archive": True}, "targetKey": target,
+                         "transport": link, "device": {"language": grant.language}, "csrf": nonce})
+
+    def _archive_request(self, data, grant):
+        target = data["_target"]
+        options = {"session": grant.session if grant.archive_link == "BLE" else data.get("session"),
+                   "transport": grant.archive_link, "cancelled": self._cancelled}
+        try:
+            if data["op"] == "archive.list":
+                result = self.server.archive.listing(target, legacy=data.get("legacy"), month=data.get("month"),
+                                                     cursor=data.get("cursor"), **options)
+            else:
+                file = self.server.archive.file(target, data.get("id"), data.get("kind"), **options)
+                token = self.server.issue(self.server.files, file, FILE_IDLE_SECONDS)
+                result = {"ok": True, "url": "/archive/file/" + token}
+        except SettingsError as error:
+            result = {"ok": False, "error": error.cause}
+        except (OSError, ValueError, RuntimeError):
+            result = {"ok": False, "error": SettingsMessage.ErrSettingsUnavailable}
+        self._json(200, result)
+
+    def _archive_file(self):
+        path = re.fullmatch(r"/archive/file/([A-Za-z0-9_-]{43})(\?download=1)?", self.path)
+        file = self.server.lookup(self.server.files, path[1]) if path else None
+        if file is None or self.server.archive is None:
+            self._error(404, SettingsMessage.ErrRefreshPage)
+            return
+        from note_archive import range_bounds
+
+        ranges = self.headers.get_all("Range", [])
+        try:
+            start, length = range_bounds(ranges, file.size)
+            valid_range = True
+        except ValueError:
+            start = length = 0
+            valid_range = False
+        # Even an empty or unsatisfiable range must recheck the device and file.
+        chunks = self.server.archive.chunks(file, start, length, cancelled=self._cancelled)
+        try:
+            first = next(chunks, b"")
+        except ConnectionAbortedError:
+            return
+        except SettingsError as error:
+            self._error(409, error.cause)
+            return
+        except (OSError, ValueError, RuntimeError):
+            self._error(503, SettingsMessage.ErrSettingsUnavailable)
+            return
+        try:
+            if not valid_range:
+                self._headers(416, "text/plain", 0)
+                self.send_header("Content-Range", f"bytes */{file.size}")
+                self.end_headers()
+                return
+            mime = "audio/wav" if file.kind == "wav" else "text/plain; charset=utf-8"
+            self._headers(206 if ranges else 200, mime, length)
+            self.send_header("Accept-Ranges", "bytes")
+            if ranges:
+                self.send_header("Content-Range", f"bytes {start}-{start + length - 1}/{file.size}")
+            disposition = "attachment" if path[2] else "inline"
+            self.send_header("Content-Disposition", f'{disposition}; filename="note-{file.id}.{file.kind}"')
+            self.server.file_used(path[1], file)
+            self.end_headers()
+            self.wfile.write(first)
+            for batch in chunks:
+                self.server.file_used(path[1], file)
+                self.wfile.write(batch)
+        except (OSError, ValueError, RuntimeError):
+            # A short HTTP body signals a disconnected Note or an incomplete transfer.
+            self.close_connection = True
+        finally:
+            chunks.close()
 
     def _reject_post(self):
         # Closing a Windows TCP socket with unread request bytes can reset the reply.
@@ -394,8 +558,8 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 or re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf[0]) is None):
             self._reject_post()
             return
-        authorized, device = self.server.check_nonce(csrf[0])
-        if not authorized:
+        grant = self.server.lookup(self.server.nonces, csrf[0])
+        if grant is None:
             self._reject_post()
             return
         if self.path != API:
@@ -418,36 +582,63 @@ class SettingsHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError, OSError, RecursionError):
             self._error(400, SettingsMessage.ErrInvalidRequest)
             return
-        data["_target"] = device
-        self._dispatch(self._note_session(data))
+        data["_target"] = grant.device
+        self._note_session(data)
+        if data["op"] in ("archive.file", "archive.list", "archive.open"):
+            if grant.archive_link is None or self.server.archive is None:
+                self._error(403, SettingsMessage.ErrRefreshDeviceIdentity)
+            elif data["op"] == "archive.open":
+                if grant.archive_only:
+                    self._error(403, SettingsMessage.ErrRefreshPage)
+                    return
+                self._open_archive(grant)
+            else:
+                self._archive_request(data, grant)
+        elif grant.archive_only:
+            self._error(403, SettingsMessage.ErrRefreshPage)
+        else:
+            self._dispatch(data)
 
     def _dispatch(self, data, *, include_csrf=False):
         try:
             result = self.server.route(data)
         except SettingsError as error:
-            result = {"ok": False, "error": str(error)}
+            result = {"ok": False, "error": error.cause}
         except (OSError, ValueError, RuntimeError):
             result = {"ok": False, "error": SettingsMessage.ErrSettingsUnavailable}
         public = dict(result)
         device = public.pop("_selectedDevice", None)
         if include_csrf:
-            public["csrf"] = self.server.issue_nonce(device)
+            archive_allowed = (bool(device) and self.server.archive is not None and public.get("ok") is True
+                               and self.server.archive.supports(public.get("transport"))
+                               and public.get("capabilities", {}).get("archive") is True)
+            if not archive_allowed and "archive" in public.get("capabilities", {}):
+                public["capabilities"] = dict(public["capabilities"])
+                public["capabilities"].pop("archive")
+            link = public.get("transport") if archive_allowed else None
+            grant = PageGrant(device, link, public.get("device", {}).get("language", "en"),
+                              data.get("session") if link == "BLE" else None)
+            public["csrf"] = self.server.issue(self.server.nonces, grant, 900)
             if isinstance(device, str) and device:
-                public["targetKey"] = hmac.digest(self.server.target_key, device.encode("utf-8"), "sha256").hex()
+                public["targetKey"] = self._target_key(device)
         self._json(200, public)
 
 
 class SettingsError(RuntimeError):
     """A settings error safe to return to the local browser."""
 
+    @property
+    def cause(self):
+        return self.args[0] if self.args and isinstance(self.args[0], SettingsMessage) else str(self)
+
 
 @contextlib.contextmanager
-def serve_settings(state, owner, route):
+def serve_settings(state, owner, route, *, archive=None):
     """Run one browser endpoint for the life of its managed watcher."""
     if re.fullmatch(r"[0-9a-f]{32}", owner or "") is None:
         raise ValueError("The managed settings owner is invalid.")
     path = state / DISCOVERY
-    with SettingsHTTPServer(route, settings_page()) as server:
+    with SettingsHTTPServer(route, settings_page(), archive=archive) as server:
         worker = threading.Thread(target=server.serve_forever, name="pala-settings", daemon=True)
         worker.start()
         try:

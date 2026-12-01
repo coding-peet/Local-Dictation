@@ -65,6 +65,7 @@ extern "C" {
 #include "src/app/home_bridge_status.h"
 #if PALA_STAGE3
 #include "src/app/archive_month.h"
+#include "src/app/archive_settings.h"
 #include "src/app/recorder_store.h"
 #endif
 #if PALA_WORKSPACE_CALENDAR
@@ -667,7 +668,12 @@ bool waitingManualSync = false;
 int activeSyncNote = -1;
 InterruptedSyncResume interruptedSync;
 bool recordBeforeResumingSync() {
-  if (state != STATE_IDLE || (!recordingSync.running() && !backlogSyncActive &&
+#if PALA_STAGE3
+  const bool archive = bluetoothArchiveWindowActive();
+#else
+  constexpr bool archive = false;
+#endif
+  if (state != STATE_IDLE || (!archive && !recordingSync.running() && !backlogSyncActive &&
       !usbSyncActive() && !bluetoothSyncActive() && !bluetoothHomeDeliveryOpen()) ||
       !::recordingRequestedDuringSync()) return false;
   RecordingWindow microphone;
@@ -781,6 +787,9 @@ void serviceConnectingLinks() {
 
 bool preferUsbForBacklog() {
 #if PALA_BRIDGE_DISCOVERY
+#if PALA_STAGE3
+  if (usbSyncChallengePending()) return true;
+#endif
   const uint32_t usbGraceMs = backlogScreen.manualConnecting ? 6500 : 3500;
   return backlogLink(usbSyncActive(), usbDataConnected,
                      backlogRequested && millis() - backlogRequestedAt < usbGraceMs,
@@ -2443,11 +2452,12 @@ bool pollRestartConfirmation() {
 }
 
 bool pollPairingOverlay() {
-  if (takeNoteBleEnableRequest() && state == STATE_TRANSFER && !usbSyncActive()) {
+  if ((state == STATE_IDLE || state == STATE_TRANSFER) && !usbSyncActive() && !bluetoothSyncActive() &&
+      takeNoteBleEnableRequest()) {
     if (!bluetoothEnrollmentOpen()) stopBluetoothSync();
     startBluetoothEnrollment();
   }
-  const bool ble = bluetoothEnrollmentOpen() && pollBluetoothSync();
+  const bool ble = bluetoothEnrollmentOpen() && pollBluetoothSync() && bluetoothEnrollmentOpen();
   String peer, peerId;
   uint32_t code = 0;
   PairingView next = PairingView::None;
@@ -2696,6 +2706,9 @@ void pollUsbStorageRestart() {
 #endif
   cancelUsbSync();
   Serial.flush();
+#if PALA_STAGE3
+  closeArchiveSettings();
+#endif
   SD_MMC.end();
   markImmediateUsbStorageBoot();
   delay(100);
@@ -2781,8 +2794,8 @@ void setup() {
   latchUpperEdge();
   latchLowerEdge();
   interrupts();
-#if PALA_WAV_TIMING && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
-  // Keep the post-capture boot and FAT trace burst intact over native USB.
+#if (PALA_WAV_TIMING || PALA_STAGE3) && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+  // Fit a full archive reply or the post-capture trace burst in native USB TX.
   Serial.setTxBufferSize(4096);
 #endif
   Serial.begin(115200);
@@ -2900,6 +2913,9 @@ void setup() {
 }
 
 void loop() {
+#if PALA_STAGE3
+  expireArchiveSettings();
+#endif
 #if PALA_STAGE3_DIAGNOSTICS
   pollDiagnosticInput();
 #endif
@@ -2912,6 +2928,13 @@ void loop() {
       !(upperButton.rawDown && note_display::inBootHome(upperButton.rawAt))) {
     bootPanelMicrophone.reset();
   }
+#if PALA_STAGE3
+  if (state == STATE_TRANSFER && bluetoothArchiveWindowActive() && recordingRequestedDuringSync()) {
+    stopBluetoothSync();
+    leaveCompanion();
+    return;
+  }
+#endif
   if (recordBeforeResumingSync()) return;
   if (state == STATE_IDLE && pendingPriorityRecording()) {
     clearLatchedPresses();
@@ -2929,6 +2952,11 @@ void loop() {
     delay(5);
     return;
   }
+#if PALA_STAGE3
+  // Keep the command pump available between HELLO and AUTH, including when
+  // the existing idle deadline has expired. Physical input still takes priority.
+  if (state == STATE_IDLE && usbSyncChallengePending() && !sleepInputPending()) { delay(2); return; }
+#endif
   if (usbSyncActive()) {
     stopBluetoothSync();
     if ((backlogScreen.manualConnecting && usbSyncWorking()) ||

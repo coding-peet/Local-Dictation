@@ -1109,6 +1109,11 @@ bool syncActive(Link link) {
 }
 
 bool usbSyncActive() { return syncActive(Link::Usb); }
+#if PALA_STAGE3
+bool usbSyncChallengePending() {
+  return owner == Link::Usb && !authenticated && !hostNonce.isEmpty() && millis() - activityAt < kChallengeMs;
+}
+#endif
 bool usbSyncWorking() { return usbSyncActive() && (downloadBytes > 0 || receivingWeather); }
 bool bluetoothSyncActive() { return syncActive(Link::Bluetooth); }
 bool readBluetoothAudio(const String& peer, uint32_t offset, uint8_t* data, size_t length) {
@@ -1175,13 +1180,21 @@ static bool handleLine(const String& line, bool idle, Link link, const String& p
     const String oldName = palaNoteName();
     const String oldLanguage = palaUiLanguage();
     const bool oldWeeklyCodexLimit = palaPrefersWeeklyCodexLimit();
+    bool usbArchiveReply = false;
     const String response = idle
         ? noteConfigRequest(line.substring(sizeof(kNoteConfigPrefix) - 1),
              link == Link::Usb ? NoteConfigTransport::Usb : NoteConfigTransport::Bluetooth, authorized,
-             link == Link::Usb ? noteUsbAttachment() : 0)
+             link == Link::Usb ? noteUsbAttachment() : 0, false, &usbArchiveReply)
         : String(F("{\"ok\":false,\"error\":\"Note is busy.\"}"));
     // Separate the config response from unrelated serial diagnostics.
-    send(String("\n") + kNoteConfigPrefix + response + "\n");
+    const String frame = String("\n") + kNoteConfigPrefix + response + "\n";
+    if (usbArchiveReply) {
+      RecordingWindow microphone;
+      constexpr char unavailable[] = "\nPALA_CONFIG_V1 {\"ok\":false,\"errorCode\":\"ErrSettingsUnavailable\"}\n";
+      const bool complete = !response.isEmpty() && frame.length() == response.length() + sizeof(kNoteConfigPrefix) + 1;
+      const auto* bytes = reinterpret_cast<const uint8_t*>(complete ? frame.c_str() : unavailable);
+      writeUsbDataFrame(Serial, bytes, complete ? frame.length() : sizeof(unavailable) - 1);
+    } else send(frame);
     if (authorized) activityAt = millis();
     homeChanged |= oldName != palaNoteName() || oldLanguage != palaUiLanguage() ||
                    oldWeeklyCodexLimit != palaPrefersWeeklyCodexLimit();
@@ -1211,6 +1224,9 @@ bool handleBluetoothSyncLine(const String& line, const String& peer, BluetoothSy
 }
 #else
 bool usbSyncActive() { return false; }
+#if PALA_STAGE3
+bool usbSyncChallengePending() { return false; }
+#endif
 bool usbSyncWorking() { return false; }
 bool takeBluetoothSyncDrained() { return false; }
 bool takeBluetoothBacklogProgress(int&, int&) { return false; }

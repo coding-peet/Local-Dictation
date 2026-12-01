@@ -280,10 +280,11 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
             delivery_only = False
             if SERVICE in data.service_data:
                 tag = data.service_data[SERVICE]
-                settings_window = len(tag) == 7 and tag[:1] == b"P"
+                settings_window = len(tag) == 7 and tag[:1] in (b"P", b"S")
                 delivery_only = len(tag) == 7 and tag[:1] == b"D"
                 if settings_window:
-                    job = pairing.claim_ble() if pairing is not None else None
+                    # Only a physical enrollment window can accept a new pairing.
+                    job = pairing.claim_ble() if tag[:1] == b"P" and pairing is not None else None
                     if job is not None:
                         found.set_result((device, None, None, job, settings_window, False))
                         return

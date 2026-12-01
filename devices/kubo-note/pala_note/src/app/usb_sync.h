@@ -4,6 +4,9 @@
 bool handleUsbSyncLine(const String& line, bool idle);
 bool recordingSyncAllowed();
 bool usbSyncActive();
+#if PALA_STAGE3
+bool usbSyncChallengePending();
+#endif
 bool usbSyncWorking();
 void cancelUsbSync();
 int activeUsbOrBluetoothNote();

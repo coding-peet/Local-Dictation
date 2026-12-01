@@ -1,6 +1,7 @@
 #if PALA_STAGE3
 
 #include "archive_month.h"
+#include "archive_settings.h"
 #include "note_config.h"
 #include "record.h"
 #include "recorder_store.h"
@@ -213,6 +214,7 @@ archive_month::Stage confirmArchiveMonthDeletion(archive_month::Month month, std
       millis() - promptedAt >= confirmationLifetimeMs) return Stage::Changed;
   if (storageBusy() || !mounted || archiveMonthDeletionActive()) return Stage::Unavailable;
   RecordingWindow microphone;
+  closeArchiveSettings();
   return job.stage(month, approved->inventory, scanMonth, [](std::FILE* file) {
     return !storageBusy() && ::fsync(::fileno(file)) == 0;
   });

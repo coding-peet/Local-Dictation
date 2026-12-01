@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 
+from note_archive import supported_version
 from note_web import SettingsMessage
 from note_web import (SettingsError, atomic_write, bridge_preferences, read_object,
                       save_bridge_preferences, valid_note_session)
@@ -83,7 +84,7 @@ def note_request(data):
         return {"op": op, "enabled": data["enabled"]}
     if op == "auth.policy" and type(data.get("required")) is bool:
         return {"op": op, "required": data["required"]}
-    if op in ("get", "trash.status", "auth.logout", "restart.status"):
+    if op in ("get", "trash.status", "auth.logout", "restart.status", "pair.enableBle"):
         return {"op": op}
     if op == "restart.request" and data.get("mode") in ("restart", "audit"):
         return {"op": op, "mode": data["mode"]}
@@ -248,6 +249,14 @@ def note_response(reply, transport, op="get"):
                 and all(bounded_integer(value, 0, 100) for value in values)
                 and values[0] <= values[1]):
             result["device"][field] = values
+    if valid(device.get("firmware"), r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}"):
+        result["device"]["firmware"] = device["firmware"]
+    used, total = device.get("sdUsedMiB"), device.get("sdTotalMiB")
+    if bounded_integer(total, 1, 2**32 - 1) and bounded_integer(used, 0, total):
+        result["device"].update(sdUsedMiB=used, sdTotalMiB=total)
+    for field in ("pendingAudio", "pendingDelivery"):
+        if bounded_integer(device.get(field), 0, NOTE_NUMBER_MAX):
+            result["device"][field] = device[field]
     if "bridgeAddress" in device:
         result["device"]["bridgeAddress"] = text(device["bridgeAddress"], 21, empty=True)
     result["wifi"] = [{"ssid": text(item["ssid"], 32)}
@@ -256,6 +265,10 @@ def note_response(reply, transport, op="get"):
                        for item in peers if isinstance(item, dict) and valid(item.get("id"), PEER_ID) and "name" in item]
     result["bridgeOrder"] = [peer["id"] for peer in result["peers"]]
     result["capabilities"] = {"pair": True, "peers": True, "bridgeOrder": True}
+    if supported_version(transport, device.get("archiveVersion")):
+        result["capabilities"]["archive"] = True
+    if reply.get("enableBlePairing") is True:
+        result["capabilities"]["enableBlePairing"] = True
     return result
 
 

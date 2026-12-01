@@ -67,7 +67,8 @@ class RecorderFirstWiring(unittest.TestCase):
         self.assertIn("capacity.service(storageBusy, refreshRecordingSpace)", archive)
         settings = (APP / "note_config.cpp").read_text(encoding="utf-8")
         self.assertIn('device["sdUsedMiB"] = recordingUsedMiB()', settings)
-        self.assertIn('device["sdTotalMiB"] = recordingTotalMiB()', settings)
+        self.assertIn("const auto total = recordingTotalMiB()", settings)
+        self.assertIn('device["sdTotalMiB"] = total', settings)
         self.assertNotIn("refreshRecordingSpace()", settings)
 
     def test_saved_items_uses_the_normal_home_gesture_and_keeps_rec_priority(self):

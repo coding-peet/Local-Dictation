@@ -13,7 +13,7 @@ PAGE = "pala_note/src/app/note_settings_page.inc"
 MODULES = """
 appointment_dates ask_kubo bluetooth_sync bridge bridge_activity bridge_discovery
 codex_usage google_docs google_store google_tasks holidays microsoft_store
-note_bluetooth_pair note_settings note_transport note_web pair pala_google
+note_archive note_bluetooth_pair note_settings note_transport note_web pair pala_google
 pala_task_pilot provider_task_views recorder_delivery recording_parts speech_piper
 usb_sync weather workspace_calendar_feed workspace_tasks_delivery workspace_tasks_mcp
 """.split()
@@ -21,7 +21,7 @@ usb_sync weather workspace_calendar_feed workspace_tasks_delivery workspace_task
 
 def stage(destination):
     files = [f"mac-bridge/{module}.py" for module in MODULES]
-    files += ["mac-bridge/requirements.txt", "mac-bridge/speech.ps1", PAGE]
+    files += ["mac-bridge/requirements.txt", "mac-bridge/speech.ps1", "mac-bridge/note_archive.html", PAGE]
     destination.mkdir(parents=True, exist_ok=True)
     if any(destination.iterdir()):
         raise ValueError("Choose a new or empty directory for the candidate.")

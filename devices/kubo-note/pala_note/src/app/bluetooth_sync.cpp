@@ -3,6 +3,7 @@
 
 #if PALA_BRIDGE_DISCOVERY
 #include "bluetooth_audio.h"
+#include "bluetooth_archive_window.h"
 #include "bluetooth_handshake.h"
 #include "note_config.h"
 #include "note_peers.h"
@@ -35,8 +36,9 @@ constexpr char kCapability[] = "a7727a11-7a9d-4bdd-aaf5-d3e331eddf71";
 constexpr char kRequest[] = "a7727a12-7a9d-4bdd-aaf5-d3e331eddf71";
 constexpr char kResponse[] = "a7727a13-7a9d-4bdd-aaf5-d3e331eddf71";
 constexpr char kSignal[] = "a7727a14-7a9d-4bdd-aaf5-d3e331eddf71";
-enum class BluetoothWindow { Recordings, Settings, Delivery };
+enum class BluetoothWindow { Recordings, Settings, Delivery, Archive };
 constexpr char kEnrollmentMarker = 'P';
+constexpr char kPairedSettingsMarker = 'S';
 constexpr char kDeliveryMarker = 'D';
 constexpr size_t kIdentitySize = 6;
 constexpr size_t kTagSize = 16;
@@ -70,6 +72,9 @@ std::atomic<bool> overflow{false};
 std::atomic<bool> restartAdvertising{false};
 std::atomic<bool> enrollmentMode{false};
 bool deliveryMode = false;
+#if PALA_STAGE3
+ArchiveWindow archiveWindow;
+#endif
 std::atomic<bool> nativeEnrollmentSecure{false};
 std::atomic<bool> nativeEnrollmentDenied{false};
 std::atomic<bool> nativeEnrollmentCompleted{false};
@@ -369,7 +374,8 @@ bool configureAdvertising(BluetoothWindow window) {
   // identity bytes for discovery. Session authentication still uses the token.
   BLEAdvertisementData data;
   data.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
-  char tagged[kIdentitySize + 1] = {window == BluetoothWindow::Delivery ? kDeliveryMarker : kEnrollmentMarker};
+  char tagged[kIdentitySize + 1] = {window == BluetoothWindow::Delivery ? kDeliveryMarker :
+      window == BluetoothWindow::Archive ? kPairedSettingsMarker : kEnrollmentMarker};
   memcpy(tagged + 1, id, sizeof(id));
   const String marker = window == BluetoothWindow::Recordings ? String(tagged + 1, sizeof(id))
                                                              : String(tagged, sizeof(tagged));
@@ -407,6 +413,9 @@ bool authenticateLink(const uint8_t* packet, size_t length) {
 
   for (int i = 0; i < notePeerCount(); ++i) {
     const NotePeer candidate = notePeerAt(i);
+#if PALA_STAGE3
+    if (!archiveWindow.allows(candidate.id.c_str())) continue;
+#endif
     const auto* token = reinterpret_cast<const uint8_t*>(candidate.token.c_str());
     const bool verified = !candidate.token.isEmpty() &&
         mbedtls_hkdf(sha256, salt.data(), salt.size(), token, candidate.token.length(),
@@ -574,7 +583,12 @@ bool receive(const Incoming& chunk) {
   }
   ++received;
   connectedAt = millis();
-  const bool audioSupported = !deliveryMode && !enrollmentMode.load();
+#if PALA_STAGE3
+  const bool archiveOnly = archiveWindow.pairedOnly();
+#else
+  constexpr bool archiveOnly = false;
+#endif
+  const bool audioSupported = !deliveryMode && !enrollmentMode.load() && !archiveOnly;
   if (plaintext[0] == kAudioRequest) {
     const bool queued = audioSupported && queueAudioPacket(reinterpret_cast<const uint8_t*>(plaintext), plainSize);
     mbedtls_platform_zeroize(plaintext, sizeof(plaintext));
@@ -600,7 +614,12 @@ static bool startBluetoothWindow(BluetoothWindow window) {
   if (!palaBluetoothEnabled()) return false;
   const bool enrollment = window == BluetoothWindow::Settings;
   const bool delivery = window == BluetoothWindow::Delivery;
-  if (running.load()) return enrollmentMode.load() == enrollment && deliveryMode == delivery;
+  if (running.load()) {
+#if PALA_STAGE3
+    if (archiveWindow.pairedOnly()) return false;
+#endif
+    return enrollmentMode.load() == enrollment && deliveryMode == delivery;
+  }
   if (!initialize() || connection.load() != kDisconnected || (enrollment && !configureEnrollmentSecurity())) return false;
   if (!configureAdvertising(window)) return false;
   enrollmentMode.store(enrollment);
@@ -626,7 +645,26 @@ bool startBluetoothSync() { return startBluetoothWindow(BluetoothWindow::Recordi
 bool startBluetoothHomeDelivery() { return startBluetoothWindow(BluetoothWindow::Delivery); }
 bool bluetoothHomeDeliveryOpen() { return running.load() && deliveryMode; }
 bool bluetoothEnrollmentAvailable() { return palaBluetoothEnabled(); }
-bool startBluetoothEnrollment() { return startBluetoothWindow(BluetoothWindow::Settings); }
+#if PALA_STAGE3
+void noteBluetoothArchiveActivity() {
+  if (!running.load() || !keyReady || deliveryMode || connection.load() == kDisconnected ||
+      connectionGeneration.load() != preparedGeneration) return;
+  const bool enrolling = enrollmentMode.load();
+  if (!archiveWindow.touch(millis(), linkPeer.c_str(), enrolling)) return;
+  if (enrolling) {
+    bluetoothEnrollmentConfirm(false);
+    enrollmentMode.store(false);
+  }
+}
+bool bluetoothArchiveWindowActive() { return running.load() && archiveWindow.recent(millis()); }
+#endif
+bool startBluetoothEnrollment() {
+  if (bluetoothEnrollmentOpen()) {
+    advertisedAt = millis();
+    return true;
+  }
+  return startBluetoothWindow(BluetoothWindow::Settings);
+}
 bool bluetoothEnrollmentOpen() { return running.load() && enrollmentMode.load(); }
 
 bool bluetoothEnrollmentPrompt(uint32_t& code) {
@@ -650,6 +688,9 @@ void stopBluetoothSync() {
   if (advertising) BLEDevice::stopAdvertising();
   advertising = false;
   disconnectLink();
+#if PALA_STAGE3
+  archiveWindow.clear();
+#endif
   enrollmentMode.store(false);
   deliveryMode = false;
   resetLink();
@@ -665,6 +706,13 @@ bool pollBluetoothSync() {
     stopBluetoothSync();
     return false;
   }
+#if PALA_STAGE3
+  const auto now = millis();
+  if (!archiveWindow.recent(now)) {
+    if (archiveWindow.pairedOnly()) { stopBluetoothSync(); return false; }
+    archiveWindow.clear();
+  }
+#endif
   const bool enrolling = enrollmentMode.load();
   if (enrolling && (nativeEnrollmentCompleted.load() || millis() - advertisedAt >= kEnrollmentTimeout)) {
     bluetoothEnrollmentConfirm(false);
@@ -674,6 +722,19 @@ bool pollBluetoothSync() {
   if (connection.load() == kDisconnected) {
     if (restartAdvertising.exchange(false)) advertising = false;
     if (linkCapability[0] != 0) resetLink();
+#if PALA_STAGE3
+    if (archiveWindow.reconnect(now)) {
+      if (!advertising) {
+        overflow.store(false);
+        if (!configureAdvertising(BluetoothWindow::Archive) || !BLEDevice::getAdvertising()->start()) {
+          stopBluetoothSync();
+          return false;
+        }
+        advertising = true;
+      }
+      return true;
+    }
+#endif
     if (!enrolling && (takeBluetoothSyncDrained() || millis() - advertisedAt >= kAdvertiseMs)) {
       stopBluetoothSync();
       return false;
@@ -702,7 +763,14 @@ bool pollBluetoothSync() {
     }
   }
   if (valid && audioPacketSize) valid = sendAudioNotifications(generation);
-  if (!valid || (!enrolling && !bluetoothSyncActive() && millis() - connectedAt >= kUnauthenticatedMs)) {
+  // WinRT may spend 18 s discovering services before the 10 s settings
+  // handshake. The archive's absolute idle deadline still bounds all reconnects.
+#if PALA_STAGE3
+  const auto authWait = archiveWindow.pairedOnly() && !keyReady ? 30000u : kUnauthenticatedMs;
+#else
+  constexpr auto authWait = kUnauthenticatedMs;
+#endif
+  if (!valid || (!enrolling && !bluetoothSyncActive() && millis() - connectedAt >= authWait)) {
     disconnectLink(generation);
     resetLink();
   }
@@ -713,6 +781,10 @@ bool startBluetoothSync() { return false; }
 bool startBluetoothHomeDelivery() { return false; }
 bool bluetoothHomeDeliveryOpen() { return false; }
 bool bluetoothEnrollmentAvailable() { return false; }
+#if PALA_STAGE3
+void noteBluetoothArchiveActivity() {}
+bool bluetoothArchiveWindowActive() { return false; }
+#endif
 bool startBluetoothEnrollment() { return false; }
 bool bluetoothEnrollmentOpen() { return false; }
 bool bluetoothEnrollmentPrompt(uint32_t&) { return false; }

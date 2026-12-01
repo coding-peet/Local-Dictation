@@ -19,6 +19,10 @@
     "Archív nahrávok",
     "Archive recordings"
   ],
+  "ArchiveBluetoothHint": [
+    "Prenos nahrávok cez Bluetooth môže byť pomalý, najmä pri dlhších nahrávkach.",
+    "Bluetooth transfers can be slow, especially for longer recordings."
+  ],
   "SdCard": [
     "SD karta",
     "SD card"

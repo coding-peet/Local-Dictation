@@ -7,7 +7,7 @@ enum class NoteConfigTransport { Usb, Bluetooth, Web };
 
 constexpr char kNoteConfigPrefix[] = "PALA_CONFIG_V1 ";
 String noteConfigRequest(const String& json, NoteConfigTransport transport, bool authenticated,
-                         uint32_t attachment, bool enrollment = false);
+                         uint32_t attachment, bool enrollment = false, bool* usbArchiveReply = nullptr);
 void noteConfigSeedEntropy();
 bool noteConfigRandom(uint8_t* output, size_t length);
 void noteSettingsBegin();

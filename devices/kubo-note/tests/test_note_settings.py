@@ -34,6 +34,49 @@ class RecorderDeviceNameTests(unittest.TestCase):
             note_request({"op": "settings.save", **device, "name": "a" * 13})
 
 
+class RecorderTransportHealthTests(unittest.TestCase):
+    def test_recorder_status_and_pairing_window_are_available_on_both_links(self):
+        health = {"firmware": "v2.0-stage3", "pendingAudio": 0, "pendingDelivery": 3,
+                  "sdUsedMiB": 32, "sdTotalMiB": 1024}
+        for link in ("USB", "BLE"):
+            device = {"name": "Kubo", "language": "sk", "rf": 1, **health}
+            result = note_response({"ok": True, "device": device, "enableBlePairing": True}, link)
+            for key, value in health.items():
+                self.assertEqual(result["device"][key], value)
+            self.assertTrue(result["capabilities"]["enableBlePairing"])
+            self.assertNotIn("devicePortal", result["capabilities"])
+        self.assertEqual(note_request({"op": "pair.enableBle"}), {"op": "pair.enableBle"})
+
+    def test_invalid_or_absent_recorder_status_is_omitted(self):
+        base = {"name": "Kubo", "language": "sk"}
+        invalid = {"pendingAudio": False, "pendingDelivery": -1, "sdUsedMiB": 20,
+                   "sdTotalMiB": 10, "firmware": "bad\nversion"}
+        for fields in (invalid, {}):
+            result = note_response({"ok": True, "device": {**base, **fields}}, "USB")
+            self.assertEqual(result["device"], base)
+
+    def test_ble_details_share_session_and_cannot_override_base_identity(self):
+        replies = [{"ok": True, "device": {"name": "Kubo", "language": "sk"},
+                    "pageCounts": {"wifi": 0, "peers": 0, "health": 1}},
+                   {"ok": True, "health": {"firmware": "v2", "name": "wrong"}, "enableBlePairing": True}]
+        with patch("usb_sync.config_exchange", side_effect=replies) as exchange:
+            reply = paired_config(FakePala(), TOKEN, {"op": "get", "session": "a" * 32})
+        base, page = [call.args[1] for call in exchange.call_args_list]
+        self.assertIs(base["pagedHealth"], True)
+        self.assertEqual(page, {"op": "get", "section": "health", "session": "a" * 32})
+        self.assertEqual(reply["device"]["name"], "Kubo")
+        self.assertEqual(reply["device"]["firmware"], "v2")
+        self.assertTrue(reply["enableBlePairing"])
+
+    def test_expired_password_session_hides_even_the_completed_first_page(self):
+        locked = {"ok": False, "access": "locked", "language": "sk"}
+        base = {"ok": True, "device": {"name": "Kubo", "language": "sk"},
+                "pageCounts": {"wifi": 0, "peers": 0, "health": 1}}
+        with patch("usb_sync.config_exchange", side_effect=[base, locked]):
+            reply = paired_config(FakePala(), TOKEN, {"op": "get", "session": "a" * 32})
+        self.assertEqual(reply, locked)
+
+
 class DisplayPagesTests(unittest.TestCase):
     def test_reordering_and_disabling_are_preserved_in_request_and_readback(self):
         operation = {"op": "pages.save", "pages": "NetC"}
@@ -583,7 +626,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                   patch("bridge.local_dictation_settings", return_value={}),
                   patch("note_web.serve_settings"),
                   patch("note_transport.SettingsTransport.serve_bluetooth",
-                        side_effect=lambda _device, _exchange, *, keep_open: actions.append(("settings", keep_open))),
+                        side_effect=lambda _device, _exchange, *, keep_open, archive_session: actions.append(("settings", keep_open))),
                   patch("usb_sync.manual_home_request", return_value=0),
                   patch("usb_sync.transfer_note_name", side_effect=lambda *_: actions.append("metadata")),
                   patch("pala_google.home_dashboard_payload",
@@ -604,7 +647,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                 bridge.return_value.local_transcription_ready.side_effect = [True, False]
                 main()
 
-        self.assertEqual(actions, [("home", "h2,3,0,19:30"), ("home", "h2,3,0,-"), ("settings", True), "ordinary advertisement",
+        self.assertEqual(actions, [("home", "h2,3,0,19:30"), ("settings", True), ("home", "h2,3,0,-"), "ordinary advertisement",
                                    ("settings", False), "metadata", ("home", "h2,3,0,-"), "recording",
                                    ("home", "h2,3,1,-"), "holidays",
                                    "weather lookup", "weather transfer",
