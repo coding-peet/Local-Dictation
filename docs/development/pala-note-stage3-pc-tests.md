@@ -2,6 +2,29 @@
 
 ## B128 field acceptance, 2 December 2026
 
+### Battery wake with the lower button
+
+On RC6 a short lower-button press left the lock on Home. Connecting USB
+restored Home without another press. The board constructor enabled the power
+GPIO outputs before setting their levels. On a battery boot or when the
+deep-sleep holds were released, GPIO17 could therefore drive the battery
+latch low. USB supplied power independently during that interval.
+
+RC7 preloads the battery latch high and the display and audio controls off
+before enabling their outputs. A host GPIO model linked to the board
+constructor reproduced the dropped latch on RC6 and kept it high on RC7,
+both on cold startup and on release of the sleep holds. The original
+incident was not electrically captured.
+
+The RC7 application was installed on B128. Full 8 MiB readback matched the
+pre-update backup outside the new application bytes. After reset the paired
+USB settings endpoint reported `v2.0.0-stage3-rc7` and 93% battery.
+
+With the USB cable physically disconnected, the operator let Home lock,
+briefly pressed and released only the lower button, and saw unlocked Home.
+The operator repeated the sleep and wake cycle with the cable still out
+and confirmed a second successful unlock.
+
 ### Managed HTTPS Bridge
 
 Local Dictation started its managed Bridge through **Connections > Start Bridge**.

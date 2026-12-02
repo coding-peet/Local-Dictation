@@ -73,6 +73,16 @@ class CaptureTests(unittest.TestCase):
             speech = json.dumps({"input": ANSWER, "response_format": "pcm"}).encode()
             self.assertEqual(fixture_bridge.dispatch(SPEECH, speech, "application/json", device=dev), b"prepared PCM")
 
+    def test_startup_preloads_power_rails_before_gpio_output_enable(self):
+        source = Path(__file__).resolve().parents[1] / "pala_note/src/power/board_power_bsp.cpp"
+        constructor = source.read_text(encoding="utf8").split("board_power_bsp_t::board_power_bsp_t(", 1)[1]
+        constructor = constructor.split("board_power_bsp_t::~board_power_bsp_t", 1)[0]
+        before_enable, enable_call, _ = constructor.partition("gpio_config(&gpio_conf)")
+        self.assertTrue(enable_call, "Power GPIO output configuration was not found")
+        for preload in ("VBAT_POWER_ON();", "POWEER_EPD_OFF();", "POWEER_Audio_OFF();"):
+            with self.subTest(preload=preload):
+                self.assertIn(preload, before_enable)
+
     def test_companion_does_not_restart_mdns_and_radio_shutdown_orders_cleanup(self):
         app = Path(__file__).resolve().parents[1] / "pala_note/src/app"
         bridge = (app / "bridge_client.cpp").read_text(encoding="utf8")

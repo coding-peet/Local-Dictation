@@ -151,7 +151,8 @@ class InstallerFirmwareGuardTests(unittest.TestCase):
 
         def health(*args):
             if self.commands and "upload" in self.commands[-1]:
-                return {"ok": True, "transport": "USB", "device": {"firmware": "v2.0.0-stage3-rc6"}}
+                version = installer.build_version(installer.ROOT, "pala_note_stage3")
+                return {"ok": True, "transport": "USB", "device": {"firmware": version}}
             raise UsbSyncError("No matching running firmware")
         self.health.side_effect = health
         config = self.state / "config.json"

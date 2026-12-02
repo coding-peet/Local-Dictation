@@ -21,8 +21,8 @@ void resetActivity() {
 }
 
 void releasePeripheralPowerHolds() {
-  // GPIO holds survive deep sleep. Release them before the normal startup
-  // sequence powers the display and codec again.
+  // The board constructor has already configured VBAT on, display and audio
+  // off. Releasing a hold immediately exposes those output register values.
   gpio_deep_sleep_hold_dis();
   gpio_hold_dis(EPD_PWR_PIN);
   gpio_hold_dis(Audio_PWR_PIN);

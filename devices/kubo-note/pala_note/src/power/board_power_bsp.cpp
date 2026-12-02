@@ -7,7 +7,13 @@ board_power_bsp_t::board_power_bsp_t(uint8_t _epd_power_pin,uint8_t _audio_power
     epd_power_pin(_epd_power_pin),
     audio_power_pin(_audio_power_pin),
     vbat_power_pin(_vbat_power_pin) {
-    gpio_config_t gpio_conf = {};                                                            
+    // Preload the output registers before enabling the drivers or releasing
+    // the sleep holds. A low VBAT control cuts the supply on battery.
+    VBAT_POWER_ON();
+    POWEER_EPD_OFF();
+    POWEER_Audio_OFF();
+
+    gpio_config_t gpio_conf = {};
         gpio_conf.intr_type = GPIO_INTR_DISABLE;                                             
         gpio_conf.mode = GPIO_MODE_OUTPUT;                                                   
         gpio_conf.pin_bit_mask = (0x1ULL << epd_power_pin) | (0x1ULL << audio_power_pin) | (0x1ULL << vbat_power_pin);
