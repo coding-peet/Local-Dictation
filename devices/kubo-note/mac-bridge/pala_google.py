@@ -563,9 +563,9 @@ def count_open_general_tasks(state, target):
 general_task_count = GeneralTaskCount()
 
 
-def _general_task_target(active, *, read_only=False):
+def _general_task_target(active):
     target = active["google_routes"].get("general")
-    if (not read_only and active["processing_mode"] != "kubo") or not isinstance(target, dict):
+    if not isinstance(target, dict):
         return None
     if target.get("provider", "tasks") != "tasks" or not target.get("id") or not target.get("title"):
         return None
@@ -595,7 +595,7 @@ def home_dashboard_payload(state, config, device, *, queue=None, version=2, wait
     bindings = active["google_routes"] if active["processing_mode"] == "kubo" else {}
     deadline = time.monotonic() + wait_for_sources
     include_usage = bool(device and version >= 3)
-    target = _general_task_target(active, read_only=manual) if device else None
+    target = _general_task_target(active) if device else None
     expect_usage = include_usage and (manual or active["processing_mode"] == "kubo")
     if manual:
         from codex_usage import codex_usage

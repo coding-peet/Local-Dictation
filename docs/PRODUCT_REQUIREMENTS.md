@@ -1026,11 +1026,12 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   headfirst before its final peek. Bend the anemone polyps in the direction of
   the current and let them straighten as the water settles. Keep the aquarium
   independent of transcription and delivery.
-- Label the left Home column Open (Otvorené in Slovak) with a list icon.
-  Show the number of unfinished items in the Google Tasks list configured
-  as the default destination. In the right column, show a
-  stopwatch beside Google and the pending count while dictations await
-  confirmation. When the queue is empty, show a check mark, Delivered
+- Label the left Home column Open (Otvorené in Slovak). Show the list icon
+  before the number of unfinished items in the Google Tasks list configured
+  as the default destination. Show 0 when a read verifies that there are no
+  open tasks, including when transcript delivery is paused. Show a dash when
+  the count is unavailable. In the right column, show a stopwatch before
+  the pending count while dictations await confirmation. When the queue is empty, show a check mark, Delivered
   (Doručené in Slovak), and the last confirmed local delivery time. Show a
   plain Google label and a dash when that information is unavailable.
   After a Bluetooth sync,
@@ -1194,8 +1195,9 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
 - Refresh Home from an available paired Bridge on an upper triple tap.
   This includes Codex allowance, open tasks and weather with an empty queue
   and with transcript delivery or local transcription unavailable.
-- Show a stopwatch and the count of completely transferred recordings
-  awaiting transcription or filing. Keep the open task count separate. Show
+- On Home, show a stopwatch before the count of completely transferred
+  recordings awaiting transcription or filing. Show the list icon before
+  the separate open task count. Show
   the time of the latest verified delivery when there is no work waiting.
 - Route an explicit, unambiguous future appointment to the configured Google
   Calendar with its requested alert. Preserve a locally saved transcript if

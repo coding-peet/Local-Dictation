@@ -847,15 +847,8 @@ int drawPendingRecordings(int count) {
 
 void drawHomeOpenLabel(int center, bool slovak) {
   const char* label = slovak ? "Otvorene" : "Open";
-  constexpr int iconWidth = 12;
-  constexpr int iconGap = 4;
-  const int x = center - (iconWidth + iconGap + textW(label, 1)) / 2;
+  const int labelX = center - textW(label, 1) / 2;
   const int y = kHomeDeliveryLabelY;
-  for (int offset : {3, 8, 13}) {
-    fillRect(x, y + offset, 2, 2, BLACK);
-    hline(x + 4, y + offset, iconWidth - 4, BLACK);
-  }
-  const int labelX = x + iconWidth + iconGap;
   drawStr(labelX, y, label, 1, BLACK);
   if (slovak) {
     // The native font is ASCII. Add the acute to the final lowercase e.
@@ -864,24 +857,12 @@ void drawHomeOpenLabel(int center, bool slovak) {
   }
 }
 
-enum class HomeDeliveryIcon { None, Stopwatch, Check };
-
-void drawHomeDeliveryLabel(int center, HomeDeliveryIcon icon, TextId text, note_ui::Language language) {
-  const bool checked = icon == HomeDeliveryIcon::Check;
+void drawHomeDeliveryLabel(int center, bool checked, TextId text, note_ui::Language language) {
   const char* label = note_ui::epaperText(language, text);
-  const int iconWidth = checked ? 11 : 14;
-  const int iconSpace = icon == HomeDeliveryIcon::None ? 0 : iconWidth + 4;
+  const int iconSpace = checked ? 15 : 0;
   const int x = center - (iconSpace + textW(label, 1)) / 2;
   const int y = kHomeDeliveryLabelY;
-  if (icon == HomeDeliveryIcon::Stopwatch) {
-    const int cx = x + 7, cy = y + 8;
-    strokeCircle(cx, cy, 6, 1, BLACK);
-    fillRect(cx - 2, y - 2, 5, 2, BLACK);
-    vline(cx, y, 2, BLACK);
-    line(cx + 4, y + 3, cx + 6, y + 1, BLACK);
-    line(cx, cy, cx + 3, cy - 3, BLACK);
-    px(cx, cy - 1, BLACK);
-  } else if (checked) {
+  if (checked) {
     for (int dy = 0; dy < 2; ++dy) {
       line(x, y + 7 + dy, x + 3, y + 10 + dy, BLACK);
       line(x + 3, y + 10 + dy, x + 10, y + 3 + dy, BLACK);
@@ -906,20 +887,40 @@ void drawHomeDeliveryLabel(int center, HomeDeliveryIcon icon, TextId text, note_
   }
 }
 
-void drawHomeDeliveryValue(int center, const char* value) {
+enum class HomeCountIcon { None, Notes, Stopwatch };
+
+void drawHomeDeliveryValue(int center, const char* value, HomeCountIcon icon = HomeCountIcon::None) {
+  constexpr int iconGap = 4;
+  const int iconWidth = icon == HomeCountIcon::Notes ? 12 : 14;
+  const int iconSpace = icon == HomeCountIcon::None ? 0 : iconWidth + iconGap;
   int scale = 3;
-  while (scale > 1 && textW(value, scale) > kHomeDeliveryColumnWidth) --scale;
+  while (scale > 1 && iconSpace + textW(value, scale) > kHomeDeliveryColumnWidth) --scale;
+  const int x = center - (iconSpace + textW(value, scale)) / 2;
+  if (icon == HomeCountIcon::Notes) {
+    for (int dy : {-5, 0, 5}) {
+      fillRect(x, kHomeDeliveryValueCenterY + dy, 2, 2, BLACK);
+      hline(x + 4, kHomeDeliveryValueCenterY + dy, iconWidth - 4, BLACK);
+    }
+  } else if (icon == HomeCountIcon::Stopwatch) {
+    const int cx = x + 7, cy = kHomeDeliveryValueCenterY + 2;
+    strokeCircle(cx, cy, 6, 1, BLACK);
+    fillRect(cx - 2, cy - 10, 5, 2, BLACK);
+    vline(cx, cy - 8, 2, BLACK);
+    line(cx + 4, cy - 5, cx + 6, cy - 7, BLACK);
+    line(cx, cy, cx + 3, cy - 3, BLACK);
+    px(cx, cy - 1, BLACK);
+  }
   int x0, y0, x1, y1;
   textBoundsFont(value, scale, &x0, &y0, &x1, &y1, nullptr);
-  drawStrC(center, kHomeDeliveryValueCenterY - (y1 - y0) / 2, value, scale, BLACK);
+  drawStr(x + iconSpace, kHomeDeliveryValueCenterY - (y1 - y0) / 2, value, scale, BLACK);
 }
 
-void drawHomeDeliveryCount(int center, int count) {
+void drawHomeDeliveryCount(int center, int count, HomeCountIcon icon) {
   char value[8];
   if (count < 0) strcpy(value, "-");
   else if (count > 999999) strcpy(value, "999999+");
   else snprintf(value, sizeof(value), "%d", count);
-  drawHomeDeliveryValue(center, value);
+  drawHomeDeliveryValue(center, value, icon);
 }
 }  // namespace
 
@@ -976,7 +977,7 @@ void showIdle(int pendingCount, int batteryPercent) {
   constexpr int left = W / 4, right = 3 * W / 4;
   const bool slovak = palaUiLanguage() == "sk";
   drawHomeOpenLabel(left, slovak);
-  drawHomeDeliveryCount(left, counts.generalOpen);
+  drawHomeDeliveryCount(left, counts.generalOpen, HomeCountIcon::Notes);
 #if PALA_STAGE3
   const int waiting = recorderAwaitingFilingCount();
   const auto waitingLabel = TextId::HomeWaiting;
@@ -986,12 +987,11 @@ void showIdle(int pendingCount, int batteryPercent) {
 #endif
   const auto language = screenLanguage();
   if (waiting > 0) {
-    drawHomeDeliveryLabel(right, HomeDeliveryIcon::Stopwatch, waitingLabel, language);
-    drawHomeDeliveryCount(right, waiting);
+    drawHomeDeliveryLabel(right, false, waitingLabel, language);
+    drawHomeDeliveryCount(right, waiting, HomeCountIcon::Stopwatch);
   } else {
     const bool delivered = waiting == 0 && counts.lastDelivery[0];
-    drawHomeDeliveryLabel(right, delivered ? HomeDeliveryIcon::Check : HomeDeliveryIcon::None,
-                          delivered ? TextId::Delivered : TextId::HomeGoogle, language);
+    drawHomeDeliveryLabel(right, delivered, delivered ? TextId::Delivered : TextId::HomeGoogle, language);
     drawHomeDeliveryValue(right, delivered ? counts.lastDelivery : "-");
   }
   note_display::present(note_display::Refresh::Regular, nullptr, true);

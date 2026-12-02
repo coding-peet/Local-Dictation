@@ -11,6 +11,14 @@ def between(text, start, end):
 
 
 class RecordingSyncInterruptWiring(unittest.TestCase):
+    def test_idle_sleep_replaces_stale_sync_screen_before_drawing_the_lock(self):
+        loop = MAIN.split("void loop() {", 1)[1]
+        sleep_gate = between(loop, "!waitingManualSync && !agendaMaintenanceActive) {",
+                             "retainSyncQueueRecovery();")
+        self.assertRegex(sleep_gate, r"if\s*\([^{}]+\)\s*\{[^{}]*renderReadyHome\(\);[^{}]*return;")
+        self.assertIn("backlogScreen.link != BacklogLink::Deferred", sleep_gate)
+        self.assertIn("backlogScreen.manualConnecting", sleep_gate)
+
     def test_disconnects_status_and_advertising_without_fabricating_a_request(self):
         interrupt = between(MAIN, "bool recordBeforeResumingSync() {", "void requestBacklogSync() {")
         self.assertIn("!recordingSync.running()", interrupt)

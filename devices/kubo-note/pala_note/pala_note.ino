@@ -3182,6 +3182,14 @@ void loop() {
         !usbSyncActive() && !bluetoothSyncActive()) {
       if (millis() - lastActivityMs >= sleep.homeMs && !recordingSyncAllowed() && !keepAwakeForDelivery &&
           noteCatalogReady() && !waitingManualSync && !agendaMaintenanceActive) {
+        // The lock overlays the last e-paper frame. If a link ended without
+        // updating the display, restore Home before drawing the sleep lock.
+        if (backlogScreen.link != BacklogLink::Deferred ||
+            backlogScreen.manualConnecting || backlogScreen.total > 0) {
+          RecordingWindow microphone;
+          renderReadyHome();
+          return;
+        }
         retainSyncQueueRecovery();
         enterUltraSleep();
       }

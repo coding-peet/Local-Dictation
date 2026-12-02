@@ -11,7 +11,7 @@ PAGE = "pala_note/src/app/note_settings_page.inc"
 # Only shipped runtime inputs. A developer checkout can contain private pairing
 # headers, local profiles, virtual environments and captures beside these files.
 MODULES = """
-appointment_dates ask_kubo bluetooth_sync bridge bridge_activity bridge_discovery
+appointment_dates ask_kubo bluetooth_sync bridge bridge_activity bridge_discovery bridge_preferences
 codex_usage google_docs google_store google_tasks holidays microsoft_store
 note_archive note_bluetooth_pair note_settings note_transport note_web pair pala_google
 pala_task_pilot provider_task_views recorder_delivery recording_parts speech_piper

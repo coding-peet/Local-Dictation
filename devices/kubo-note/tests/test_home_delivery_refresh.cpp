@@ -59,6 +59,8 @@ constexpr bool readsDashboard() {
   HomeDeliveryCounts counts;
   if (!parseHomeDashboard("h2,17,2,19:32", counts) || counts.generalOpen != 17 ||
       counts.waiting != 2 || std::string_view(counts.lastDelivery) != "19:32") return false;
+  if (!parseHomeDashboard("h2,0,2,19:32", counts) || counts.generalOpen != 0 ||
+      counts.waiting != 2 || std::string_view(counts.lastDelivery) != "19:32") return false;
   return parseHomeDashboard("h2,-1,0,-", counts) && counts.generalOpen == -1 &&
          counts.waiting == 0 && counts.lastDelivery[0] == 0 &&
          !parseHomeDashboard("h2,3,0,24:99", counts) &&

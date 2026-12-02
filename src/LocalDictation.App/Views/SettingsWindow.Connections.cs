@@ -23,6 +23,14 @@ public sealed partial class SettingsWindow
     readonly TextBlock palaBridgeError = Ui.Text("", 12);
     const double PalaActivityBarHeight = 10;
     readonly TextBlock palaActivityText = Ui.Text("No sync in progress");
+    readonly TextBox palaBridgeName = new() { Margin = new(0, 0, 8, 0) };
+    readonly TextBlock palaBridgeNameStatus = Ui.Text("", 12);
+    readonly TextBox palaBridgeAddress = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock palaBridgeContact = Ui.Text("", 12);
+    Button palaSaveBridgeName = null!;
+    string? loadedBridgeName;
+    bool savingBridgeName;
+
     readonly Grid palaActivityIndicator = new() { Height = PalaActivityBarHeight, Margin = new(0, 6, 0, 5) };
     readonly Border palaActivityTrack = new() { CornerRadius = new(PalaActivityBarHeight / 2), BorderThickness = new(1) };
     readonly ProgressBar palaActivityProgress = new()
@@ -113,6 +121,29 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(palaStop, "Stop Bridge");
         var actions = new WrapPanel();
         actions.Children.Add(palaStart);
+        var nameRow = new Grid();
+        nameRow.ColumnDefinitions.Add(new());
+        nameRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        nameRow.Children.Add(palaBridgeName);
+        palaSaveBridgeName = Ui.Button("Save name", () => _ = SaveBridgeName());
+        palaSaveBridgeName.SetResourceReference(FrameworkElement.StyleProperty, "Md3OutlinedButton");
+        AutomationProperties.SetName(palaSaveBridgeName, "Save Bridge name");
+        Grid.SetColumn(palaSaveBridgeName, 1);
+        nameRow.Children.Add(palaSaveBridgeName);
+        Ui.Label(group, "Bridge name", nameRow,
+            "The computer name shown to paired Notes. Saved in the shared Bridge settings.");
+        group.Children.Add(palaBridgeNameStatus);
+        palaBridgeName.KeyDown += (_, args) =>
+        {
+            if (args.Key != System.Windows.Input.Key.Enter) return;
+            args.Handled = true;
+            _ = SaveBridgeName();
+        };
+        Ui.Label(group, "Bridge address", palaBridgeAddress,
+            "The stable address of this paired Bridge. HTTPS addresses above follow the approved network.");
+        palaBridgeContact.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        palaBridgeContact.ToolTip = "Time of the latest authenticated HTTPS request received by this Bridge.";
+        group.Children.Add(palaBridgeContact);
         actions.Children.Add(palaRestart);
         actions.Children.Add(palaStop);
         group.Children.Add(actions);
@@ -187,7 +218,49 @@ public sealed partial class SettingsWindow
         palaActivityProgress.Visibility = animate ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void RefreshPalaBridgeStatus() => ApplyPalaBridgeStatus(controller.PalaBridge.ReadStatus());
+    void RefreshBridgeName()
+    {
+        if (savingBridgeName || (loadedBridgeName != null && palaBridgeName.Text != loadedBridgeName)) return;
+        loadedBridgeName = PalaBridgePreferences.ReadName(controller.Settings.PalaBridgeName);
+        palaBridgeName.Text = loadedBridgeName;
+    }
+
+    async Task SaveBridgeName()
+    {
+        if (savingBridgeName) return;
+        savingBridgeName = true;
+        palaBridgeName.IsReadOnly = true;
+        palaSaveBridgeName.IsEnabled = false;
+        palaBridgeNameStatus.Text = "Saving Bridge name…";
+        try
+        {
+            var saved = await PalaBridgePreferences.SaveName(palaBridgeName.Text);
+            if (closed) return;
+            loadedBridgeName = saved;
+            palaBridgeName.Text = saved;
+            palaBridgeNameStatus.Text = "Bridge name saved.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                                     System.ComponentModel.Win32Exception or JsonException or InvalidOperationException)
+        {
+            if (!closed) palaBridgeNameStatus.Text = error.Message;
+        }
+        finally
+        {
+            savingBridgeName = false;
+            if (!closed)
+            {
+                palaBridgeName.IsReadOnly = false;
+                palaSaveBridgeName.IsEnabled = true;
+            }
+        }
+    }
+
+    void RefreshPalaBridgeStatus()
+    {
+        RefreshBridgeName();
+        ApplyPalaBridgeStatus(controller.PalaBridge.ReadStatus());
+    }
 
     void ApplyPalaBridgeStatus(PalaBridgeController.Status status)
     {
@@ -209,6 +282,10 @@ public sealed partial class SettingsWindow
 
     void RefreshPalaBridgeSettings()
     {
+        palaBridgeAddress.Text = PalaBridgePreferences.ReadAddress() ?? status.HttpsStatus ?? "Available after pairing.";
+        palaBridgeContact.Text = status.LastContact is { } contact
+            ? $"Last authenticated HTTPS contact {contact.ToLocalTime():g}"
+            : "Awaiting authenticated HTTPS contact.";
         var settings = controller.Settings;
         palaIntegration.IsChecked = settings.PalaIntegrationEnabled;
         palaOpenSettings.IsEnabled = settings.PalaIntegrationEnabled;

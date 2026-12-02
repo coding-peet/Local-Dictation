@@ -554,6 +554,21 @@ if __name__ == "__main__":
     unittest.main()
 
 class HomeDashboardTests(unittest.TestCase):
+    def test_routine_home_shows_verified_zero_while_delivery_is_paused(self):
+        from pala_google import home_dashboard_payload
+
+        state = Path(".")
+        target = {"id": "test-list", "title": "General"}
+        config = {"processing_mode": "transcribe", "google_routes": {"general": target}}
+        queue = Mock()
+        queue.home_counts.return_value = ("2026-11-22", 0, 0, None)
+        with patch("note_web.processing_config", return_value=config), \
+             patch("pala_google.general_task_count.get", side_effect=[-1, 0]) as read_count:
+            self.assertEqual(home_dashboard_payload(state, config, "note", queue=queue), "h2,-1,0,-")
+            self.assertEqual(home_dashboard_payload(state, config, "note", queue=queue), "h2,0,0,-")
+        read_count.assert_called_with(state, target)
+        queue.home_counts.assert_called_with("note", {}, with_last=True)
+
     def test_bluetooth_home_dashboard_waits_for_cold_provider_values(self):
         from codex_usage import UsageSnapshot
         from pala_google import home_dashboard_payload

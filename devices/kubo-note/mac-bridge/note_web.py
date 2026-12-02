@@ -266,7 +266,47 @@ def bridge_preferences(state, legacy):
             "holidayCountry": value.get("holidayCountry", DEFAULT_HOLIDAY_COUNTRY)}
 
 
+_preferences_thread_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def _locked_bridge_preferences(state):
+    # The desktop command and the browser writer share this cross-process lock.
+    state.mkdir(parents=True, exist_ok=True)
+    with _preferences_thread_lock, (state / "note-bridge-preferences.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            if lock.tell() == 0:
+                lock.write(b"\\0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def save_bridge_name(state, name, legacy):
+    with _locked_bridge_preferences(state):
+        current = bridge_preferences(state, legacy)
+        return _save_bridge_preferences(state, name, current["weatherLocation"], current["holidayCountry"])
+
+
 def save_bridge_preferences(state, name, weather_location, holiday_country=None):
+    with _locked_bridge_preferences(state):
+        return _save_bridge_preferences(state, name, weather_location, holiday_country)
+
+
+def _save_bridge_preferences(state, name, weather_location, holiday_country=None):
     if not isinstance(name, str):
         raise ValueError(SettingsMessage.ErrBridgeNameMissing)
     name = name.strip()
