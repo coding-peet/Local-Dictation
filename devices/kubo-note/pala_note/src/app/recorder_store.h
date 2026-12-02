@@ -7,12 +7,15 @@
 void startRecorderWork();
 bool scanRecorderWorkSlice();
 bool recorderWorkReady();
+void retryRetainedRecorderWork();
 bool reserveRecorderWork(int note, const String& utc);
 bool registerRecorderWork(int note);
 bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueueEntry&)>& visit,
                        bool includeArchived = false);
 SyncQueueCounts recorderWorkCounts();
 #if PALA_STAGE3
+namespace archive_month { struct Month; }
+bool recorderArchiveMonthReadable(archive_month::Month month);
 bool discardRecorderArchiveWork(int note);
 bool markRecorderProcessing(int note);
 bool clearRecorderProcessing(int note);
@@ -22,5 +25,6 @@ int recorderAwaitingFilingCount();
 bool recorderHasUnsubmittedAudio();
 #endif
 bool recorderDeliveryPlan(int note, const String& proposed, String& selected);
-recorder_work::Claim claimRecorderDelivery(int note, const String& digest);
+recorder_work::Claim claimRecorderDelivery(int note, const String& digest, const String& attemptOwner = String());
+String recorderDeliveryStatus(int note, const String& attemptOwner = String());
 bool finishRecorderDelivery(int note, const String& digest);

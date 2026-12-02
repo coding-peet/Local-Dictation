@@ -27,8 +27,52 @@ final class Store {
         return new JSONObject(prefs(c).getString("pair", "{}"));
     }
 
+    // Network I/O is serialized independently of short pairing/cache commits on the UI thread.
+    private static final Object PAIR_LOCK = new Object();
+
+    enum ArrivalChange { KEEP, CLEAR, RELOCATE }
+
+    static ArrivalChange arrivalChange(boolean paired, boolean sameOwner, boolean sameLocation, boolean enabled) {
+        if (!paired || (sameOwner && sameLocation)) return ArrivalChange.KEEP;
+        return sameOwner && enabled ? ArrivalChange.RELOCATE : ArrivalChange.CLEAR;
+    }
+
+    static ArrivalChange replacePair(Context c, JSONObject next) {
+        SharedPreferences storage = prefs(c);
+        synchronized (PAIR_LOCK) {
+            JSONObject previous;
+            try { previous = config(c); }
+            catch (JSONException invalidPair) { previous = new JSONObject(); }
+            boolean sameOwner = previous.optString("cert").equals(next.optString("cert"))
+                && previous.optString("token").equals(next.optString("token"));
+            boolean sameLocation = previous.optDouble("lat") == next.optDouble("lat")
+                && previous.optDouble("lon") == next.optDouble("lon");
+            ArrivalChange change = arrivalChange(storage.contains("pair"), sameOwner, sameLocation,
+                storage.getBoolean("arrival", false));
+            commitPair(storage, next.toString(), sameOwner, change);
+            return change;
+        }
+    }
+
+    static void commitPair(SharedPreferences storage, String pair, boolean sameOwner, ArrivalChange change) {
+        SharedPreferences.Editor edit = storage.edit().putString("pair", pair);
+        if (!sameOwner) edit.remove("items").remove("keep").remove("done");
+        if (change != ArrivalChange.KEEP) edit.remove("arrival").remove("arrivalId");
+        edit.apply();
+    }
+
+    static boolean publishSnapshot(SharedPreferences storage, String pair, String items, String keep) {
+        synchronized (PAIR_LOCK) {
+            if (!pair.equals(storage.getString("pair", null))) return false;
+            storage.edit().putString("items", items).putString("keep", keep).apply();
+            return true;
+        }
+    }
+
     static synchronized void sync(Context c) throws Exception {
-        JSONObject config = config(c);
+        SharedPreferences storage = prefs(c);
+        String pair = storage.getString("pair", "{}");
+        JSONObject config = new JSONObject(pair);
         KeyStore keys = KeyStore.getInstance(KeyStore.getDefaultType());
         keys.load(null);
         keys.setCertificateEntry("pala", CertificateFactory.getInstance("X.509").generateCertificate(
@@ -37,11 +81,12 @@ final class Store {
         managers.init(keys);
         SSLContext tls = SSLContext.getInstance("TLS");
         tls.init(null, managers.getTrustManagers(), null);
-        fetch(c, config, tls, "/pala/shopping", "items");
-        fetch(c, config, tls, "/pala/keep", "keep");
+        String items = fetch(config, tls, "/pala/shopping");
+        String keep = fetch(config, tls, "/pala/keep");
+        if (!publishSnapshot(storage, pair, items, keep)) throw new IOException("Pairing changed.");
     }
 
-    static void fetch(Context c, JSONObject config, SSLContext tls, String path, String pref) throws Exception {
+    static String fetch(JSONObject config, SSLContext tls, String path) throws Exception {
         HttpsURLConnection http = (HttpsURLConnection)new URL("https", config.getString("host"), 8443, path).openConnection();
         http.setSSLSocketFactory(tls.getSocketFactory());
         http.setInstanceFollowRedirects(false);
@@ -50,7 +95,7 @@ final class Store {
         http.setReadTimeout(10000);
         try {
             JSONArray items = new JSONArray(new String(bytes(http.getInputStream()), "UTF-8"));
-            prefs(c).edit().putString(pref, items.toString()).apply();
+            return items.toString();
         } finally { http.disconnect(); }
     }
 

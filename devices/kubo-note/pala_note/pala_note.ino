@@ -66,6 +66,8 @@ extern "C" {
 #if PALA_STAGE3
 #include "src/app/archive_month.h"
 #include "src/app/archive_settings.h"
+#endif
+#if PALA_RECORDER_FIRST
 #include "src/app/recorder_store.h"
 #endif
 #if PALA_WORKSPACE_CALENDAR
@@ -726,7 +728,12 @@ void beginRecordingSync(SyncTiming event) {
   traceDiagnostic("sync-request", static_cast<uint32_t>(event));
 #endif
   const bool manualHome = PALA_RECORDER_FIRST && event == SyncTiming::Manual;
-  if (manualHome && !waitingManualSync) requestManualHomeRefresh();
+  if (manualHome && !waitingManualSync) {
+#if PALA_RECORDER_FIRST
+    retryRetainedRecorderWork();
+#endif
+    requestManualHomeRefresh();
+  }
   if (!recordingSync.begin(palaSyncTiming(), event, lastActivityMs)) return;
 #if PALA_STAGE3
   wifiHandoffs.clear();
@@ -1969,7 +1976,8 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
           allowIntake = SD_MMC.exists(manifest);
         }
 #endif
-        wifi = pairedWifiBacklog(false, allowIntake);
+        const bool delivery = visibleNote > 0 && syncQueueKindFor(visibleNote) == SyncQueueKind::Organization;
+        wifi = pairedWifiBacklog(false, allowIntake, delivery ? visibleNote : 0);
       }
     }
   }

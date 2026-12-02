@@ -1,11 +1,12 @@
 """Deliver saved recorder text with a shared, device-owned write claim."""
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
+import secrets
 import sqlite3
 import sys
 from zoneinfo import ZoneInfo
@@ -116,6 +117,7 @@ class Delivery:
     plan: str | None = None
     title: str | None = None
     purchase: bool = False
+    account: str | None = None
 
     def settle(self, mode):
         def write(key, body):
@@ -212,7 +214,8 @@ class CalendarDelivery:
         zone = ZoneInfo(self.config.get("timezone", "Europe/Bratislava"))
         if mode == "write" and not all(valid_future_start(self.action[field], zone, datetime.now(timezone.utc))
                                        for field in ("due", "end")):
-            return False
+            # A previous attempt may already have created this deterministic event.
+            mode = "reconcile"
         try:
             apply_google(self.config, self.state, self.action, "work1-" + self.digest,
                          write=mode == "write", credentials=self.credentials)
@@ -222,14 +225,48 @@ class CalendarDelivery:
             return False
 
 
+def attempt_owner(state, device, note, plan):
+    # Losing a provider journal must also lose the authority to resume writes.
+    if isinstance(plan, Delivery):
+        filename = "purchase-receipts.sqlite"
+    elif isinstance(plan, CalendarDelivery):
+        filename = "calendar-attempts.sqlite"  # Event IDs are provider-idempotent.
+    else:
+        filename = "workspace-task-receipts.sqlite"
+    with closing(sqlite3.connect(state / filename)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS recorder_attempts (
+            digest TEXT PRIMARY KEY, device TEXT NOT NULL, note INTEGER NOT NULL, owner TEXT NOT NULL)""")
+        row = db.execute("SELECT device,note,owner FROM recorder_attempts WHERE digest=?",
+                         (plan.digest,)).fetchone()
+        if row:
+            if row[:2] != (device.casefold(), note) or not re.fullmatch(r"[a-f0-9]{32}", row[2]):
+                raise DestinationUnavailable("The recorder attempt journal is inconsistent.")
+            return row[2]
+        owner = secrets.token_hex(16)
+        db.execute("INSERT INTO recorder_attempts VALUES (?,?,?,?)", (plan.digest, device.casefold(), note, owner))
+        return owner
+
+
 @contextmanager
 def prepare_delivery(state, config, device, note, captured, text, *, plan=None):
-    from note_web import processing_config
-
     if not isinstance(device, str) or not device or type(note) is not int or not 0 < note <= 2147483647:
         raise ValueError("An authenticated Note and recording ID are required.")
     if not isinstance(text, str) or not text or "\x00" in text or len(text.encode("utf-8")) > 32000:
         raise ValueError("Invalid immutable transcript.")
+    from recording_parts import delivery_text
+    try:
+        text = delivery_text(state, device, note, text)
+    except ValueError as error:
+        raise DestinationUnavailable(str(error)) from error
+    with _prepare_saved_delivery(state, config, device, note, captured, text, plan=plan) as result:
+        yield result
+
+
+@contextmanager
+def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan):
+    from note_web import processing_config
+
     active = processing_config(state, config)
     if active["processing_mode"] != "kubo":
         raise DestinationUnavailable("Bridge is set to transcription only.")
@@ -314,14 +351,15 @@ def prepare_delivery(state, config, device, note, captured, text, *, plan=None):
         digest = plan_digest(device, note, captured, text, account, target["id"], kind, plan, entries)
         yield Delivery(digest, kind, target["id"],
                        [(f"work1-{digest}-{i}", body) for i, body in enumerate(entries)],
-                       api, state, plan, caption, purchase)
+                       api, state, plan, caption, purchase, account)
 
 
 def settle_recorder_delivery(state, device, note, plan, mode):
     if not plan.settle(mode):
         return False
     try:
-        DeliveryQueue(state).record_recorder_delivery(device, note)
+        shopping = plan.actions if isinstance(plan, Delivery) and plan.purchase else ()
+        DeliveryQueue(state).record_recorder_delivery(device, note, shopping=shopping)
     except (OSError, sqlite3.Error) as error:
         print(f"Pala delivery confirmation pending ({type(error).__name__}).", file=sys.stderr, flush=True)
         return False
@@ -340,10 +378,15 @@ def dispatch_work(state, config, route, device, payload):
                           **options) as plan:
         if route == "/pala/recorder-plan":
             reply = {"digest": plan.digest}
+            if payload.get("ownerProtocol") is True:
+                reply["owner"] = attempt_owner(state, device, payload["note"], plan)
             if options:
                 reply["plan"] = plan.plan or "LEGACY"
             return reply
         if payload.get("digest") != plan.digest:
+            return {"confirmed": False}
+        if (payload.get("ownerProtocol") is True and
+                payload.get("owner") != attempt_owner(state, device, payload["note"], plan)):
             return {"confirmed": False}
         confirmed = settle_recorder_delivery(state, device, payload["note"], plan, payload.get("mode"))
         return {"confirmed": confirmed, "digest": plan.digest}

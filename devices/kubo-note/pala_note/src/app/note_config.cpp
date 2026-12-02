@@ -131,6 +131,8 @@ void addDeviceHealth(JsonObject device, bool recorderDetails) {
       device["sdTotalMiB"] = total;
     }
   }
+#else
+  if (recorderDetails) device["firmware"] = FIRMWARE_VERSION;
 #endif
 }
 

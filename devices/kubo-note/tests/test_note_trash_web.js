@@ -122,7 +122,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
           locked = true;
           break;
         case 'bridge.save':
-          bridge = { name: data.name, weatherLocation: data.weatherLocation, holidayCountry: data.holidayCountry };
+          bridge = { ...bridge, ...data.changes };
           break;
         case 'settings.save':
           name = data.name;
@@ -509,7 +509,7 @@ test('holiday country defaults to Slovakia and persists independently of weather
   page.el('holiday-country').value = 'CZ';
   await page.dispatch('bridge-form', 'submit');
   assert.deepEqual(page.calls.find(call => call.op === 'bridge.save'), {
-    op: 'bridge.save', name: 'Desk Bridge', weatherLocation: '', holidayCountry: 'CZ',
+    op: 'bridge.save', changes: {holidayCountry: 'CZ'},
   });
   assert.equal(page.el('holiday-country').value, 'CZ');
 });

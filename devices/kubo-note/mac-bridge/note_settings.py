@@ -9,7 +9,7 @@ import time
 from note_archive import supported_version
 from note_web import SettingsMessage
 from note_web import (SettingsError, atomic_write, bridge_preferences, read_object,
-                      save_bridge_preferences, valid_note_session)
+                      patch_bridge_preferences, save_bridge_preferences, valid_note_session)
 
 PREFIX = b"PALA_CONFIG_V1 "
 PEER_ID = r"[A-Za-z0-9_-]{1,32}"
@@ -474,8 +474,11 @@ class SettingsRoute:
             return self.pairing.route(data)
         if op == "bridge.save":
             try:
-                saved = save_bridge_preferences(self.state, data.get("name"), data.get("weatherLocation"),
-                                                data.get("holidayCountry"))
+                if "changes" in data:
+                    saved = patch_bridge_preferences(self.state, data["changes"], self.legacy())
+                else:
+                    saved = save_bridge_preferences(self.state, data.get("name"), data.get("weatherLocation"),
+                                                    data.get("holidayCountry"))
             except ValueError as error:
                 raise SettingsError(str(error)) from error
             return {"ok": True, "bridge": saved}

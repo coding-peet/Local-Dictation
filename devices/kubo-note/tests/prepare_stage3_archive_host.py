@@ -52,13 +52,16 @@ def silent_work(store):
     # The native scenario uses a private ./sdcard directory instead of a device mount.
     processing = span("std::atomic<bool> processingActive", "#endif\n\nstd::string workPath(")
     replay = span("std::string workPath(", "int jobNumber(")
+    scan = span("int jobNumber(", "\n}\n}\n") + "\n}\n"
+    scan += span("void startRecorderWork()", "bool reserveRecorderWork(")
+    scan = scan.replace("::mkdir(directory, 0777)", "makeWorkDirectory(directory)")
     reserve = span("bool reserveRecorderWork(", "bool visitRecorderWork(")
     visits = span("bool visitRecorderWork(", "#if PALA_STAGE3\nbool markRecorderProcessing(")
     status = span("bool markRecorderProcessing(", "#endif\n\nSyncQueueCounts recorderWorkCounts(")
     replay = replay.replace("  return base;", '  return "." + std::string(base);')
     replay = replay.replace('String("/sdcard")', 'String("./sdcard")')
     filing = store[store.index("recorder_work::Claim claimRecorderDelivery("):store.rindex("\n#endif")]
-    return processing + replay + reserve + visits + status + filing
+    return processing + replay + scan + reserve + visits + status + filing
 
 
 def main():

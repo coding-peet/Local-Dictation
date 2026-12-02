@@ -67,7 +67,11 @@ public final class Shopping extends Activity {
                     button("Do Keep: " + excerpt, () -> share("Pala Note", text));
                 }
             } catch (JSONException ignored) {}
-            button("Zapnúť upozornenie pri predajni", this::geofence);
+            if (Store.prefs(this).getBoolean("arrival", false)) {
+                TextView arrival = new TextView(this);
+                arrival.setText("Upozornenie pri predajni je zapnuté.");
+                panel.addView(arrival);
+            } else button("Zapnúť upozornenie pri predajni", this::geofence);
         }
         button("Spárovať súbor z PC", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 4));
@@ -96,7 +100,7 @@ public final class Shopping extends Activity {
             Toast.makeText(this, "Povoľ presnú polohu vždy a znova stlač tlačidlo.", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); return;
         }
-        try { Arrival.register(this); status.setText("Predajňa je nastavená."); }
+        try { Arrival.register(this); message = "Predajňa je nastavená."; draw(); }
         catch(Exception e) { status.setText("Skontroluj párovanie a polohu."); }
     }
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -108,8 +112,13 @@ public final class Shopping extends Activity {
         if (code != 4 || result != RESULT_OK || data == null) return;
         try {
             JSONObject cfg = new JSONObject(new String(Store.bytes(getContentResolver().openInputStream(data.getData())), "UTF-8"));
-            cfg.getString("host"); cfg.getString("token"); cfg.getString("cert"); cfg.getDouble("lat"); cfg.getDouble("lon");
-            Store.prefs(this).edit().putString("pair", cfg.toString()).remove("items").remove("keep").apply();
+            cfg.getString("host"); cfg.getString("token"); cfg.getString("cert");
+            double latitude = cfg.getDouble("lat"), longitude = cfg.getDouble("lon");
+            if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
+                throw new JSONException("Invalid store coordinates");
+            Arrival.applyPairChange(this, Store.replacePair(this, cfg));
+            message = "";
+            draw();
             Store.schedule(this); refresh();
         } catch(Exception e) { status.setText("Neplatný párovací súbor."); }
     }

@@ -5,6 +5,7 @@
 #include "../../types.h"
 #include "monthly_recordings.h"
 #include "notes.h"
+#include "memory_response.h"
 #include "stage2_bench.h"
 #include "record.h"
 #include "local_transcript_policy.h"
@@ -555,6 +556,24 @@ static String readQueueValue(int num, const char* key) {
   }
   file.close();
   return "";
+}
+
+// The small .txt may be a preview from older Bridge versions. The full
+// transcript is published before its compact receipt becomes committed.
+File openRecorderDeliveryTranscript(int num) {
+  const auto stored = storedNoteTranscript(num);
+  if (!note_transcript::committed(stored)) return File();
+  char path[80];
+  monthly_recordings::path(path, sizeof(path), NOTES_DIR, num, "wav.transcript");
+  if (SD_MMC.exists(path)) {
+    File full = SD_MMC.open(path, FILE_READ);
+    if (!full || full.isDirectory() || !full.size()) return File();
+    if (full.size() <= kMemoryTranscriptBytes) return full;
+    full.close();
+  }
+  monthly_recordings::path(path, sizeof(path), NOTES_DIR, num,
+                          stored == note_transcript::Stored::Backup ? "txt.bak" : "txt");
+  return SD_MMC.open(path, FILE_READ);
 }
 
 bool noteHasCommittedTranscript(int num) {

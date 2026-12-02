@@ -288,7 +288,32 @@ void testTranscriptReaderShowsTheCompleteEscapedTextAndKeepsDownload() {
   assert(transferServer.status == 404);
 }
 
+void testBackupTranscriptAndMonthlyExport() {
+  reset();
+  const auto name = filename(id(1), "txt");
+  const auto path = "/recordings/202612/" + name;
+  fixture::files[path + ".bak"] = "previous generation";
+  fixture::directories["/sdcard/recordings/202612"] = {name + ".bak"};
+  transferServer.args = {{"num", String(id(1))}};
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.status == 200 && transferServer.socket.bytes == "previous generation");
+
+  auto exportMonth = [] {
+    transferServer = {};
+    transferServer.args = {{"month", "202612"}, {"export", "1"}};
+    handleRecorderArchive();
+    assert(transferServer.status == 200 && transferServer.complete);
+  };
+  exportMonth();
+  assert(occurrences(transferServer.body, "previous generation") == 1);
+  fixture::files[path] = "current generation";
+  fixture::directories["/sdcard/recordings/202612"].push_back(name);
+  exportMonth();
+  assert(occurrences(transferServer.body, "current generation") == 1);
+  assert(occurrences(transferServer.body, "previous generation") == 0);
+}
 int main() {
+  testBackupTranscriptAndMonthlyExport();
   testTranscriptReaderShowsTheCompleteEscapedTextAndKeepsDownload();
   testLongRecordingDownloadAndTranscript();
   testValidateMonthBeforeOpeningCardAndLoadOnlyTheSelectedDirectory();

@@ -501,7 +501,10 @@ class Bridge:
             return
         kind = action["kind"]
         if kind == "apple_note":
-            subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", str(Path(__file__).with_name("apple_note.js"))],
+            helper = Path(__file__).with_name("apple_note.js")
+            if not helper.is_file():
+                raise RuntimeError("The Apple Notes delivery helper is unavailable.")
+            subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", str(helper)],
                            input=encode(dict(id=key, title=action["title"], body=action["body"])),
                            check=True, timeout=90)
             return
@@ -567,7 +570,7 @@ class Bridge:
                         prompt += (" This is an explicit calendar command. Emit an event for every stated "
                                    "appointment with a concrete start. Use the date after the local capture day "
                                    "for zajtra. The Bridge will ask about overnight ambiguity.")
-                else:
+                elif Path(__file__).with_name("apple_note.js").is_file():
                     action_schema["properties"]["kind"]["enum"].append("apple_note")
                     action_schema["properties"]["body"] = {"type": "string"}
                     action_schema["required"].append("body")
@@ -787,7 +790,8 @@ class Bridge:
         if not body.endswith(ending):
             raise ValueError("Incomplete WAV")
         audio = body[start:-len(ending)]
-        with wave.open(io.BytesIO(audio)) as wav:
+        from recording_parts import read_wav
+        with read_wav(audio) as wav:
             if wav.getnchannels() != 1 or wav.getsampwidth() != 2:
                 raise ValueError("PCM mono required")
         identity_field = b'Content-Disposition: form-data; name="pala_note"\r\n\r\n'
@@ -1095,8 +1099,19 @@ class Handler(BaseHTTPRequestHandler):
                 # Queued uploads only need the paired Bridge and its local storage.
                 intake = self.headers.get("X-Pala-Intake") == "1" and paired_device(
                     bridge, self.headers.get("Authorization", ""))
-                status = HTTPStatus.OK if intake else bridge.local_transcription_status()
-                mode = processing_config(bridge.state, bridge.config)["processing_mode"]
+                active = processing_config(bridge.state, bridge.config)
+                mode = active["processing_mode"]
+                if self.headers.get("X-Pala-Delivery") == "1":
+                    device = paired_device(bridge, self.headers.get("Authorization", ""))
+                    eligible = mode == "kubo" and bool(device)
+                    if eligible and "workspace_tasks_delivery" in active:
+                        from workspace_tasks_delivery import workspace_accepts_recording
+                        header = self.headers.get("X-Pala-Note", "")
+                        note = int(header) if re.fullmatch(r"[1-9][0-9]{0,9}", header) else None
+                        eligible = workspace_accepts_recording(active["workspace_tasks_delivery"], device, note)
+                    status = HTTPStatus.OK if eligible else HTTPStatus.CONFLICT
+                else:
+                    status = HTTPStatus.OK if intake else bridge.local_transcription_status()
                 reply = {"ready": status == HTTPStatus.OK, "processing": mode}
                 if intake:
                     reply["intake"] = True
@@ -1111,8 +1126,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         path = bridge.state / "phone-token"
-        if (self.path not in ("/pala/shopping", "/pala/keep") or bridge.config.get("destination") != "google" or not path.exists()
-                or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + path.read_text())):
+        if (self.path not in ("/pala/shopping", "/pala/keep") or not path.is_file()
+                or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + path.read_text())
+                or processing_config(bridge.state, bridge.config).get("destination") != "google"):
             self.send_error(403)
             return
         with bridge.database() as db:
@@ -1122,6 +1138,9 @@ class Handler(BaseHTTPRequestHandler):
                 action = json.loads(raw)
                 if action["kind"] == ("keep" if self.path == "/pala/keep" else "shopping"):
                     items.append({"id": ident, "title": action["title"]})
+        if self.path == "/pala/shopping":
+            from pala_google import confirmed_phone_shopping
+            items.extend(confirmed_phone_shopping(bridge.state))
         self.send_json(200, items)
 
     def do_POST(self):

@@ -29,6 +29,7 @@ enum class ParkedNoteFile { Transcript, Audio };
 
 bool listTrashedNotes(std::vector<TrashedNote>& entries);
 fs::File openParkedNoteFile(int num, ParkedNoteFile kind);
+fs::File openRecorderDeliveryTranscript(int num);
 bool restoreTrashedNote(int num);
 bool noteIsTrashed(int num);
 int  trashRetentionDays();

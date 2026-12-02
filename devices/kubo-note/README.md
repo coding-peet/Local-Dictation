@@ -287,6 +287,16 @@ header keeps the original standalone provider setup.
 The Android companion is under `samsung`. Its Gradle wrapper uses JDK 17
 and Android SDK 35. Keep the APK and Gradle build output outside Git.
 
+The phone downloads completed shopping actions from the legacy Bridge and
+purchases confirmed by the recorder after this Bridge update. Prior recorder
+confirmations contain only a device and recording ID, so the Bridge cannot
+reconstruct their shopping titles from those confirmations alone. The Android
+client replaces shopping and Keep data together after both downloads succeed.
+Importing another pairing clears its predecessor's cache and local checkmarks.
+Changing the paired Bridge also cancels the previous store alert and its
+notification. Moving the store within the same pairing moves an enabled
+alert to the new coordinates when location permission is still available.
+
 ## Synchronize recordings
 
 Keep Local Dictation running on the paired Windows PC. Press the lower
@@ -720,7 +730,25 @@ TLS certificate before sending the device credential or a recording.
    the existing model, destination and calendar settings. The installer
    adds the selected address's current subnet and accepts additional
    approved private networks in CIDR notation, such as `192.168.1.0/24`.
-4. Pair and upload once. Start the updated Bridge on the PC.
+4. For a Stage 3 Note, choose **PC + Galaxy A55 (Google / Microsoft)**.
+   The installer reads the installed firmware through authenticated USB.
+   The confirmation shows the serial, version and matching production,
+   trial or diagnostic target. A newer or unrecognized paired firmware
+   requires its original installer. The standalone OpenAI profile builds
+   `pala_note_2`. The legacy Mac + iPhone profile requires the Apple
+   Notes script and an installed or buildable PalaApple helper.
+5. During upload, keep the same board on the selected port. The installer
+   checks the USB identity again after compilation, then uploads that build.
+   For an unpaired board, the ordinary upload requires a device-side checksum
+   match for an erased 8 MB flash. This resets the board and reads its checksum.
+   Restore the original Bridge pairing to update a previously paired Note.
+   For a new board with factory firmware, choose **Prvá inštalácia na
+   nepárovanú dosku…**. Confirm the exact serial and target shown in the
+   replacement warning. Building stages the new credential. The installer
+   activates it after the flashed Note authenticates over USB. If an older
+   pairing remains in the device preferences, enroll the Note through the
+   USB pairing flow in Note settings.
+6. Start the updated Bridge on the PC.
 
 The updated Bridge retains the original IP certificate and token for
 existing clients at the original address. Its discovery identity, key and
@@ -743,6 +771,11 @@ Run the isolated Windows tests with the two mDNS dependencies available:
 py -B -m unittest discover -s tests -v
 ~~~
 
+The WORK4 replay cases compile a C++17 helper and run it in the temporary
+test directory. On managed Windows machines that block executables there,
+set `TMPDIR` to an existing approved local build directory before running
+the suite. The helper uses fresh fixture files and simulated Tasks responses.
+
 The tests use temporary identities and localhost. They cover distinct
 device credentials, lookup of the exact mDNS name, address changes,
 rejection of a second Bridge, and the original IP-based TLS connection.
@@ -752,3 +785,42 @@ on the same authorized network. Check that each device uses its own
 Bridge, that a DHCP change needs no new pairing, and that a manual IP
 works for the paired Bridge when mDNS is unavailable. Point the fallback
 at the other Bridge to verify that the recording stays queued.
+
+## Recover an interrupted recorder delivery
+
+A current recorder and Bridge save an attempt owner before making a provider
+request. The original Bridge can resume work that never reached the provider.
+Another Bridge can verify known results. Keep the original Bridge profile and
+the Google Tasks receipt database together when restoring a backup.
+
+If a provider may have accepted a request and its ID was lost, inspect the
+paired Note from its original Bridge. The first command only reads its SD state.
+Use the serial, port and recording ID for your own Note.
+
+~~~text
+py mac-bridge/recorder_recovery.py --port COM24 --device SERIAL --note RECORDING_ID
+~~~
+
+For a PENDING claim, copy its full digest. If the original Bridge already has
+the verified delivery, acknowledge it with the following command. The command
+reads the provider as needed and records the existing result on Bridge and Note.
+
+~~~text
+py mac-bridge/recorder_recovery.py --port COM24 --device SERIAL --note RECORDING_ID --digest DIGEST --acknowledge
+~~~
+
+For an ordinary single Google task with a lost receipt, identify the existing
+task in its original list and use its ID with `--adopt-task GOOGLE_TASK_ID` in
+place of `--acknowledge`. The Bridge checks the account, list, title and full
+notes before binding the ID. For an older LEGACY claim, finish or stop any
+original delivery in progress on other Bridges first. If you cannot identify a
+unique existing task, keep the recording pending for review. These commands
+never create a task in Google.
+
+Older Bridges saved a short preview for some long recordings. If its claim
+was calculated from that preview, `--acknowledge` checks the original claim
+against the complete transcript. Each Google task must have a confirmed
+original ID or its original action marker, and its current title and notes
+must contain the complete intended action. A missing, different or partial
+task leaves the recording pending. Purchase recovery also requires the same
+ordered products. This historical check is limited to Google Tasks.

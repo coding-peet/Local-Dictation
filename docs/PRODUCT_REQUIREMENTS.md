@@ -1095,6 +1095,10 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
 
 ## Pala Note recorder-first rework · 2026-11-25
 
+- Resume interrupted recorder delivery per action. The original Bridge can
+  send an action it has never attempted. For an unknown provider result,
+  retain the transcript and require a verified receipt or explicit adoption
+  of the existing task. Confirmed delivery survives cleanup and reboot.
 - Wake with the lower button and accept an upper REC hold during startup.
   Capture audio ahead of archive IO, radio and display work.
 - Once the microphone has queued its first PCM block, prepare the REC image

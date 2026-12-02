@@ -91,14 +91,18 @@ class WorkspaceDelivery:
             return False
 
 
+def workspace_accepts_recording(binding, device, note):
+    fields = ('note_id', 'list_id', 'title', 'account_list_id', 'account_list_title')
+    return (isinstance(binding, dict)
+            and all(isinstance(binding.get(field), str) and binding[field].strip() for field in fields)
+            and binding['list_id'] not in ('~default', '@default', binding['account_list_id'])
+            and type(note) is int and type(binding.get('first_note')) is int
+            and 0 < binding['first_note'] <= note <= 2147483647 and binding['note_id'] == device)
+
+
 @contextmanager
 def prepare_workspace_delivery(state, binding, device, note, captured, text, plan, digest):
-    fields = ('note_id', 'list_id', 'title', 'account_list_id', 'account_list_title')
-    if (not isinstance(binding, dict)
-            or not all(isinstance(binding.get(field), str) and binding[field].strip() for field in fields)
-            or binding['list_id'] in ('~default', '@default', binding['account_list_id'])
-            or type(binding.get('first_note')) is not int or not 0 < binding['first_note'] <= note
-            or binding['note_id'] != device):
+    if not workspace_accepts_recording(binding, device, note):
         raise DestinationUnavailable('This recording is outside the selected Workspace Tasks route.')
     if len(text.encode('utf-16-le')) // 2 > 8192:
         raise DestinationUnavailable('The complete transcript exceeds the Workspace Tasks description limit.')

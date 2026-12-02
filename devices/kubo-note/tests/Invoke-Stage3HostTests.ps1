@@ -81,7 +81,7 @@ cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\test
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_silent_work.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
-for %%T in (test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events) do (
+for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events) do (
   cl /nologo /EHsc /O2 /std:c++20 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\%%T.cpp" /Fe:%%T.exe
   if errorlevel 1 exit /b 1
   %%T.exe

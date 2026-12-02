@@ -157,6 +157,7 @@ static bool replaceNetworkFileAtomically(const String& path, const String& temp)
 }
 
 static String readSmallFile(const char* path, size_t maxLen);
+static String readSmallFile(File f, size_t maxLen);
 
 static String shiftedLocalDate(const String& utcIso, int days) {
   if (utcIso.length() < 16) return "";
@@ -1678,16 +1679,11 @@ bool synthesizeBrainSpeech(const String& text, const char* outputPath, bool fast
 #if PALA_RECORDER_FIRST
 static bool deliverRecorderText(int note) {
   if (recordingRequestedDuringSync()) return false;
-  const auto source = storedNoteTranscript(note);
-  if (!note_transcript::committed(source)) return false;
-  char path[72];
-  monthly_recordings::path(path, sizeof(path), NOTES_DIR, note,
-      source == note_transcript::Stored::Backup ? "txt.bak" : "txt");
-  File textFile = SD_MMC.open(path, FILE_READ);
+  File textFile = openRecorderDeliveryTranscript(note);
   const size_t size = textFile ? textFile.size() : 0;
   if (!size || size > kMemoryTranscriptBytes) return false;
+  const String text = readSmallFile(textFile, size);
   textFile.close();
-  const String text = readSmallFile(path, size);
   if (text.length() != size) return false;
   const String peer = selectedWifiBridge().id;
   if (peer.isEmpty()) return false;
@@ -1699,6 +1695,7 @@ static bool deliverRecorderText(int note) {
   String storedPlan;
   if (!recorderDeliveryPlan(note, "", storedPlan)) return false;
   body["plan"] = storedPlan;
+  body["ownerProtocol"] = true;
   const auto exchange = [&](const char* route, JsonDocument& response) {
     if (recordingRequestedDuringSync()) return false;
     String payload, reply;
@@ -1722,7 +1719,9 @@ static bool deliverRecorderText(int note) {
   }
   if (storedPlan != selectedPlan) return false;
   body["plan"] = storedPlan;
-  const auto claim = claimRecorderDelivery(note, digest);
+  const String attemptOwner = plan["owner"] | "";
+  if (attemptOwner.length()) body["owner"] = attemptOwner;
+  const auto claim = claimRecorderDelivery(note, digest, attemptOwner);
   if (claim != recorder_work::Claim::Granted && claim != recorder_work::Claim::Reconcile) return false;
   body["digest"] = digest;
   body["mode"] = claim == recorder_work::Claim::Granted ? "write" : "reconcile";
@@ -2447,6 +2446,13 @@ static void sendArchiveTranscript(File& file, int num) {
 }
 #endif
 
+static String archiveTranscriptPath(const String& primary) {
+  const String full = primary.substring(0, primary.length() - 4) + ".wav.transcript";
+  if (SD_MMC.exists(full)) return full;
+  if (SD_MMC.exists(primary)) return primary;
+  return primary + ".bak";
+}
+
 static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   if (!transferServer.hasArg("num")) { transferServer.send(400, "text/plain; charset=utf-8", viewerText(ViewerId::MissingNum)); return; }
   int num = transferServer.arg("num").toInt();
@@ -2461,13 +2467,7 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   if (!live || noteIsTrashed(num)) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
   char path[64];
   monthly_recordings::path(path, sizeof(path), NOTES_DIR, num, ext);
-  String selectedPath=path;
-  if (strcmp(ext,"txt")==0) {
-    char wav[64];
-    monthly_recordings::path(wav,sizeof(wav),NOTES_DIR,num,"wav");
-    const String full=String(wav)+".transcript";
-    if (SD_MMC.exists(full)) selectedPath=full;
-  }
+  const String selectedPath = strcmp(ext, "txt") == 0 ? archiveTranscriptPath(path) : String(path);
   File f = SD_MMC.open(selectedPath);
   if (!f || f.isDirectory()) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
 #if PALA_STAGE3
@@ -2637,12 +2637,17 @@ static void handleRecorderArchive() {
       continue;
     }
 #endif
-    const int id = archivedNote(name, month.toInt(), exporting ? ".txt" : ".wav");
+    const bool backup = exporting && name.size() > 8 && name.substr(name.size() - 8) == ".txt.bak";
+    const auto extension = exporting ? (backup ? ".txt.bak" : ".txt") : ".wav";
+    const int id = archivedNote(name, month.toInt(), extension);
     if (!id || monthly_recordings::inRecordings(id) == legacy) continue;
     if (exporting) {
-      const String member = archiveRoot + "/" + month + "/" + entry->d_name;
-      const String full=member.substring(0,member.length()-4)+".wav.transcript";
-      File file = SD_MMC.open(SD_MMC.exists(full) ? full : member);
+      String primary = archiveRoot + "/" + month + "/" + entry->d_name;
+      if (backup) {
+        primary = primary.substring(0, primary.length() - 4);
+        if (SD_MMC.exists(primary)) continue;
+      }
+      File file = SD_MMC.open(archiveTranscriptPath(primary));
       if (!file || file.isDirectory()) { readError = true; break; }
       transferServer.sendContent("\n" + noteCreatedUtc(id) + " #" + String(id) + "\n");
       if (!streamArchiveText(file)) { readError = true; break; }

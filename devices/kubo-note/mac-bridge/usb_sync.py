@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -66,8 +67,9 @@ REPLY_TYPES = {
     "WEATHER-READ": ("FORECAST",),
     "BATCH": ("BATCH",),
     "BATCH-NEXT": ("WORK", "EMPTY"),
-    "WORK-PROTOCOL": ("WORK1", "WORK2", "WORK3"),
+    "WORK-PROTOCOL": ("WORK1", "WORK2", "WORK3", "WORK4"),
     "WORK-PLAN": ("PLAN",),
+    "WORK-STATUS": ("STATUS",),
     "WORK-NEXT": ("WORK", "EMPTY"),
     "WORK-CLAIM": ("CLAIMED", "RECONCILE", "CONFLICT"),
     "WORK-DONE": ("DELIVERED",),
@@ -150,6 +152,10 @@ def report_usb_failure(state, error):
 
 class UsbReplyTimeout(UsbSyncError):
     pass
+
+
+class RecorderContentError(UsbSyncError):
+    """The selected recording has invalid content; the link is still usable."""
 
 
 @dataclass(frozen=True)
@@ -359,10 +365,10 @@ def _download(port, size, stop):
             if (recording.getnchannels() != 1 or recording.getsampwidth() != 2
                     or frame_bytes == 0 or frame_bytes > len(audio) - 44
                     or len(recording.readframes(recording.getnframes())) != frame_bytes):
-                raise UsbSyncError("The recording is not a complete mono PCM WAV.",
+                raise RecorderContentError("The recording is not a complete mono PCM WAV.",
                                    diagnostic=UsbFailure("invalid-wav", TotalBytes=size))
     except (wave.Error, EOFError) as exc:
-        raise UsbSyncError("The recording is not a valid WAV.",
+        raise RecorderContentError("The recording is not a valid WAV.",
                            diagnostic=UsbFailure("invalid-wav", TotalBytes=size)) from exc
     return audio
 
@@ -489,16 +495,30 @@ def paired_config(port, token, request):
             _expect_ok(port, "CLOSE", reply_timeout=USB_SETTINGS_ACK_SECONDS if isinstance(port, BufferedSerial) else None)
 
 
-def _export_transcript(port, note, stop=None):
-    reply = _exchange(port, f"EXPORT {note}")
+def _export_transcript(port, note, stop=None, *, full=False):
+    reply = _exchange(port, f"EXPORT {note}" + (" FULL" if full else ""))
     if (len(reply) != 4 or reply[:2] != ["TRANSCRIPT", str(note)]
             or not re.fullmatch(r"[0-9]{1,5}", reply[2])):
         raise UsbSyncError("Pala returned an invalid saved-transcript header.")
     size = int(reply[2])
     if not 0 < size <= MAX_TEXT_BYTES:
-        raise UsbSyncError("The stored transcript has an unsupported size.")
+        raise RecorderContentError("The stored transcript has an unsupported size.")
     captured = _captured(reply[3])
     return _download_blocks(port, "READTXT", size, stop), captured
+
+
+def _delivery_transcript(link, note, stop, *, stored=None):
+    from recording_parts import PREVIEW_DELIMITER
+
+    data, captured = _export_transcript(link, note, stop) if stored is None else stored
+    if PREVIEW_DELIMITER.encode() in data:
+        try:
+            return _export_transcript(link, note, stop, full=True)
+        except UsbSyncError as error:
+            if _failure(error).FirmwareCode != "COMMAND":
+                raise
+            # A Bridge that created the legacy preview can expand it locally.
+    return data, captured
 
 
 def _confirmed_saved(port, note, data, captured, stop):
@@ -738,7 +758,7 @@ def _check_part_receipt(result, index, count, crc):
             or any(type(result.get(name)) is not int or result[name] != expected
                    for name, expected in (("part", index), ("count", count), ("crc", crc)))
             or (result.get("pending") is not True and not isinstance(result.get("piece"), str))):
-        raise UsbSyncError("Invalid recording part receipt.")
+        raise RecorderContentError("Invalid recording part receipt.")
 
 
 def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_transcript=None, activity=None,
@@ -774,7 +794,7 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
             return None
         if intake or reply[0] == "PARTS":
             if not (intake or segmented) or not 1 <= size <= 448:
-                raise UsbSyncError("Unsupported segmented recording.")
+                raise RecorderContentError("Unsupported segmented recording.")
             handoff = silent = False
             if intake:
                 if (not re.fullmatch(r"[0-9]{1,10}", reply[3]) or int(reply[3]) > 0xffffffff
@@ -796,16 +816,16 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                     raise UsbSyncError("Invalid recording part selection.")
                 length,crc = map(int,info[2:])
                 if not 44<length<=9_600_044 or crc>0xffffffff:
-                    raise UsbSyncError("Unsupported recording part.")
+                    raise RecorderContentError("Unsupported recording part.")
                 if intake and index == size - 1 and crc != final_crc:
-                    raise UsbSyncError("The final recording part checksum changed.")
+                    raise RecorderContentError("The final recording part checksum changed.")
                 result = cached_segment(device, selected, index, size, crc) if cached_segment else None
                 if result is not None:
                     _check_part_receipt(result, index, size, crc)
                     _expect_ok(port, f"PART-CACHED {index} {crc}")
                 else:
                     if intake and not handoff:
-                        raise UsbSyncError("An accepted recording part is missing.")
+                        raise RecorderContentError("An accepted recording part is missing.")
                     with _usb_phase("receiving"), activity_step(activity,"receiving"):
                         audio = _download(port,length,stop)
                         audio_bytes += len(audio)
@@ -817,14 +837,14 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                     _check_part_receipt(result, index, size, crc)
                 if handoff or silent:
                     if silent and result.get("piece") != "":
-                        raise UsbSyncError("Inconsistent silent recording receipt.")
+                        raise RecorderContentError("Inconsistent silent recording receipt.")
                     _check_stop(stop)
                     command = "NO-SPEECH" if silent and index == size - 1 else "PART-ACCEPTED"
                     _expect_ok(port, f"{command} {index} {crc}")
                     continue
                 piece=result.get("piece")
                 if not isinstance(piece,str) or "\x00" in piece or len(piece.encode("utf-8"))>MAX_TEXT_BYTES:
-                    raise UsbSyncError("Invalid recording part text.")
+                    raise RecorderContentError("Invalid recording part text.")
                 payload=piece.encode("utf-8")
                 _expect_ok(port,f"PIECE {len(payload)} {hashlib.sha256(payload).hexdigest()}")
                 step=getattr(port,"write_chunk",WRITE_CHUNK)
@@ -836,7 +856,7 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                 return SyncedNote(selected, audio_bytes, "no-speech" if silent else "processing")
         else:
             if not 44 < size <= MAX_WAV_BYTES:
-                raise UsbSyncError("The recording has an unsupported size.")
+                raise RecorderContentError("The recording has an unsupported size.")
             with _usb_phase("receiving"), activity_step(activity, "receiving"):
                 audio = _download(port, size, stop)
                 audio_bytes = len(audio)
@@ -848,7 +868,7 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
         text = result.get("text") if isinstance(result, dict) else None
         data = text.strip().encode("utf-8") if isinstance(text, str) else b""
         if not data or len(data) > MAX_TEXT_BYTES or b"\x00" in data:
-            raise UsbSyncError("The local transcript is empty or exceeds the device limit.")
+            raise RecorderContentError("The local transcript is empty or exceeds the device limit.")
         acknowledge = (stage_transcript(selected, captured, data.decode("utf-8"))
                        if stage_transcript is not None else None)
         with _usb_phase("returning"), activity_step(activity, "returning"):
@@ -943,13 +963,13 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
                 try:
                     if not refresh_attachment(key[0], token):
                         without_refresh.add(key)
-                except (UsbSyncError, OSError, ValueError) as error:
+                except (UsbSyncError, OSError, ValueError, sqlite3.OperationalError) as error:
                     if not stop.is_set():
                         on_error(error)
             if prepare_attachment is not None and preparations.get(key, 0) < ATTACHMENT_ATTEMPTS:
                 try:
                     prepare_attachment(key[0], token)
-                except (UsbSyncError, OSError, ValueError) as error:
+                except (UsbSyncError, OSError, ValueError, sqlite3.OperationalError) as error:
                     preparations[key] = preparations.get(key, 0) + 1
                     if not stop.is_set():
                         on_error(error)
@@ -967,7 +987,7 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
                 continue
             try:
                 recheck = sync_attachment(key[0], token)
-            except (UsbSyncError, OSError, ValueError) as error:
+            except (UsbSyncError, OSError, ValueError, sqlite3.OperationalError) as error:
                 if not stop.is_set():
                     attempts[key] = attempts.get(key, 0) + 1
                     if attempts[key] >= ATTACHMENT_ATTEMPTS:
@@ -977,7 +997,10 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
                 retries.pop(key, None)
                 attempts[key] = 0 if recheck else ATTACHMENT_ATTEMPTS
         if flush is not None and not stop.is_set():
-            flush()
+            try:
+                flush()
+            except sqlite3.OperationalError as error:
+                on_error(error)
         stop.wait(2)
 
 
@@ -1010,6 +1033,16 @@ def _transcribe_when_ready(bridge, stop, activity, audio):
 
 def _recorder_protocol(link, *, intake=False):
     link.recorder_intake = False
+    link.recorder_owner = False
+
+    def negotiate_owner(intake):
+        try:
+            flags = "INTAKE OWNER" if intake else "OWNER"
+            reply = _exchange(link, f"WORK-PROTOCOL {flags}")
+            link.recorder_owner = reply == ["WORK4"]
+        except UsbSyncError as error:
+            if _failure(error).FirmwareCode != "COMMAND":
+                raise
     try:
         if intake:
             try:
@@ -1019,6 +1052,7 @@ def _recorder_protocol(link, *, intake=False):
                     raise
                 protocol = _exchange(link, "WORK-PROTOCOL")
             if protocol == ["WORK3"]:
+                negotiate_owner(True)
                 link.recorder_intake = link.recorder_work_plans = True
                 return True
         else:
@@ -1026,6 +1060,8 @@ def _recorder_protocol(link, *, intake=False):
         if protocol not in (["WORK1"], ["WORK2"]):
             raise UsbSyncError("Unknown recorder work protocol.")
         link.recorder_work_plans = protocol == ["WORK2"]
+        if link.recorder_work_plans:
+            negotiate_owner(False)
         return True
     except UsbSyncError as error:
         if _failure(error).FirmwareCode != "COMMAND":
@@ -1035,7 +1071,7 @@ def _recorder_protocol(link, *, intake=False):
 
 def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_note=None, one=False):
     from pala_google import DestinationUnavailable
-    from recorder_delivery import prepare_delivery, settle_recorder_delivery
+    from recorder_delivery import attempt_owner, prepare_delivery, settle_recorder_delivery
 
     after = only_note - 1 if only_note is not None else 0
     if "workspace_tasks_delivery" in bridge.config:
@@ -1064,27 +1100,37 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
         after = note
         if only_note is not None and note != only_note:
             return saved, False
-        if work[2] == "AUDIO":
-            intake = getattr(link, "recorder_intake", False)
-            if not intake and not bridge.local_transcription_ready():
-                continue
-            result = sync_one(link, (token,), lambda audio: _transcribe_when_ready(bridge, stop, activity, audio),
-                              note=note, stop=stop, activity=activity, session_open=True,
-                              cached_segment=bridge.segment_status if intake else getattr(bridge, "cached_segment", None),
-                              intake_segment=bridge.intake_segment if intake else None,
-                              legacy_ready=bridge.local_transcription_ready if intake else None,
-                              segmented=getattr(bridge, "transcribe_segment", None),
-                              replay=bridge.replay_transcription, device=device)
-            if result is None or result.state != "saved":
-                if result is not None and (result.audio_bytes or result.state == "no-speech"):
-                    saved = True
-                if one:
-                    return saved, True
-                continue
-            print(f"Pala saved the transcript of note {result.note}.", flush=True)
-            saved = True
-        _check_stop(stop)
-        data, captured = _export_transcript(link, note, stop)
+        try:
+            if work[2] == "AUDIO":
+                intake = getattr(link, "recorder_intake", False)
+                if not intake and not bridge.local_transcription_ready():
+                    continue
+                result = sync_one(link, (token,), lambda audio: _transcribe_when_ready(bridge, stop, activity, audio),
+                                  note=note, stop=stop, activity=activity, session_open=True,
+                                  cached_segment=bridge.segment_status if intake else getattr(bridge, "cached_segment", None),
+                                  intake_segment=bridge.intake_segment if intake else None,
+                                  legacy_ready=bridge.local_transcription_ready if intake else None,
+                                  segmented=getattr(bridge, "transcribe_segment", None),
+                                  replay=bridge.replay_transcription, device=device)
+                if result is None or result.state != "saved":
+                    if result is not None and (result.audio_bytes or result.state == "no-speech"):
+                        saved = True
+                    if one:
+                        return saved, True
+                    continue
+                print(f"Pala saved the transcript of note {result.note}.", flush=True)
+                saved = True
+            _check_stop(stop)
+            data, captured = _delivery_transcript(link, note, stop)
+        except (UsbSyncError, ValueError) as error:
+            fault = _failure(error)
+            item_error = (isinstance(error, (RecorderContentError, ValueError))
+                          or fault.FirmwareCode in ("NOTE", "PART", "READ", "TEXT"))
+            if not item_error or only_note is not None or one:
+                raise
+            print(f"Pala recording {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
+                  file=sys.stderr, flush=True)
+            continue
         try:
             options = {}
             if getattr(link, "recorder_work_plans", False):
@@ -1099,7 +1145,10 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                     saved_plan = _exchange(link, f"WORK-PLAN {note} {plan.plan}")
                     if saved_plan != ["PLAN", plan.plan]:
                         continue
-                claim = _exchange(link, f"WORK-CLAIM {note} {plan.digest}")
+                claim_key = plan.digest
+                if getattr(link, "recorder_owner", False):
+                    claim_key += "." + attempt_owner(bridge.state, device, note, plan)
+                claim = _exchange(link, f"WORK-CLAIM {note} {claim_key}")
                 if claim == ["CONFLICT"]:
                     continue
                 if claim not in (["CLAIMED"], ["RECONCILE"]):
@@ -1113,6 +1162,13 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                 saved = True
         except DestinationUnavailable:
             pass  # Retain the transcript on the Note and continue other work.
+        except (UsbSyncError, ValueError) as error:
+            fault = _failure(error)
+            if (one or only_note is not None
+                    or not (isinstance(error, ValueError) or fault.FirmwareCode == "SAVE")):
+                raise
+            print(f"Pala delivery {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
+                  file=sys.stderr, flush=True)
         if one:
             return saved, False
     return saved, False

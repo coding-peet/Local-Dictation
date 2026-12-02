@@ -197,7 +197,7 @@ class LongRecordingTest(unittest.TestCase):
             recognize = lambda _: {"text":"ž"*6000}
             sink.receive("dev",1,0,2,zlib.crc32(pcm),audio,recognize)
             final = sink.receive("dev",1,1,2,zlib.crc32(pcm),audio,recognize)
-            self.assertLess(len(final["text"]),8000)
+            self.assertEqual(final["text"], "ž" * 6000 + " " + "ž" * 6000)
             files = list((Path(folder) / "recording-transcripts").glob("*.txt"))
             self.assertEqual(len(files), 1)
             self.assertEqual(files[0].read_text(encoding="utf-8"), "ž"*6000+" "+"ž"*6000)

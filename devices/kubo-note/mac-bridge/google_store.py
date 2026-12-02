@@ -1,31 +1,81 @@
 """Personal appointments in the paired user's Google Calendar."""
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import os
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
 def google_credentials(state, interactive=False, *, scopes=None,
                        token_name="google-token.json", client_path=None):
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
     if scopes is None:
         scopes = ["https://www.googleapis.com/auth/calendar.events.owned"]
     path = state / token_name
-    creds = Credentials.from_authorized_user_file(str(path), scopes) if path.exists() else None
-    if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-    if not creds or not creds.valid:
-        if not interactive:
-            raise RuntimeError("Spusť bridge.py --google-login.")
-        config = client_path if client_path is not None else state / "google-client.json"
-        flow = InstalledAppFlow.from_client_secrets_file(str(config), scopes)
-        creds = flow.run_local_server(port=0)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(creds.to_json())
-    os.replace(temp, path)
-    return creds
+
+    def load():
+        try:
+            return Credentials.from_authorized_user_file(str(path), scopes)
+        except FileNotFoundError:
+            return None
+
+    creds = load()
+    if creds and creds.valid:
+        return creds
+    if creds is None and not interactive:
+        raise RuntimeError("Spusť bridge.py --google-login.")
+
+    # A Bridge, watcher and Web Companion can all use the same rotating refresh token.
+    # SQLite releases the per-token lock automatically if its owner exits.
+    with closing(sqlite3.connect(path.with_name(path.name + ".lock.sqlite"), timeout=30)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        creds = load()
+        if creds and creds.valid:
+            return creds
+        if creds and creds.expired and creds.refresh_token:
+            try:
+                creds.refresh(Request())
+            except RefreshError as error:
+                revoked = any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
+                              for arg in error.args)
+                if not interactive or not revoked or error.retryable:
+                    raise
+                creds = None
+        if not creds or not creds.valid:
+            if not interactive:
+                raise RuntimeError("Spusť bridge.py --google-login.")
+            config = client_path if client_path is not None else state / "google-client.json"
+            flow = InstalledAppFlow.from_client_secrets_file(str(config), scopes)
+            creds = flow.run_local_server(port=0)
+
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             prefix=path.name + ".", suffix=".tmp", delete=False) as output:
+                temp = Path(output.name)
+                output.write(creds.to_json())
+                output.flush()
+                os.fsync(output.fileno())
+            for attempt in range(6):
+                try:
+                    os.replace(temp, path)
+                    break
+                except PermissionError as error:
+                    # Windows readers may briefly hold the old file without delete sharing.
+                    if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                        raise
+                    time.sleep(0.02 * 2 ** attempt)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+        return creds
 
 
 def apply_google(config, state, action, key, *, write=True, credentials=None):

@@ -1611,10 +1611,14 @@ el('wifi-form').addEventListener('submit', event => {
 });
 el('bridge-form').addEventListener('submit', event => {
   event.preventDefault();
-  save('bridge.save', {
-    name: el('bridge-name').value.trim(), weatherLocation: el('weather-location').value.trim(),
-    holidayCountry: el('holiday-country').value
-  }, tr(webId.BridgeSaved));
+  const draft = drafts.get('bridge.save');
+  const previous = JSON.parse(draft.saved);
+  const fields = ['name', 'weatherLocation', 'holidayCountry'];
+  const changes = {};
+  draft.values().forEach((value, i) => {
+    if (value !== previous[i]) changes[fields[i]] = value.trim();
+  });
+  save('bridge.save', {changes}, tr(webId.BridgeSaved));
 });
 el('kubo-processing').addEventListener('change', () => {
   el('kubo-processing-fields').hidden = !el('kubo-processing').checked;

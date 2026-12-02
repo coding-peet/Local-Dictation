@@ -296,9 +296,19 @@ def _locked_bridge_preferences(state):
 
 
 def save_bridge_name(state, name, legacy):
+    return patch_bridge_preferences(state, {"name": name}, legacy)
+
+
+def patch_bridge_preferences(state, changes, legacy):
+    if (not isinstance(changes, dict) or set(changes) - {"name", "weatherLocation", "holidayCountry"}
+            or any(not isinstance(value, str) for value in changes.values())):
+        raise ValueError(SettingsMessage.ErrInvalidRequest)
     with _locked_bridge_preferences(state):
         current = bridge_preferences(state, legacy)
-        return _save_bridge_preferences(state, name, current["weatherLocation"], current["holidayCountry"])
+        if not changes:
+            return current
+        current.update(changes)
+        return _save_bridge_preferences(state, current["name"], current["weatherLocation"], current["holidayCountry"])
 
 
 def save_bridge_preferences(state, name, weather_location, holiday_country=None):

@@ -9,6 +9,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mac-bridge"))
 import google_tasks
 
 
+def _competing_writer(folder, entered_provider, release_provider, result, starting):
+    api = Mock()
+    created = {"id": "test-item", "title": "test"}
+    tasks = api.tasks.return_value
+
+    def insert():
+        entered_provider.set()
+        if not release_provider.wait(15):
+            raise TimeoutError("test timed out waiting for other caller")
+        return created
+
+    tasks.insert.return_value.execute.side_effect = insert
+    tasks.get.return_value.execute.return_value = created
+    starting.set()
+    task_id = google_tasks.settle_clean_task(Path(folder), api, "list", "shared", "write", title="test")
+    result.put((task_id, tasks.insert.call_count))
+
+
 class GoogleTasksPilotTests(unittest.TestCase):
     def setUp(self):
         self.api = Mock()
@@ -205,6 +223,152 @@ class GoogleTasksDeliveryTests(unittest.TestCase):
 
     def settle_purchase(self, state, title, key="shopping-recording", mode="write"):
         return google_tasks.settle_clean_purchase(state, self.api, self.list_id, title, key, mode)
+
+    def conflict_on_first_patch(self, change, *, attempts=1):
+        from googleapiclient.errors import HttpError
+        from httplib2 import Response
+
+        attempts_left = attempts
+
+        def patch_request(**kwargs):
+            nonlocal attempts_left
+            request = self.patch_request(**kwargs)
+            if attempts_left:
+                attempts_left -= 1
+
+                def reject():
+                    self.rows[kwargs["task"]].update(change)
+                    raise HttpError(Response({"status": 412}), b"{}")
+
+                request.execute.side_effect = reject
+            return request
+
+        self.tasks.patch.side_effect = patch_request
+
+    def test_clean_purchase_recomputes_repeat_after_conflicting_identical_patch(self):
+        self.add_task("existing", title="mlieko")
+        self.conflict_on_first_patch({"notes": google_tasks._REPEAT_NOTE.format(2), "etag": '"new"'})
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            self.assertTrue(self.settle_purchase(state, "mlieko"))
+            self.assertTrue(self.settle_purchase(state, "mlieko", mode="reconcile"))
+        self.assertEqual(self.rows["existing"]["notes"], google_tasks._REPEAT_NOTE.format(3))
+        self.assertEqual(self.tasks.patch.call_count, 2)
+        self.tasks.insert.assert_not_called()
+
+    def test_clean_purchase_does_not_follow_replaced_item_after_conflict(self):
+        self.add_task("existing", title="mlieko")
+        self.conflict_on_first_patch({"title": "bread", "etag": '"new"'})
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with self.assertRaises((ValueError, RuntimeError)):
+                self.settle_purchase(state, "mlieko")
+            self.assertFalse(self.settle_purchase(state, "mlieko", mode="reconcile"))
+        self.tasks.patch.assert_called_once()
+        self.tasks.insert.assert_not_called()
+
+    def test_clean_patch_with_lost_response_stays_unconfirmed_despite_equal_notes(self):
+        self.add_task("existing", title="mlieko")
+        self.patch_response_lost = True
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with self.assertRaises(google_tasks.TaskWriteUncertain):
+                self.settle_purchase(state, "mlieko")
+            self.assertFalse(self.settle_purchase(state, "mlieko", mode="reconcile"))
+            self.assertFalse(self.settle_purchase(state, "mlieko", mode="write"))
+        self.tasks.patch.assert_called_once()
+
+    def test_repeated_conflict_resumes_same_id_only_on_authorized_write(self):
+        self.add_task("existing", title="mlieko")
+        self.conflict_on_first_patch({"notes": "edited", "etag": '"new"'}, attempts=100)
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with self.assertRaises((ValueError, RuntimeError)):
+                self.settle_purchase(state, "mlieko")
+            count = self.tasks.patch.call_count
+            self.assertGreaterEqual(count, 2)
+            self.assertLessEqual(count, 5)
+            self.assertFalse(self.settle_purchase(state, "mlieko", mode="reconcile"))
+            self.assertEqual(self.tasks.patch.call_count, count)
+            self.tasks.patch.side_effect = self.patch_request
+            self.assertTrue(self.settle_purchase(state, "mlieko"))
+        self.assertEqual(self.rows["existing"]["notes"], "edited\n\n" + google_tasks._REPEAT_NOTE.format(2))
+        self.tasks.insert.assert_not_called()
+
+    def test_two_processes_only_admit_one_provider_insert(self):
+        import multiprocessing
+        from queue import Empty
+
+        ctx = multiprocessing.get_context("spawn")
+        entered, release, result = ctx.Event(), ctx.Event(), ctx.Queue()
+        starting = [ctx.Event(), ctx.Event()]
+        with tempfile.TemporaryDirectory() as folder:
+            processes = [ctx.Process(target=_competing_writer, args=(folder, entered, release, result, event))
+                         for event in starting]
+            processes[0].start()
+            try:
+                self.assertTrue(entered.wait(15))
+                processes[1].start()
+                self.assertTrue(starting[1].wait(15))
+                with self.assertRaises(Empty):
+                    result.get(timeout=.3)
+            finally:
+                release.set()
+                for process in processes:
+                    if process.pid is not None:
+                        process.join(20)
+                        if process.is_alive():
+                            process.terminate()
+                            process.join()
+            self.assertEqual([p.exitcode for p in processes], [0, 0])
+            self.assertCountEqual([result.get(timeout=5), result.get(timeout=5)],
+                                  [("test-item", 1), ("test-item", 0)])
+            result.close()
+            result.join_thread()
+
+    def test_successful_clean_patch_with_lost_readback_can_be_reconciled(self):
+        self.add_task("existing", title="mlieko")
+        self.get_response_lost = True
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with self.assertRaises(google_tasks.TaskWriteUncertain):
+                self.settle_purchase(state, "mlieko")
+            self.get_response_lost = False
+            self.assertTrue(self.settle_purchase(state, "mlieko", mode="reconcile"))
+        self.tasks.patch.assert_called_once()
+
+    def test_legacy_unconfirmed_repeat_receipt_cannot_attribute_matching_notes(self):
+        import sqlite3
+        from contextlib import closing
+
+        details = google_tasks._REPEAT_NOTE.format(2)
+        self.add_task("existing", title="mlieko", notes=details)
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with closing(sqlite3.connect(state / "purchase-receipts.sqlite")) as db, db:
+                db.execute("""CREATE TABLE purchase_receipts (
+                    action TEXT PRIMARY KEY, task TEXT, title TEXT, details TEXT, confirmed INTEGER NOT NULL
+                )""")
+                db.execute("INSERT INTO purchase_receipts VALUES(?,?,?,?,0)",
+                           (google_tasks._action_hash(self.list_id, "legacy"), "existing", "mlieko", details))
+            self.assertFalse(self.settle_purchase(state, "mlieko", key="legacy", mode="reconcile"))
+            self.assertFalse(self.settle_purchase(state, "mlieko", key="legacy", mode="write"))
+        self.tasks.patch.assert_not_called()
+        self.tasks.insert.assert_not_called()
+
+    def test_clean_purchase_retries_failed_scan_before_write_admission(self):
+        requests = self.tasks.list.side_effect
+        self.tasks.list.side_effect = TimeoutError("purchase scan failed")
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with self.assertRaises(TimeoutError):
+                self.settle_purchase(state, "mlieko")
+            self.tasks.insert.assert_not_called()
+            self.tasks.patch.assert_not_called()
+            self.tasks.list.side_effect = requests
+            self.assertFalse(self.settle_purchase(state, "mlieko", mode="reconcile"))
+            self.assertTrue(self.settle_purchase(state, "mlieko", mode="write"))
+        self.tasks.insert.assert_called_once()
 
     def test_clean_purchase_uses_no_internal_note(self):
         with tempfile.TemporaryDirectory() as folder:

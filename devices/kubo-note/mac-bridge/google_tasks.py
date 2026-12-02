@@ -1,6 +1,6 @@
 """Deliver tasks to Google Tasks and run the separate synthetic pilot."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import re
 import sqlite3
@@ -17,10 +17,23 @@ _DELIVERY_LOCK = Lock()
 _NOTE_PREFIX = "[Pala Note Tasks "
 _NOTE_MARKER = re.compile(r"\[Pala Note Tasks v1 ([01]) ([a-f0-9]{64}(?:,[a-f0-9]{64})*)\]")
 _REPEAT_NOTE = "Opakovaná požiadavka (x{})"
+_REPEAT_PATTERN = re.compile(r"Opakovaná požiadavka \(x([2-9][0-9]*|1[0-9]+)\)")
+
+
+@contextmanager
+def task_receipt_lock(state):
+    """Serialize a profile's provider mutation and receipt against manual adoption."""
+    with _DELIVERY_LOCK, closing(sqlite3.connect(state / "task-receipts.lock.sqlite", timeout=30)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        yield
 
 
 class TaskWriteUncertain(RuntimeError):
     """Google Tasks may have accepted a write that could not be verified."""
+
+
+class _PurchaseVersionConflict(RuntimeError):
+    """The provider rejected the conditional PATCH before changing the task."""
 
 
 def items(resource, **filters):
@@ -154,6 +167,11 @@ def _write_task(tasks, list_id, request, title, notes, action=None, task_id=None
         if task_id is None:
             task_id = _task_id(result)
     except Exception as error:
+        if task_id is not None and action is None:
+            # Identical clean purchase notes can be another shopper's update.
+            if getattr(getattr(error, "resp", None), "status", None) == 412:
+                raise _PurchaseVersionConflict("Concurrent Google Tasks edit.") from error
+            raise TaskWriteUncertain("The clean Google Tasks update could not be attributed.") from error
         # The response may have been lost after Google committed the write.
         # Reconcile by reading Google Tasks below without resending the request.
         write_error = error
@@ -229,7 +247,7 @@ def apply_task(api, list_id, title, action_key, *, coalesce=False, notes="") -> 
 def _clean_purchase_update(notes):
     user_notes, separator, tail = notes.rpartition("\n\n")
     final = tail if separator else notes
-    match = re.fullmatch(r"Opakovaná požiadavka \(x([2-9][0-9]*|1[0-9]+)\)", final)
+    match = _REPEAT_PATTERN.fullmatch(final)
     if match:
         prefix, count = user_notes, int(match[1])
     else:
@@ -238,19 +256,50 @@ def _clean_purchase_update(notes):
     return f"{prefix}\n\n{block}" if prefix else block
 
 
-def _apply_clean_purchase(tasks, list_id, title, remember):
+def _apply_clean_purchase(tasks, list_id, title, remember, admit, retry_later, retry_id):
     product = purchase_key(title)
-    matches = [task for task in items(tasks, tasklist=list_id, maxResults=100, showCompleted=True,
-                                      showHidden=True, showDeleted=True, showAssigned=True)
-               if not task.get("deleted") and task.get("status") == "needsAction"
-               and purchase_key(task.get("title") or "") == product]
-    if len(matches) > 1:
-        raise ValueError("Multiple open Google Tasks match this purchase.")
-    if not matches:
-        request = tasks.insert(tasklist=list_id, body={"title": title})
-        return _write_task(tasks, list_id, request, title, "", remember=remember)
+    task = None
+    task_id = retry_id
+    if task_id is None:
+        matches = [entry for entry in items(tasks, tasklist=list_id, maxResults=100, showCompleted=True,
+                                            showHidden=True, showDeleted=True, showAssigned=True)
+                   if not entry.get("deleted") and entry.get("status") == "needsAction"
+                   and purchase_key(entry.get("title") or "") == product]
+        if len(matches) > 1:
+            raise ValueError("Multiple open Google Tasks match this purchase.")
+        if not matches:
+            request = tasks.insert(tasklist=list_id, body={"title": title})
+            if not admit():
+                return None
+            return _write_task(tasks, list_id, request, title, "", remember=remember)
+        task = matches[0]
+        task_id = _task_id(task)
 
-    task = matches[0]
+    for attempt in range(3):
+        try:
+            if task is None:
+                task = _read_task(tasks, list_id, task_id)
+            if task.get("status") != "needsAction" or purchase_key(task.get("title") or "") != product:
+                raise ValueError("The original Google purchase is no longer an open matching item.")
+            notes, request = _clean_patch_request(tasks, list_id, task)
+        except Exception:
+            # After a rejected PATCH, retain the pinned task if rereading it fails.
+            if attempt:
+                retry_later(task_id)
+            raise
+        if attempt == 0 and not admit():
+            return None
+        try:
+            return _write_task(tasks, list_id, request, task["title"], notes,
+                               task_id=task_id, remember=remember)
+        except _PurchaseVersionConflict:
+            if attempt == 2:
+                retry_later(task_id)
+                raise
+            task = None
+
+
+def _clean_patch_request(tasks, list_id, task):
     existing = task.get("notes") or ""
     etag = task.get("etag")
     if (_contains_note_marker(existing) or not etag or
@@ -262,7 +311,7 @@ def _apply_clean_purchase(tasks, list_id, title, remember):
     task_id = _task_id(task)
     request = tasks.patch(tasklist=list_id, task=task_id, body={"notes": notes})
     request.headers["If-Match"] = etag
-    return _write_task(tasks, list_id, request, task["title"], notes, task_id=task_id, remember=remember)
+    return notes, request
 
 
 def settle_clean_task(state, api, list_id, action_key, mode, *, title=None, notes="", coalesce=False):
@@ -274,34 +323,69 @@ def settle_clean_task(state, api, list_id, action_key, mode, *, title=None, note
                             or not isinstance(notes, str) or len(notes) > 8192):
         raise ValueError("Invalid Google Tasks title or notes.")
     # Keep the original database and table so existing purchase receipts still work.
-    with _DELIVERY_LOCK, closing(sqlite3.connect(state / "purchase-receipts.sqlite")) as db:
+    with task_receipt_lock(state), closing(sqlite3.connect(state / "purchase-receipts.sqlite")) as db:
+        retry_id = None
         with db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS purchase_receipts (
-                action TEXT PRIMARY KEY, task TEXT, title TEXT, details TEXT, confirmed INTEGER NOT NULL
+                action TEXT PRIMARY KEY, task TEXT, title TEXT, details TEXT, confirmed INTEGER NOT NULL,
+                acknowledged INTEGER NOT NULL DEFAULT 0
             )""")
-            row = db.execute("SELECT task,title,details,confirmed FROM purchase_receipts WHERE action=?",
+            if not any(column[1] == "acknowledged" for column in db.execute("PRAGMA table_info(purchase_receipts)")):
+                db.execute("ALTER TABLE purchase_receipts ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0")
+            db.execute("""CREATE TABLE IF NOT EXISTS purchase_patch_retries (
+                action TEXT PRIMARY KEY, list_id TEXT NOT NULL, product TEXT NOT NULL, task TEXT NOT NULL
+            )""")
+            row = db.execute("SELECT task,title,details,confirmed,acknowledged FROM purchase_receipts WHERE action=?",
                              (action,)).fetchone()
-            if row is None and mode == "write":
-                db.execute("INSERT INTO purchase_receipts (action,confirmed) VALUES (?,0)", (action,))
+            if row is not None and not row[3] and row[0] is None and mode == "write" and coalesce:
+                retry = db.execute("""SELECT task FROM purchase_patch_retries
+                                      WHERE action=? AND list_id=? AND product=?""",
+                                   (action, list_id, purchase_key(title))).fetchone()
+                if retry:
+                    retry_id, = retry
+
+        def admit():
+            # Read-only scans and validation may restart. Only one caller can consume
+            # this grant, immediately before executing the provider request.
+            with db:
+                if retry_id is None:
+                    return db.execute("INSERT OR IGNORE INTO purchase_receipts (action,confirmed) VALUES (?,0)",
+                                      (action,)).rowcount == 1
+                return db.execute("""DELETE FROM purchase_patch_retries
+                                     WHERE action=? AND list_id=? AND product=? AND task=?""",
+                                  (action, list_id, purchase_key(title), retry_id)).rowcount == 1
+
+        def retry_later(task_id):
+            with db:
+                db.execute("INSERT INTO purchase_patch_retries VALUES(?,?,?,?)",
+                           (action, list_id, purchase_key(title), task_id))
 
         def remember(task_id, expected_title, details):
             with db:
-                db.execute("UPDATE purchase_receipts SET task=?,title=?,details=? WHERE action=?",
+                db.execute("UPDATE purchase_receipts SET task=?,title=?,details=?,acknowledged=1 WHERE action=?",
                            (task_id, expected_title, details, action))
 
-        if row is None:
+        if row is None or retry_id is not None:
             if mode == "reconcile":
                 # Earlier Bridges wrote a marker. Use it only to read an existing delivery.
                 tasks = api.tasks()
                 task_id, _ = _scan_tasks(tasks, list_id, action)
                 return _task_id(_read_action(tasks, list_id, task_id, action)) if task_id else None
-            saved = (_apply_clean_purchase(api.tasks(), list_id, title, remember) if coalesce
-                     else insert_plain_task(api, list_id, title, notes, remember=remember))
+            if coalesce:
+                saved = _apply_clean_purchase(api.tasks(), list_id, title, remember, admit, retry_later, retry_id)
+            else:
+                saved = insert_plain_task(api, list_id, title, notes, remember=remember, admit=admit)
+            if saved is None:
+                return None
             task_id = _task_id(saved)
         else:
-            task_id, expected_title, details, confirmed = row
+            task_id, expected_title, details, confirmed, acknowledged = row
             if confirmed or task_id is None:
                 return task_id
+            if not acknowledged and _REPEAT_PATTERN.fullmatch((details or "").rpartition("\n\n")[2]):
+                # Older Bridges retained expected repeat notes even after a rejected PATCH.
+                return None
             stored = _read_task(api.tasks(), list_id, task_id)
             if stored.get("title") != expected_title or (stored.get("notes") or "") != details:
                 return None
@@ -314,13 +398,15 @@ def settle_clean_purchase(state, api, list_id, title, action_key, mode):
     return bool(settle_clean_task(state, api, list_id, action_key, mode, title=title, coalesce=True))
 
 
-def insert_plain_task(api, list_id, title, notes, *, remember=None):
+def insert_plain_task(api, list_id, title, notes, *, remember=None, admit=None):
     """Write a clean task for a caller that owns its durable delivery receipt."""
     body = {"title": title}
     if notes:
         body["notes"] = notes
     tasks = api.tasks()
     request = tasks.insert(tasklist=list_id, body=body)
+    if admit is not None and not admit():
+        return None
     return _write_task(tasks, list_id, request, title, notes, remember=remember)
 
 

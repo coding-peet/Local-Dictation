@@ -1,6 +1,9 @@
 #include "../../config.h"
 #if PALA_RECORDER_FIRST
 #include "recorder_store.h"
+#if PALA_STAGE3
+#include "archive_month_job.h"
+#endif
 #include "stage2_bench.h"
 #include "../../globals.h"
 #include "../../types.h"
@@ -22,6 +25,9 @@ constexpr size_t maxActive = 4096;
 DIR* cursor = nullptr;
 bool loaded = false;
 std::vector<int> obsolete;
+// Unreadable jobs stay on the card. They can be retried on a later scan and
+// must remain part of an explicitly confirmed archive-month deletion.
+std::vector<int> retainedJobs;
 #if PALA_STAGE3
 std::atomic<bool> processingActive{false};
 std::atomic<int> awaitingFiling{0};
@@ -95,43 +101,64 @@ bool retireNoSpeech(int note, bool boot) {
 }
 #endif
 
+bool reservationMatches(int note, const note_catalog::Reservation& intent) {
+  return intent.id == note &&
+         monthly_recordings::makeId(monthly_recordings::sequence(note), intent.utc) == note;
+}
+
+bool readReceipt(const std::string& path, note_transcript::Stored state, std::string& digest) {
+  auto* file = std::fopen(recorder_work::storedPath(path, state).c_str(), "rb");
+  if (!file) return false;
+  char bytes[65];
+  const size_t count = std::fread(bytes, 1, sizeof(bytes), file);
+  const bool valid = std::feof(file) && !std::ferror(file) && recorder_work::validDigest({bytes, count});
+  if (std::fclose(file) != 0 || !valid) return false;
+  digest.assign(bytes, count);
+  return true;
+}
+
 bool loadJob(int note, bool boot) {
   note_catalog::Reservation intent;
   const auto source = note_catalog::readReservation(workPath(note, ".job").c_str(), intent);
-  if (source != note_catalog::ReservationState::Valid || intent.id != note ||
-      monthly_recordings::makeId(monthly_recordings::sequence(note), intent.utc) != note) return false;
+  if (source != note_catalog::ReservationState::Valid || !reservationMatches(note, intent)) return false;
   const auto receipt = note_transcript::inspect(receiptPath(note).c_str());
   if (receipt == note_transcript::Stored::Error) return false;
   if (note_transcript::committed(receipt)) {
-    // Require the receipt bytes to be well formed before dropping work.
-    FILE* file = std::fopen(recorder_work::storedPath(receiptPath(note), receipt).c_str(), "rb");
-    if (!file) return false;
-    char digest[65];
-    const auto bytes = std::fread(digest, 1, sizeof(digest), file);
-    const bool valid = std::feof(file) && !std::ferror(file) &&
-                       recorder_work::validDigest({digest, bytes});
-    if (std::fclose(file) != 0 || !valid) return false;
+    std::string digest;
+    if (!readReceipt(receiptPath(note), receipt, digest)) return false;
     if (boot) obsolete.push_back(note);
     return true;
   }
   const auto wav = archivePath(note, "wav");
+  if (!recording_parts::recoverTranscript(wav, archivePath(note, "txt"))) return false;
+  const auto transcript = storedNoteTranscript(note);
+  if (transcript == note_transcript::Stored::Error) return false;
+  const bool hasText = note_transcript::committed(transcript);
   const auto audio = capture_wav::recover(wav);
-  if (audio == capture_wav::State::Missing || audio == capture_wav::State::Empty) {
-    // A reservation may be durable before the WAV has any useful samples.
-    // Retain all existing bytes, even an empty or torn file.
+  if (audio == capture_wav::State::Ready) {
+    if (!recording_parts::recover(wav, esp_rom_crc32_le) && !hasText) return false;
+  } else if (!hasText) {
+    if (audio != capture_wav::State::Missing && audio != capture_wav::State::Empty) return false;
+    // A bare reservation may predate the first PCM sample. A plan, claim
+    // or transcript artifact belongs to a later stage and must survive.
+    for (const char* suffix : {".plan", ".claim", ".processing", ".queue"})
+      if (note_transcript::inspect(workPath(note, suffix).c_str()) != note_transcript::Stored::Missing) return false;
+    struct stat journal{};
+    if (::stat((wav + ".parts").c_str(), &journal) == 0) {
+      // Only an empty regular journal can predate the first PCM sample.
+      if ((journal.st_mode & S_IFMT) != S_IFREG || journal.st_size != 0) return false;
+    } else if (errno != ENOENT) return false;
+    if (recording_parts::exists(recording_parts::path(wav, 1)) != 0 ||
+        recording_parts::exists(wav + ".transcript") != 0 ||
+        recording_parts::exists(wav + ".transcript.pending") != 0) return false;
     if (boot) obsolete.push_back(note);
     return boot;
   }
-  if (audio != capture_wav::State::Ready || !recording_parts::recover(wav,esp_rom_crc32_le)) return false;
-  if (!recording_parts::recoverTranscript(wav,archivePath(note,"txt"))) return false;
-  const auto transcript = storedNoteTranscript(note);
-  if (transcript == note_transcript::Stored::Error) return false;
   const String meta = String("/sdcard") + noteMetaPath(note);
   if (!capture_wav::restoreTimestamp(meta.c_str(), intent.utc,
       [&](const char* utc) { return writeNoteMeta(note, "Inbox", utc); })) return false;
 
   const auto at = findWork(note);
-  const bool hasText = note_transcript::committed(transcript);
 #if PALA_STAGE3
   const bool blocked = !hasText && noteQueueState(note) == "blocked";
   if (!hasText && (recorder_work::archivedNoSpeech(noSpeechPath(note)) ||
@@ -171,6 +198,7 @@ void startRecorderWork() {
   if (cursor) { closedir(cursor); cursor = nullptr; }
   loaded = false;
   obsolete.clear();
+  retainedJobs.clear();
   noteIndex.clear();
 #if PALA_STAGE3
   conflictingSilenceLogs.clear();
@@ -179,6 +207,10 @@ void startRecorderWork() {
 }
 
 bool recorderWorkReady() { return loaded; }
+
+void retryRetainedRecorderWork() {
+  if (loaded && !retainedJobs.empty()) startRecorderWork();
+}
 
 bool scanRecorderWorkSlice() {
   if (loaded) return true;
@@ -196,7 +228,12 @@ bool scanRecorderWorkSlice() {
       cursor = nullptr;
       if (!complete || !closed) { startRecorderWork(); return false; }
       // Wait until after the directory scan to delete from FAT.
-      for (int note : obsolete) if (!cleanup(note)) { startRecorderWork(); return false; }
+      for (int note : obsolete) {
+        if (!cleanup(note)) {
+          retainedJobs.push_back(note);
+          Serial.printf("[Storage] cleanup deferred for job %d\n", note);
+        }
+      }
       obsolete.clear();
       loaded = true;
 #if PALA_STAGE3
@@ -205,9 +242,11 @@ bool scanRecorderWorkSlice() {
       return true;
     }
     const int note = jobNumber(entry->d_name);
-    if (note < 0 || (note > 0 && !loadJob(note, true))) {
-      startRecorderWork();
-      return false;
+    if (note < 0) {
+      Serial.printf("[Storage] unrecognized job filename: %s\n", entry->d_name);
+    } else if (note > 0 && !loadJob(note, true)) {
+      retainedJobs.push_back(note);
+      Serial.printf("[Storage] retained unreadable job %d\n", note);
     }
   }
   return false;
@@ -225,6 +264,7 @@ bool reserveRecorderWork(int note, const String& utc) {
 
 bool registerRecorderWork(int note) {
   if (!loaded || !loadJob(note, false)) return false;
+  retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
 #if PALA_STAGE3
   refreshProcessingStatus();
 #endif
@@ -239,9 +279,12 @@ bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueu
     if (!visit({row.num, row.hasText ? SyncQueueKind::Organization : SyncQueueKind::Audio})) return true;
   }
 #if PALA_STAGE3
-  if (includeArchived)
+  if (includeArchived) {
     for (int note : conflictingSilenceLogs)
-      if (!visit({note, SyncQueueKind::None})) break;
+      if (!visit({note, SyncQueueKind::None})) return true;
+    for (int note : retainedJobs)
+      if (!visit({note, SyncQueueKind::None})) return true;
+  }
 #endif
   return true;
 }
@@ -292,8 +335,24 @@ bool recorderHasUnsubmittedAudio() {
 bool recorderProcessingPending() { return processingActive.load(std::memory_order_relaxed); }
 int recorderAwaitingFilingCount() { return awaitingFiling.load(std::memory_order_relaxed); }
 
+bool recorderArchiveMonthReadable(archive_month::Month month) {
+  if (!loaded) return false;
+  for (int note : retainedJobs) {
+    if (pendingPriorityRecording()) return false;
+    if (!archive_month::belongsToMonth(month, note)) continue;
+    // A verified terminal receipt permits deletion after interrupted cleanup.
+    // Other unreadable work has unknown pending counts and needs recovery first.
+    const auto path = receiptPath(note);
+    const auto state = note_transcript::inspect(path.c_str());
+    std::string digest;
+    if (!note_transcript::committed(state) || !readReceipt(path, state, digest)) return false;
+  }
+  return true;
+}
+
 bool discardRecorderArchiveWork(int note) {
   if (!monthly_recordings::sequence(note) || !cleanup(note)) return false;
+  retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
   const auto conflict = std::find(conflictingSilenceLogs.begin(), conflictingSilenceLogs.end(), note);
   if (conflict != conflictingSilenceLogs.end()) conflictingSilenceLogs.erase(conflict);
   const auto at = findWork(note);
@@ -324,33 +383,74 @@ bool recorderDeliveryPlan(int note, const String& proposed, String& selected) {
   return true;
 }
 
-recorder_work::Claim claimRecorderDelivery(int note, const String& digest) {
+recorder_work::Claim claimRecorderDelivery(int note, const String& digest, const String& attemptOwner) {
   if (!loaded || !noteHasCommittedTranscript(note)) return recorder_work::Claim::Error;
   const auto at = findWork(note);
   if (at == noteIndex.end() || at->num != note || !at->hasText) return recorder_work::Claim::Error;
-  return recorder_work::claim(workPath(note, ".claim"), {digest.c_str(), digest.length()});
+  if (note_transcript::inspect(receiptPath(note).c_str()) != note_transcript::Stored::Missing)
+    return recorder_work::Claim::Error;
+  return recorder_work::claim(workPath(note, ".claim"), {digest.c_str(), digest.length()},
+                              {attemptOwner.c_str(), attemptOwner.length()});
+}
+
+String recorderDeliveryStatus(int note, const String& attemptOwner) {
+  const std::string_view candidate(attemptOwner.c_str(), attemptOwner.length());
+  if (!monthly_recordings::sequence(note) || (!candidate.empty() && !recorder_work::validOwner(candidate)))
+    return "ERROR NOTE";
+  if (!loaded) return "ERROR SAVE";
+  const auto path = receiptPath(note);
+  const auto receipt = note_transcript::inspect(path.c_str());
+  if (receipt == note_transcript::Stored::Error) return "ERROR SAVE";
+  std::string digest;
+  if (note_transcript::committed(receipt)) {
+    if (!readReceipt(path, receipt, digest)) return "ERROR SAVE";
+    return String("STATUS DELIVERED ") + digest.c_str();
+  }
+
+  note_catalog::Reservation intent;
+  const auto job = note_catalog::readReservation(workPath(note, ".job").c_str(), intent);
+  if (job == note_catalog::ReservationState::Missing) return "ERROR NOTE";
+  if (job != note_catalog::ReservationState::Valid || !reservationMatches(note, intent)) return "ERROR SAVE";
+  const auto claim = workPath(note, ".claim");
+  const auto state = note_transcript::inspect(claim.c_str());
+  if (state == note_transcript::Stored::Missing) return "STATUS UNCLAIMED";
+  if (!note_transcript::committed(state) || !recorder_work::readClaim(claim, digest)) return "ERROR SAVE";
+  const char* ownership = "";
+  if (!candidate.empty()) {
+    if (digest.size() == 64) ownership = " LEGACY";
+    else ownership = std::string_view(digest).substr(65) == candidate ? " LOCAL" : " PEER";
+  }
+  digest.resize(64);
+  return String("STATUS PENDING ") + digest.c_str() + ownership;
 }
 
 bool finishRecorderDelivery(int note, const String& digest) {
   if (!loaded || !monthly_recordings::sequence(note) || !noteHasCommittedTranscript(note)) return false;
 #if PALA_STAGE2_BENCH
   const auto claim = workPath(note, ".claim");
-  const auto stored = note_transcript::inspect(claim.c_str());
   if (note_transcript::inspect(receiptPath(note).c_str()) == note_transcript::Stored::Missing &&
-      note_transcript::committed(stored) && recorder_work::validDigest(digest.c_str()) &&
-      note_transcript::sameBytes(recorder_work::storedPath(claim, stored).c_str(), digest.c_str())) {
+      recorder_work::matchesClaim(claim, digest.c_str())) {
     if (stage2::loseReceipt(note)) return false;
     stage2::cutWindow(stage2::Point::Receipt, note);
   }
 #endif
   if (!recorder_work::complete(workPath(note, ".claim"), receiptPath(note), {digest.c_str(), digest.length()}))
     return false;
-  if (!cleanup(note)) return false;
+  // The committed receipt is authoritative even when a later unlink fails.
+  // Stop offering this row before attempting cleanup; boot or manual recovery
+  // will retry any remaining sidecars without issuing another write grant.
   const auto at = findWork(note);
   if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
 #if PALA_STAGE3
   refreshProcessingStatus();
 #endif
+  if (!cleanup(note)) {
+    if (std::find(retainedJobs.begin(), retainedJobs.end(), note) == retainedJobs.end())
+      retainedJobs.push_back(note);
+    Serial.printf("[Storage] delivered job %d awaits cleanup\n", note);
+  } else {
+    retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
+  }
   return true;
 }
 

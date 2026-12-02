@@ -7,12 +7,37 @@ import java.util.*;
 import org.json.*;
 
 public final class Arrival extends BroadcastReceiver {
+    private static PendingIntent target(Context c, Intent intent, int flags) {
+        return PendingIntent.getBroadcast(c, 11, intent,
+            flags | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+    }
+
+    static void applyPairChange(Context c, Store.ArrivalChange change) throws JSONException {
+        if (change == Store.ArrivalChange.KEEP) return;
+        c.getSystemService(NotificationManager.class).cancel(12);
+        PendingIntent old = target(c, new Intent(c, Arrival.class), PendingIntent.FLAG_NO_CREATE);
+        if (old != null) {
+            try { c.getSystemService(LocationManager.class).removeProximityAlert(old); }
+            catch (SecurityException revokedLocationPermission) { /* Cancellation still invalidates delivery. */ }
+            finally { old.cancel(); }
+        }
+        if (change == Store.ArrivalChange.RELOCATE) {
+            try { register(c); }
+            catch (SecurityException revokedLocationPermission) { /* The enable button remains available. */ }
+        }
+    }
+
+    static boolean acceptsArrival(boolean enabled, String registered, String delivered) {
+        return enabled && Objects.equals(registered, delivered);
+    }
+
     static void register(Context c) throws JSONException, SecurityException {
         JSONObject cfg = Store.config(c);
-        PendingIntent target = PendingIntent.getBroadcast(c, 11, new Intent(c, Arrival.class),
-            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
-        c.getSystemService(LocationManager.class).addProximityAlert(cfg.getDouble("lat"), cfg.getDouble("lon"), 150f, -1, target);
-        Store.prefs(c).edit().putBoolean("arrival", true).apply();
+        String registration = UUID.randomUUID().toString();
+        Intent intent = new Intent(c, Arrival.class).putExtra("arrivalId", registration);
+        PendingIntent alert = target(c, intent, PendingIntent.FLAG_UPDATE_CURRENT);
+        c.getSystemService(LocationManager.class).addProximityAlert(cfg.getDouble("lat"), cfg.getDouble("lon"), 150f, -1, alert);
+        Store.prefs(c).edit().putBoolean("arrival", true).putString("arrivalId", registration).apply();
     }
 
     public void onReceive(Context c, Intent intent) {
@@ -22,7 +47,9 @@ public final class Arrival extends BroadcastReceiver {
             }
             return;
         }
-        if (!intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)) return;
+        SharedPreferences prefs = Store.prefs(c);
+        if (!acceptsArrival(prefs.getBoolean("arrival", false), prefs.getString("arrivalId", null),
+                intent.getStringExtra("arrivalId")) || !intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)) return;
         String items = String.join(", ", Store.list(c).keySet());
         if (items.isEmpty()) return;
         NotificationManager manager = c.getSystemService(NotificationManager.class);

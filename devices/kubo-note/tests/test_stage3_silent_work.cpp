@@ -1,6 +1,7 @@
 #define PALA_STAGE3 1
 #define NOTES_DIR "/notes"
 
+#include "archive_month_job.h"
 #include "catalog_storage.h"
 #include "monthly_recordings.h"
 #include "recorder_work.h"
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -21,11 +23,39 @@ constexpr size_t maxActive = 4096;
 bool loaded = true;
 std::vector<NoteEntry> noteIndex;
 std::vector<int> obsolete;
+std::vector<int> retainedJobs;
 enum class SyncQueueKind { None, Audio, Organization };
 struct SyncQueueEntry { int note; SyncQueueKind kind; };
 void refreshProcessingStatus();
 extern std::vector<int> conflictingSilenceLogs;
-void startRecorderWork() { loaded = false; noteIndex.clear(); obsolete.clear(); conflictingSilenceLogs.clear(); refreshProcessingStatus(); }
+void startRecorderWork();
+recorder_work::Claim claimRecorderDelivery(int, const String&, const String& = String());
+String recorderDeliveryStatus(int, const String& = String());
+struct DirectoryEntry { char d_name[256]{}; };
+struct WorkDirectory {
+  std::vector<std::string> names;
+  size_t position = 0;
+  DirectoryEntry entry;
+};
+WorkDirectory* cursor = nullptr;
+int makeWorkDirectory(const char* path) {
+  fs::create_directories(path);
+  return 0;
+}
+WorkDirectory* opendir(const char* path) {
+  auto* dir = new WorkDirectory;
+  for (const auto& entry : fs::directory_iterator(path)) dir->names.push_back(entry.path().filename().string());
+  std::sort(dir->names.begin(), dir->names.end());
+  return dir;
+}
+const DirectoryEntry* readdir(WorkDirectory* dir) {
+  if (dir->position == dir->names.size()) return nullptr;
+  std::snprintf(dir->entry.d_name, sizeof(dir->entry.d_name), "%s", dir->names[dir->position++].c_str());
+  return &dir->entry;
+}
+int closedir(WorkDirectory* dir) { delete dir; return 0; }
+bool pendingPriorityRecording() { return false; }
+struct TestSerial { void printf(const char*, ...) {} } Serial;
 std::string workPath(int note, const char* suffix);
 std::string archivePath(int note, const char* ext);
 bool recorderArchivedNoSpeech(int note);
@@ -160,6 +190,107 @@ void run() {
   assert(!clearRecorderProcessing(failure) && !loaded);
   assert(fs::exists(workPath(failure,".job")) && fs::exists(workPath(failure,".queue")));
 }
+void testInterruptedCleanupAndBootRecovery() {
+  fs::create_directories(directory);
+  fs::create_directories("./sdcard/notes");
+  monthly_recordings::firstNewSequence = 3;
+  const int delivered = monthly_recordings::makeId(109, capture);
+  const int pending = monthly_recordings::makeId(110, capture);
+  const int corrupt = monthly_recordings::makeId(111, capture);
+  const String digest(64, 'a');
+  loaded = true;
+  for (int id : {delivered, pending}) {
+    captureJob(id, "");
+    assert(note_transcript::storeOnce(archivePath(id, "txt").c_str(), "Test transcript"));
+    assert(registerRecorderWork(id));
+    assert(claimRecorderDelivery(id, digest) == recorder_work::Claim::Granted);
+    std::ofstream(workPath(id, ".plan")) << "V2";
+  }
+
+  // Read-only diagnosis must distinguish the active claim from an intact receipt
+  // even when cleanup has already removed the job. Damaged evidence fails closed.
+  assert(recorderDeliveryStatus(pending) == "STATUS PENDING " + digest);
+  const String candidate(32, 'f');
+  assert(recorderDeliveryStatus(pending, candidate) == "STATUS PENDING " + digest + " LEGACY");
+  assert(recorderDeliveryStatus(pending, "bad") == "ERROR NOTE");
+  const int probe = monthly_recordings::makeId(113, capture);
+  assert(recorderDeliveryStatus(probe) == "ERROR NOTE");
+  captureJob(probe, "");
+  assert(recorderDeliveryStatus(probe) == "STATUS UNCLAIMED");
+  assert(!fs::exists(workPath(probe, ".claim")) && !fs::exists(receiptPath(probe)));
+  fs::rename(workPath(pending, ".claim"), workPath(pending, ".claim.bak"));
+  assert(recorderDeliveryStatus(pending) == "STATUS PENDING " + digest);
+  std::ofstream(workPath(probe, ".claim")) << digest << '.' << std::string(32, 'f');
+  assert(recorderDeliveryStatus(probe) == "STATUS PENDING " + digest);
+  assert(recorderDeliveryStatus(probe, candidate) == "STATUS PENDING " + digest + " LOCAL");
+  assert(recorderDeliveryStatus(probe, String(32, '0')) == "STATUS PENDING " + digest + " PEER");
+  std::ofstream(workPath(probe, ".claim")) << digest << ".bad";
+  assert(recorderDeliveryStatus(probe) == "ERROR SAVE");
+  std::ofstream(receiptPath(probe)) << "bad";
+  assert(recorderDeliveryStatus(probe) == "ERROR SAVE");
+  assert(fs::remove(workPath(probe, ".job")));
+  assert(fs::remove(receiptPath(probe)));
+  assert(recorderDeliveryStatus(probe) == "ERROR NOTE");
+  std::ofstream(workPath(probe, ".job")) << "bad";
+  assert(recorderDeliveryStatus(probe) == "ERROR SAVE");
+  assert(fs::remove(workPath(probe, ".job")));
+  assert(fs::remove(workPath(probe, ".claim")));
+
+  // Force cleanup to fail after removing the first sidecars.
+  const auto blocker = workPath(delivered, ".plan.tmp");
+  fs::create_directory(blocker);
+  std::ofstream(blocker + "/busy") << "busy";
+  finishRecorderDelivery(delivered, digest);
+  assert(note_transcript::sameBytes(receiptPath(delivered).c_str(), digest));
+  assert(claimRecorderDelivery(delivered, digest) != recorder_work::Claim::Granted);
+  assert(claimRecorderDelivery(delivered, String(64, 'b')) != recorder_work::Claim::Granted);
+
+  const archive_month::Month currentMonth{202611, false};
+  const archive_month::Month otherMonth{202610, false};
+  const archive_month::Month legacyMonth{202611, true};
+  assert(recorderArchiveMonthReadable(currentMonth));
+  assert(fs::remove(archivePath(pending, "wav")));
+  std::ofstream(workPath(corrupt, ".job")) << "bad";
+  std::ofstream(workPath(corrupt, ".claim")) << digest;
+  std::ofstream(archivePath(corrupt, "txt")) << "Undelivered transcript";
+  const int segmented = monthly_recordings::makeId(114, capture);
+  captureJob(segmented, "");
+  const auto missingWav = archivePath(segmented, "wav");
+  assert(recording_parts::append(missingWav, 0, {2, 0}) && recording_parts::seal(missingWav, 1, false));
+  assert(fs::remove(missingWav));
+  const int initial = monthly_recordings::makeId(115, capture);
+  captureJob(initial, "");
+  assert(recording_parts::startJournal(archivePath(initial, "wav")));
+  assert(fs::remove(archivePath(initial, "wav")));
+  startRecorderWork();
+  for (int n = 0; n < 40 && !loaded; ++n) scanRecorderWorkSlice();
+  assert(loaded && noteIndex.size() == 1 && noteIndex.front().num == pending && noteIndex.front().hasText);
+  assert(fs::exists(workPath(pending, ".plan")) && fs::exists(workPath(corrupt, ".job")));
+  assert(!recorderArchiveMonthReadable(currentMonth));
+  assert(recorderArchiveMonthReadable(otherMonth) && recorderArchiveMonthReadable(legacyMonth));
+  assert(fs::exists(workPath(segmented, ".job")) && !fs::exists(workPath(initial, ".job")));
+  assert(fs::file_size(missingWav + ".parts") == 32);
+  assert(note_transcript::sameBytes(workPath(corrupt, ".claim").c_str(), digest));
+  assert(claimRecorderDelivery(pending, digest) == recorder_work::Claim::Reconcile);
+  const int noAudioOrText = monthly_recordings::makeId(112, capture);
+  captureJob(noAudioOrText, "");
+  assert(fs::remove(archivePath(noAudioOrText, "wav")));
+  assert(note_transcript::storeOnce(workPath(noAudioOrText, ".claim").c_str(), digest));
+  retryRetainedRecorderWork();
+  assert(!loaded);
+  for (int n = 0; n < 40 && !loaded; ++n) scanRecorderWorkSlice();
+  assert(loaded && fs::exists(workPath(noAudioOrText, ".job")));
+  assert(note_transcript::sameBytes(workPath(noAudioOrText, ".claim").c_str(), digest));
+  assert(fs::remove(workPath(corrupt, ".job")));
+  fs::remove(blocker + "/busy");
+  fs::remove(blocker);
+  assert(finishRecorderDelivery(delivered, digest));
+  assert(!fs::exists(workPath(delivered, ".job")));
+  fs::rename(receiptPath(delivered), receiptPath(delivered) + ".bak");
+  assert(recorderDeliveryStatus(delivered) == "STATUS DELIVERED " + digest);
+  assert(recorderDeliveryStatus(delivered, candidate) == "STATUS DELIVERED " + digest);
+  assert(!fs::exists(receiptPath(delivered)));
+}
 int main() {
   const auto original = fs::current_path();
   const auto root = original / ("silent-work-" + std::to_string(
@@ -167,6 +298,10 @@ int main() {
   assert(fs::create_directory(root));
   fs::current_path(root);
   run();
+  fs::create_directory("interrupted");
+  fs::current_path("interrupted");
+  startRecorderWork();
+  testInterruptedCleanupAndBootRecovery();
   fs::current_path(original);
   fs::remove_all(root);
   std::cout << "Stage 3 silence archive, capacity and restart cases passed.\n";

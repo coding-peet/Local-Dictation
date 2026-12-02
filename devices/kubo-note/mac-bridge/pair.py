@@ -70,7 +70,19 @@ def pair(state, header, args):
         set(data.get("discovery_networks", [])) | explicit_networks | {approval}
     )
     tokens = data.setdefault("device_tokens", {})
-    token = tokens.setdefault(device_id, secrets.token_urlsafe(32))
+    pending = data.get("installer_pending", {})
+    if not isinstance(pending, dict):
+        raise ValueError("Invalid installer pairing state.")
+    prepared = pending.get(device_id, {})
+    if device_id not in tokens and getattr(args, "prepare_target", None):
+        token = prepared.get("token") or secrets.token_urlsafe(32)
+        pending[device_id] = {"target": args.prepare_target, "token": token}
+        data["installer_pending"] = pending
+    else:
+        token = tokens.setdefault(device_id, getattr(args, "paired_token", None) or
+                                  prepared.get("token") or secrets.token_urlsafe(32))
+        if device_id in pending:
+            del pending[device_id]
     if os.name == "nt":
         data.pop("model", None)
         data["transcription_model"] = str(args.model)
@@ -101,6 +113,24 @@ def pair(state, header, args):
 static const char PALA_BRIDGE_CERT[] = R"PEM({discovery_cert})PEM";
 ''')
     print("Párovanie pripravené. Zostav a nahraj firmvér Pala Note 2.0.")
+    return token
+
+
+def activate_installer_pair(state, device_id, target, expected_token):
+    from note_web import atomic_write, read_object
+
+    path = state / "config.json"
+    data = read_object(path)
+    pending = data.get("installer_pending", {})
+    prepared = pending.get(device_id)
+    if not prepared or prepared.get("target") != target or prepared.get("token") != expected_token:
+        raise ValueError("The prepared firmware pairing changed.")
+    tokens = data.setdefault("device_tokens", {})
+    if tokens.get(device_id, prepared["token"]) != prepared["token"]:
+        raise ValueError("The active device credential changed during the build.")
+    tokens[device_id] = prepared["token"]
+    del pending[device_id]
+    atomic_write(path, data)
 
 
 if __name__ == "__main__":

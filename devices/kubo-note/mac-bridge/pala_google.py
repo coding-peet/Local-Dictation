@@ -196,6 +196,17 @@ def general_fallback_kinds(config):
     return frozenset(("work", "tasks", "sorting")) - routes.keys()
 
 
+def confirmed_phone_shopping(state):
+    path = Path(state) / "google-delivery.sqlite"
+    if not path.is_file():
+        return []
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phone_shopping'").fetchone():
+            return []
+        return [{"id": key, "title": title} for key, title in
+                db.execute("SELECT id,title FROM phone_shopping ORDER BY rowid")]
+
+
 class DeliveryQueue:
     def __init__(self, directory):
         self.path = Path(directory) / "google-delivery.sqlite"
@@ -229,6 +240,9 @@ class DeliveryQueue:
             db.execute("""CREATE TABLE IF NOT EXISTS recorder_deliveries (
                 device TEXT NOT NULL, note INTEGER NOT NULL, confirmed_at REAL NOT NULL,
                 PRIMARY KEY (device, note)
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS phone_shopping (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL
             )""")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcript_receipts'").fetchone():
                 db.execute("""CREATE TABLE transcript_receipts (
@@ -352,10 +366,11 @@ class DeliveryQueue:
                 FROM transcript_receipts r JOIN note_transcripts n ON n.id=r.recording
                 WHERE n.device=? ORDER BY r.rowid""", (device.casefold(),)).fetchall()
 
-    def record_recorder_delivery(self, device, note):
+    def record_recorder_delivery(self, device, note, *, shopping=()):
         with self.database() as db:
             db.execute("INSERT OR IGNORE INTO recorder_deliveries VALUES(?,?,?)",
                        (device.casefold(), note, time.time()))
+            db.executemany("INSERT OR IGNORE INTO phone_shopping(id,title) VALUES(?,?)", shopping)
 
     def home_counts(self, device, bindings, *, now=None, with_last=False):
         # The firmware clock uses the Central European time and DST rules.

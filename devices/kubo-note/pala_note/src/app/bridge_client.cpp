@@ -61,7 +61,7 @@ IPAddress lookupPairedBridge(const String& host) {
   return mdnsStarted ? MDNS.queryHost(host.substring(0, host.length() - 6).c_str(), 1500) : IPAddress();
 }
 
-WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, bool allowIntake) {
+WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, bool allowIntake, int deliveryNote) {
   if (!configured(peer)) return WifiBacklog::Unavailable;
   ProviderClient client(peer);
   client.setHandshakeTimeout(2);
@@ -74,6 +74,10 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, boo
   else {
     http.addHeader("X-Pala-Receipts", "1");
     if (allowIntake) http.addHeader("X-Pala-Intake", "1");
+    if (deliveryNote > 0) {
+      http.addHeader("X-Pala-Delivery", "1");
+      http.addHeader("X-Pala-Note", String(deliveryNote));
+    }
   }
   const int status = http.GET();
 #if PALA_WIFI_TRIAL
@@ -92,6 +96,7 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, boo
           ? WifiBacklog::Ready : classifyWifiReadiness(status, ready.is<bool>(), ready.as<bool>());
       receipt = document["receipt"] | 0;
       transcribeOnly = readiness != WifiBacklog::Unavailable && document["processing"] == "transcribe";
+      if (deliveryNote > 0 && transcribeOnly) readiness = WifiBacklog::Unavailable;
     }
   }
   http.end();
@@ -110,7 +115,7 @@ void remember(const String& id, WifiBacklog status) {
 }
 }
 
-WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake) {
+WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake, int deliveryNote) {
   if (WiFi.status() != WL_CONNECTED) return WifiBacklog::Unavailable;
   const String previous = noteLastBridge();
   const int count = notePeerCount();
@@ -123,7 +128,7 @@ WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake) {
   }
   bool transcribeOnly[kNoteMaxPeers] = {};
   const auto selected = selectWifiBacklog(count, previousIndex,
-      [&](int index) { return probe(notePeerAt(index), transcribeOnly[index], homeOnly, allowIntake); });
+      [&](int index) { return probe(notePeerAt(index), transcribeOnly[index], homeOnly, allowIntake, deliveryNote); });
   selectedTranscribeOnly = selected.index >= 0 && transcribeOnly[selected.index];
   const String id = selected.index >= 0 ? notePeerAt(selected.index).id : String();
   remember(id, selected.status);

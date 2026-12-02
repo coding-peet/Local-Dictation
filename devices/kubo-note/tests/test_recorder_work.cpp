@@ -66,6 +66,17 @@ int main() {
   { std::ofstream broken(plan + ".bak"); broken << "V2.!"; }
   assert(!recorder_work::plan(plan, claim, "", chosen));
 
+  const auto owned = (pending / "223.claim").string();
+  const std::string firstOwner(32, '1'), otherOwner(32, '2');
+  assert(recorder_work::claim(owned, a, firstOwner) == Claim::Granted);
+  assert(recorder_work::claim(owned, a, otherOwner) == Claim::Reconcile);
+  assert(recorder_work::claim(owned, a) == Claim::Reconcile);
+  assert(recorder_work::claim(owned, a, firstOwner) == Claim::Granted);
+  assert(recorder_work::claim(owned, b, firstOwner) == Claim::Conflict);
+  assert(recorder_work::complete(owned, (archive / "223.delivery").string(), a));
+  const auto legacy = (pending / "224.claim").string();
+  assert(recorder_work::claim(legacy, a) == Claim::Granted);
+  assert(recorder_work::claim(legacy, a, firstOwner) == Claim::Reconcile);
   const auto blocked = pending / "222.claim";
   assert(fs::create_directory(blocked));
   assert(recorder_work::claim(blocked.string(), a) == Claim::Error);

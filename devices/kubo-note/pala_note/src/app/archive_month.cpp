@@ -69,7 +69,7 @@ bool storageBusy() {
 }
 
 bool scanMonth(Month month, const Visitor& visit) {
-  if (!mounted || storageBusy() || !recorderWorkReady()) return false;
+  if (!mounted || storageBusy() || !recorderArchiveMonthReadable(month)) return false;
   const auto directory = monthPath(month);
   DIR* handle = opendir(directory.c_str());
   if (!handle) return false;

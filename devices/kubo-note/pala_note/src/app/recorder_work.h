@@ -47,15 +47,50 @@ bool finishNoSpeech(const std::string& path, Retire retire) {
          archivedNoSpeech(path) && retire();
 }
 
-// Only the single foreground storage owner calls this. A reboot or lost
-// reply turns a previous grant into read-only reconciliation on every peer.
-inline Claim claim(const std::string& path, std::string_view digest) {
-  if (!validDigest(digest)) return Claim::Conflict;
+inline bool validOwner(std::string_view owner) {
+  if (owner.size() != 32) return false;
+  for (char c : owner)
+    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false;
+  return true;
+}
+
+inline bool readClaim(const std::string& path, std::string& grant) {
   const auto state = note_transcript::inspect(path.c_str());
-  if (state == note_transcript::Stored::Error) return Claim::Error;
-  if (note_transcript::committed(state))
-    return note_transcript::sameBytes(storedPath(path, state).c_str(), digest) ? Claim::Reconcile : Claim::Conflict;
-  return note_transcript::storeOnce(path.c_str(), digest) ? Claim::Granted : Claim::Error;
+  if (!note_transcript::committed(state)) return false;
+  auto* file = std::fopen(storedPath(path, state).c_str(), "rb");
+  if (!file) return false;
+  char bytes[98];
+  const size_t size = std::fread(bytes, 1, sizeof(bytes), file);
+  const bool ok = std::feof(file) && !std::ferror(file);
+  if (std::fclose(file) != 0 || !ok) return false;
+  const std::string_view value(bytes, size);
+  if (!validDigest(value.substr(0, 64)) ||
+      !(size == 64 || (size == 97 && value[64] == '.' && validOwner(value.substr(65))))) return false;
+  grant.assign(bytes, size);
+  return true;
+}
+
+inline bool matchesClaim(const std::string& path, std::string_view digest) {
+  std::string grant;
+  return validDigest(digest) && readClaim(path, grant) && std::string_view(grant).substr(0, 64) == digest;
+}
+
+// An owner may resume using its durable per-action journal. Legacy and peer
+// grants permit reconciliation only, including after a lost grant response.
+inline Claim claim(const std::string& path, std::string_view digest, std::string_view owner = {}) {
+  if (!validDigest(digest) || (!owner.empty() && !validOwner(owner))) return Claim::Conflict;
+  const auto state = note_transcript::inspect(path.c_str());
+  if (note_transcript::committed(state)) {
+    std::string previous;
+    if (!readClaim(path, previous) || std::string_view(previous).substr(0, 64) != digest)
+      return Claim::Conflict;
+    return !owner.empty() && previous.size() == 97 && std::string_view(previous).substr(65) == owner
+        ? Claim::Granted : Claim::Reconcile;
+  }
+  if (state != note_transcript::Stored::Missing) return Claim::Error;
+  std::string grant(digest);
+  if (!owner.empty()) { grant += '.'; grant.append(owner.data(), owner.size()); }
+  return note_transcript::storeOnce(path.c_str(), grant) ? Claim::Granted : Claim::Error;
 }
 
 inline bool validPlan(std::string_view plan) {
@@ -103,9 +138,7 @@ inline bool complete(const std::string& claimPath, const std::string& receiptPat
   if (note_transcript::committed(receipt))
     return note_transcript::sameBytes(storedPath(receiptPath, receipt).c_str(), digest);
   if (receipt != note_transcript::Stored::Missing) return false;
-  const auto grant = note_transcript::inspect(claimPath.c_str());
-  return note_transcript::committed(grant) &&
-         note_transcript::sameBytes(storedPath(claimPath, grant).c_str(), digest) &&
+  return matchesClaim(claimPath, digest) &&
          note_transcript::storeOnce(receiptPath.c_str(), digest);
 }
 }

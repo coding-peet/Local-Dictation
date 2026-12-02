@@ -26,7 +26,7 @@ void resetBridgeAddressCache();
 void startCompanionMdns();
 void stopNoteMdns();
 String companionLocalAddress();
-WifiBacklog pairedWifiBacklog(bool homeOnly = false, bool allowIntake = false);
+WifiBacklog pairedWifiBacklog(bool homeOnly = false, bool allowIntake = false, int deliveryNote = 0);
 #else
 using ProviderClient = WiFiClientSecure;
 #endif

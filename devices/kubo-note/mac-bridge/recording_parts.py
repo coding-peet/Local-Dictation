@@ -13,6 +13,40 @@ import zlib
 
 PART_BYTES = 300 * 16000 * 2
 MAX_PARTS = 448
+MAX_DELIVERY_BYTES = 32000
+PREVIEW_DELIMITER = "\n\n[Full transcript: Web Companion, recording #"
+
+
+def _archive_name(device, note):
+    prefix = hashlib.sha256(device.casefold().encode()).hexdigest()[:16]
+    return f"{prefix}-{note}.txt"
+
+
+def _compact_transcript(text, note, name):
+    return text[:1400].rstrip() + (
+        f"{PREVIEW_DELIMITER}{note}. Bridge: recording-transcripts/{name}]")
+
+
+def delivery_text(state, device, note, text):
+    """Expand a committed legacy preview only from its own verified archive."""
+    if PREVIEW_DELIMITER not in text:
+        return text
+    name = _archive_name(device, note)
+    suffix = f"{PREVIEW_DELIMITER}{note}. Bridge: recording-transcripts/{name}]"
+    if not text.endswith(suffix):
+        raise ValueError("The archived transcript reference does not match this Note and recording.")
+    try:
+        with (Path(state) / "recording-transcripts" / name).open("rb") as source:
+            data = source.read(MAX_DELIVERY_BYTES + 1)
+    except OSError as error:
+        raise ValueError("The full delivery transcript is unavailable on this Bridge.") from error
+    if len(data) > MAX_DELIVERY_BYTES:
+        raise ValueError("The complete transcript exceeds the 32000-byte delivery limit.")
+    full = data.decode("utf-8")
+    if _compact_transcript(full, note, name) != text:
+        raise ValueError("The full transcript does not match the saved preview.")
+    return full
+
 
 def recognition_window(pcm, final):
     # Keep the end of an unfinished word for the next inference. Choose the
@@ -37,6 +71,15 @@ def speech_input(pcm):
     start = leading - 8000 if leading >= 320000 else 0
     end = len(pcm) - trailing + 8000 if trailing >= 320000 else len(pcm)
     return pcm[start:end]
+
+
+@contextlib.contextmanager
+def read_wav(audio):
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as wav:
+            yield wav
+    except (wave.Error, EOFError) as error:
+        raise ValueError("Invalid or truncated WAV recording.") from error
 
 
 def pack_wav(pcm):
@@ -156,7 +199,7 @@ class SegmentedTranscription:
 
     @staticmethod
     def _validate(index, count, crc, audio):
-        with wave.open(io.BytesIO(audio), "rb") as wav:
+        with read_wav(audio) as wav:
             if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
                 raise ValueError("Invalid segment format.")
             pcm = wav.readframes(wav.getnframes())
@@ -236,8 +279,7 @@ class SegmentedTranscription:
             device, note = key
             directory = self.state / "recording-transcripts"
             directory.mkdir(exist_ok=True)
-            prefix = hashlib.sha256(device.encode()).hexdigest()[:16]
-            name = f"{prefix}-{note}.txt"
+            name = _archive_name(device, note)
             with tempfile.NamedTemporaryFile(dir=directory, delete=False) as tmp:
                 temporary = Path(tmp.name)
             try:
@@ -248,8 +290,7 @@ class SegmentedTranscription:
                 os.replace(temporary, directory / name)
             finally:
                 temporary.unlink(missing_ok=True)
-            text = text[:1400].rstrip() + (
-                f"\n\n[Full transcript: Web Companion, recording #{note}. Bridge: recording-transcripts/{name}]"
-            )
+            if len(text.encode("utf-8")) > MAX_DELIVERY_BYTES:
+                text = _compact_transcript(text, note, name)
         receipt["text"] = text
         return receipt

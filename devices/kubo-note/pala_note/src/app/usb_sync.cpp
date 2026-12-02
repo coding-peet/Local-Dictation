@@ -437,7 +437,7 @@ void selectRecording(bool next, const String& value) {
       !offerRecording(*note)) reply("ERROR NOTE");
 }
 
-void exportTranscript(const String& value) {
+void exportTranscript(const String& value, bool full) {
   resetTransfer();
 #if PALA_RECORDER_FIRST
   uint32_t parsed = 0;
@@ -446,7 +446,7 @@ void exportTranscript(const String& value) {
   const NoteEntry* note = findIndexedNote(value);
   const int id = note ? note->num : 0;
 #endif
-  if (id) download = openCommittedReadOnly(notePath(id, "txt"));
+  if (id) download = full ? openRecorderDeliveryTranscript(id) : openCommittedReadOnly(notePath(id, "txt"));
   if (!download || download.isDirectory() || !download.size() || download.size() > kMaximumText) {
     resetTransfer();
     reply("ERROR NOTE");
@@ -807,6 +807,13 @@ void expireSession() {
 #if PALA_RECORDER_FIRST
 bool handleRecorderWork(const String& command, const String& first, const String& second) {
 #if PALA_STAGE3
+  if (command == "WORK-PROTOCOL" && ((first == "INTAKE" && second == "OWNER") ||
+                                      (first == "OWNER" && second.isEmpty()))) {
+    workProtocol = true;
+    intakeProtocol = first == "INTAKE";
+    reply("WORK4");
+    return true;
+  }
   if (command == "WORK-PROTOCOL" && first == "INTAKE" && second.isEmpty()) {
     workProtocol = intakeProtocol = true;
     reply("WORK3");
@@ -851,11 +858,20 @@ bool handleRecorderWork(const String& command, const String& first, const String
     }
     return true;
   }
+  if (command == "WORK-STATUS") {
+    uint32_t id = 0;
+    if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id)) {
+      reply("ERROR NOTE");
+    } else {
+      reply(recorderDeliveryStatus(id, second));
+    }
+    return true;
+  }
   if (command == "WORK-PLAN") {
     uint32_t id = 0;
     if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id)) {
       reply("ERROR COMMAND");
-    } else if (!recordingSyncAllowed()) {
+    } else if (!second.isEmpty() && !recordingSyncAllowed()) {
       reply("ERROR BUSY");
     } else {
       String plan;
@@ -867,13 +883,17 @@ bool handleRecorderWork(const String& command, const String& first, const String
   const bool claiming = command == "WORK-CLAIM";
   if (claiming || command == "WORK-DONE") {
     uint32_t id = 0;
-    if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id) || !validHex(second, 64)) {
+    const bool owned = claiming && second.length() == 97 && second[64] == '.';
+    const String digest = owned ? second.substring(0, 64) : second;
+    const String attemptOwner = owned ? second.substring(65) : String();
+    if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id) ||
+        !validHex(digest, 64) || (owned && !validHex(attemptOwner, 32))) {
       reply("ERROR COMMAND");
       return true;
     }
     if (claiming) {
       if (!recordingSyncAllowed()) { reply("ERROR BUSY"); return true; }
-      const auto grant = claimRecorderDelivery(id, second);
+      const auto grant = claimRecorderDelivery(id, digest, attemptOwner);
       if (grant == recorder_work::Claim::Granted || grant == recorder_work::Claim::Reconcile)
         stage2::transport(owner == Link::Usb ? "usb" : "ble",
                           grant == recorder_work::Claim::Granted ? "write" : "reconcile", id);
@@ -1086,7 +1106,10 @@ void handleCommand(const String& command, const String& first, const String& sec
     if (selectedNote) reply(String("META ") + captureTimestamp(selectedNote));
     else reply("ERROR NOTE");
   }
-  else if (command == "EXPORT" && !second.length()) exportTranscript(first);
+#if PALA_RECORDER_FIRST
+  else if (command == "EXPORT" && workProtocol && second == "FULL") exportTranscript(first, true);
+#endif
+  else if (command == "EXPORT" && second.isEmpty()) exportTranscript(first, false);
   else if (command == "READ") readDownload(first, second, false);
   else if (command == "READTXT" && !readingWeather) readDownload(first, second, true);
   else if (command == "TEXT") beginPayload(first, second, false);
