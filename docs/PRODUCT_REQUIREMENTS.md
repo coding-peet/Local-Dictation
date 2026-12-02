@@ -1123,10 +1123,16 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   any completed transcript without resending acknowledged audio. Resume
   pending work across Note or Bridge restarts. Keep the archive audio on the
   Note and commit one full transcript for the recording.
-- When a recording has been handed to Bridge and awaits a transcript, show
-  Processing in the bottom-right Home status area and Spracovanie in Slovak.
-  Clear the status when the pending transcript is committed. Verify the
-  handoff and later retrieval over Wi-Fi, USB and Bluetooth.
+- Count a recording as Waiting (Čaká sa) from durable acceptance of its
+  complete audio through confirmed filing. Keep this state across sleep,
+  interrupted transfers and restarts. Show the last delivery time once the
+  recorder has established that the waiting count is zero. Use a dash while
+  the SD queue or its evidence cannot establish the count.
+- A manual triple tap resumes an accepted recording by ID and checksum.
+  A Wi-Fi-first Note can collect results while awake within the ordinary
+  Home sleep budget. Refresh the selected list's Open count after delivery.
+  Keep a bounded diagnostic journal on the Note for paired USB/Bluetooth
+  readback, using recording IDs, phases and reason codes only.
 - On release of a normal REC hold, queue a visible Saving state as soon as
   the microphone stops. Use a large centered floppy disk, a localized
   caption underneath and the Home battery indicator at the upper right.
@@ -1199,10 +1205,18 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
 - Refresh Home from an available paired Bridge on an upper triple tap.
   This includes Codex allowance, open tasks and weather with an empty queue
   and with transcript delivery or local transcription unavailable.
+  Keep the last completed manual check and its local time on Home through
+  sleep and wake. Show Refreshed whenever the paired Bridge supplies a
+  valid reply, including unchanged values or a reply with only one field.
+  Keep the prior value of any omitted field and show Error if communication
+  fails. Use a dash when the completion time is unknown. Pending recordings
+  temporarily take priority. A new delivery replaces the manual result.
+  A background counter refresh preserves it.
 - On Home, show a stopwatch before the count of completely transferred
   recordings awaiting transcription or filing. Show the list icon before
   the separate open task count. Show
-  the time of the latest verified delivery when there is no work waiting.
+  the latest verified delivery time when the queue is clear and it is the
+  latest Home event.
 - Route an explicit, unambiguous future appointment to the configured Google
   Calendar with its requested alert. Preserve a locally saved transcript if
   the start is ambiguous or provider delivery is unconfirmed.

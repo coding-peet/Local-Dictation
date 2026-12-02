@@ -24,6 +24,8 @@ enum class WeekdayWidth { Short, Narrow };
   X(Battery, "Batéria", "Bateria", "Battery") \
   X(General, "Všeobecné", "Vseobecne", "General") \
   X(Delivered, "Doručené", "Dorucene", "Delivered") \
+  X(HomeRefreshed, "Obnovené", "Obnovene", "Refreshed") \
+  X(HomeRefreshError, "Chyba", "Chyba", "Error") \
   X(Week, "Týždeň", "Tyzden", "Week") \
   X(WeekShort, "TÝŽ", "TYZ", "WK") \
   X(WeekNarrow, "TÝ", "TY", "WK") \

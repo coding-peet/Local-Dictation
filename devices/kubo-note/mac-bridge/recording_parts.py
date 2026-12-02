@@ -145,6 +145,21 @@ class SegmentedTranscription:
                            (*key, index, count, digest, crc, audio))
         return {"pending": True, "part": index, "count": count, "crc": crc}
 
+    def has_complete_intake(self, device, note):
+        # Enqueue requires predecessor parts. Acceptance of the final part
+        # proves that this Bridge can service a status-only follow-up.
+        for path, table in ((self.intake, "pending"), (self.database, "parts")):
+            if not path.is_file():
+                continue
+            with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
+                                                    timeout=0.5)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                    found = db.execute(f"SELECT 1 FROM {table} WHERE device=? AND note=? AND idx=total-1",
+                                       (device.casefold(), note)).fetchone()
+                    if found:
+                        return True
+        return False
+
     def status(self, device, note, index, count, crc):
         key = recording_key(device, note, index, count, crc)
         row = None

@@ -1,4 +1,5 @@
 #include "bridge_client.h"
+#include "delivery_journal.h"
 #include "wifi_trial.h"
 
 #if PALA_BRIDGE_DISCOVERY
@@ -7,6 +8,7 @@
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include "bridge_address.h"
+#include "bridge_http_get.h"
 #include "companion_host.h"
 #include "network.h"
 #include "usb_sync.h"
@@ -58,48 +60,57 @@ IPAddress lookupPairedBridge(const String& host) {
     mdnsStarted = mdns_init() == ESP_OK;
     if (!mdnsStarted || mdns_hostname_set(localName) != ESP_OK) return {};
   }
-  return mdnsStarted ? MDNS.queryHost(host.substring(0, host.length() - 6).c_str(), 1500) : IPAddress();
+  const uint32_t timeout = wifiFollowupBudget(1500);
+  return mdnsStarted && timeout ? MDNS.queryHost(host.substring(0, host.length() - 6).c_str(), timeout) : IPAddress();
 }
 
-WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, bool allowIntake, int deliveryNote) {
-  if (!configured(peer)) return WifiBacklog::Unavailable;
+WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, bool allowIntake, int deliveryNote,
+                  int pendingNote, bool& unverifiedResult) {
+  if (!configured(peer) || wifiFollowupBudget(1000) < 1000) return WifiBacklog::Unavailable;
   ProviderClient client(peer);
   client.setHandshakeTimeout(2);
-  HTTPClient http;
-  if (!http.begin(client, client.url("/pala/ready"))) return WifiBacklog::Unavailable;
-  http.setConnectTimeout(1500);
-  http.setTimeout(2000);
-  http.addHeader("Authorization", "Bearer " + peer.token);
-  if (homeOnly) http.addHeader("X-Pala-Home", "1");
-  else {
-    http.addHeader("X-Pala-Receipts", "1");
-    if (allowIntake) http.addHeader("X-Pala-Intake", "1");
-    if (deliveryNote > 0) {
-      http.addHeader("X-Pala-Delivery", "1");
-      http.addHeader("X-Pala-Note", String(deliveryNote));
-    }
-  }
-  const int status = http.GET();
+  String payload;
+  const bool wantsDelivery = !homeOnly && deliveryNote > 0;
+  const int status = pairedBridgeGet(client, "/pala/ready", {
+      {"X-Pala-Home", homeOnly ? "1" : ""},
+      {"X-Pala-Receipts", homeOnly ? "" : "1"},
+      {"X-Pala-Result", !homeOnly && pendingNote > 0 ? String(pendingNote) : String()},
+      {"X-Pala-Intake", !homeOnly && allowIntake ? "1" : ""},
+      {"X-Pala-Delivery", wantsDelivery ? "1" : ""},
+      {"X-Pala-Reasons", wantsDelivery ? "1" : ""},
+      {"X-Pala-Note", wantsDelivery ? String(deliveryNote) : String()}},
+      {200, 409, 502, 503}, 2000, 160, payload);
 #if PALA_WIFI_TRIAL
   if (wifi_trial::trace().sampling) wifi_trial::trace().httpStatus = static_cast<uint32_t>(status);
 #endif
   int receipt = 0;
-  const int length = http.getSize();
   WifiBacklog readiness = WifiBacklog::Unavailable;
   if ((status == HTTP_CODE_OK || status == HTTP_CODE_SERVICE_UNAVAILABLE ||
-       (homeOnly && status == HTTP_CODE_BAD_GATEWAY)) && length > 0 && length <= 160) {
-    const String payload = http.getString();
+       (homeOnly && status == HTTP_CODE_BAD_GATEWAY)) && payload.length()) {
     JsonDocument document;
-    if (payload.length() == static_cast<size_t>(length) && !deserializeJson(document, payload)) {
+    if (!deserializeJson(document, payload)) {
       const JsonVariantConst ready = document["ready"];
       readiness = homeOnly && ready.is<bool>()
           ? WifiBacklog::Ready : classifyWifiReadiness(status, ready.is<bool>(), ready.as<bool>());
       receipt = document["receipt"] | 0;
       transcribeOnly = readiness != WifiBacklog::Unavailable && document["processing"] == "transcribe";
       if (deliveryNote > 0 && transcribeOnly) readiness = WifiBacklog::Unavailable;
+      if (pendingNote > 0 && readiness == WifiBacklog::Ready && document["result"] != true) {
+        unverifiedResult = !deliveryNote && document["result"].isNull();
+        readiness = WifiBacklog::Unavailable;
+      }
     }
   }
-  http.end();
+#if PALA_STAGE3
+  if (deliveryNote > 0 && status == HTTP_CODE_CONFLICT && payload.length()) {
+    JsonDocument unavailable;
+    if (!deserializeJson(unavailable, payload)) {
+      const bool disabled = unavailable["reason"] == "processing_disabled" || unavailable["processing"] == "transcribe";
+      delivery_journal::record(deliveryNote, "wifi", "delivery",
+                               disabled ? "processing_disabled" : "destination_unavailable");
+    }
+  }
+#endif
   if (receipt > 0 && recordingSyncAllowed()) confirmWifiTranscriptReceipt(receipt, peer.id);
   if (readiness != WifiBacklog::Unavailable) homeBridgeStatus.verified(HomeBridgeLink::Wifi);
   return readiness;
@@ -115,7 +126,7 @@ void remember(const String& id, WifiBacklog status) {
 }
 }
 
-WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake, int deliveryNote) {
+WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake, int deliveryNote, int pendingNote) {
   if (WiFi.status() != WL_CONNECTED) return WifiBacklog::Unavailable;
   const String previous = noteLastBridge();
   const int count = notePeerCount();
@@ -127,8 +138,16 @@ WifiBacklog pairedWifiBacklog(bool homeOnly, bool allowIntake, int deliveryNote)
     }
   }
   bool transcribeOnly[kNoteMaxPeers] = {};
-  const auto selected = selectWifiBacklog(count, previousIndex,
-      [&](int index) { return probe(notePeerAt(index), transcribeOnly[index], homeOnly, allowIntake, deliveryNote); });
+  int legacyResultPeer = -1;
+  auto selected = selectWifiBacklog(count, previousIndex, [&](int index) {
+    bool legacy = false;
+    const auto status = probe(notePeerAt(index), transcribeOnly[index], homeOnly, allowIntake,
+                              deliveryNote, pendingNote, legacy);
+    if (legacy && legacyResultPeer < 0) legacyResultPeer = index;
+    return status;
+  });
+  // Older Bridges can still answer a checksum-verified, status-only read.
+  if (selected.index < 0 && legacyResultPeer >= 0) selected = {legacyResultPeer, WifiBacklog::Ready};
   selectedTranscribeOnly = selected.index >= 0 && transcribeOnly[selected.index];
   const String id = selected.index >= 0 ? notePeerAt(selected.index).id : String();
   remember(id, selected.status);
@@ -190,6 +209,19 @@ String ProviderClient::url(const char* path) const {
   return "https://" + peer.host + ":" + String(peer.port) + path;
 }
 
+size_t ProviderClient::write(const uint8_t* data, size_t length) {
+  const uint32_t remaining = wifiFollowupBudget(UINT32_MAX);
+  if (remaining == UINT32_MAX) return WiFiClientSecure::write(data, length);
+  if (!remaining) return 0;
+  // This ESP core uses socket_timeout in its TLS write loop independently
+  // of the Stream timeout applied to the underlying socket.
+  const auto previous = sslclient->socket_timeout;
+  sslclient->socket_timeout = std::min<uint32_t>(remaining, previous);
+  const auto sent = WiFiClientSecure::write(data, length);
+  sslclient->socket_timeout = previous;
+  return sent;
+}
+
 int ProviderClient::connect(const char* host, uint16_t port) {
   return connect(host, port, _timeout);
 }
@@ -210,10 +242,18 @@ int ProviderClient::connect(const char* host, uint16_t port, int32_t timeout) {
     }
     // The address comes from local discovery, while TLS verifies the stored
     // hostname and certificate for this particular paired Bridge.
+    const uint32_t remaining = wifiFollowupBudget(UINT32_MAX);
+    if (remaining < 1000) return false;
+    const auto handshake = sslclient->handshake_timeout;
     _timeout = timeout > 0 && timeout < 3500 ? timeout : 3500;
+    if (remaining != UINT32_MAX) {
+      _timeout = std::min<uint32_t>(_timeout, remaining / 2);
+      sslclient->handshake_timeout = std::min<uint32_t>(handshake, remaining - _timeout);
+    }
     const bool verified = WiFiClientSecure::connect(address, destinationPort, peer.host.c_str(),
                                                     peer.cert.c_str(), nullptr, nullptr);
-    _timeout = timeout > 0 ? timeout : 30000;
+    sslclient->handshake_timeout = handshake;
+    _timeout = std::max<uint32_t>(1, wifiFollowupBudget(timeout > 0 ? timeout : 30000));
 #if PALA_WIFI_TRIAL
     if (wifi_trial::trace().sampling) {
       auto& trace = wifi_trial::trace();
@@ -255,6 +295,7 @@ int ProviderClient::connect(const char* host, uint16_t port, int32_t timeout) {
     }
   }
 
+  if (!wifiFollowupBudget(1)) return 0;
   const IPAddress discovered = lookupPairedBridge(peer.host);
 #if PALA_WIFI_TRIAL
   wifi_trial::resolved(static_cast<uint32_t>(discovered));

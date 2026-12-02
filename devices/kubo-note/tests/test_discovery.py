@@ -41,6 +41,94 @@ class DiscoveryTests(unittest.TestCase):
                     counts.assert_called_once_with(server.bridge.state, config, expected)
                     handler.send_json.assert_called_once_with(200, {"counts": "2026-11-20,2,1"})
 
+    def test_manual_home_status_is_negotiated_and_belongs_to_the_request(self):
+        config = {"device_tokens": {"device-a": "unit-a"}}
+        server = SimpleNamespace(bridge=SimpleNamespace(config=config, state=Path("unused")))
+        for status in ("full", "partial", "error"):
+            for manual, feedback in ((True, True), (True, False), (False, True)):
+                with self.subTest(status=status, manual=manual, feedback=feedback):
+                    headers = {"Authorization": "Bearer unit-a"}
+                    if manual:
+                        headers["X-Pala-Home"] = "1"
+                    if feedback:
+                        headers["X-Pala-Refresh"] = "1"
+                    handler = SimpleNamespace(server=server, path="/pala/home?v=4", headers=headers,
+                                              send_error=Mock(), send_json=Mock())
+                    dashboard = "h2,0,0,09:15"
+                    with patch("pala_google.manual_home_dashboard", return_value=(dashboard, status)) as measured, patch(
+                            "pala_google.home_dashboard_payload", return_value=dashboard) as legacy:
+                        bridge.Handler.do_GET(handler)
+                    expected = {"counts": dashboard}
+                    if manual and feedback:
+                        expected["refresh"] = status
+                        measured.assert_called_once_with(server.bridge.state, config, "device-a", version=4,
+                                                         wait_for_sources=4)
+                        legacy.assert_not_called()
+                    else:
+                        measured.assert_not_called()
+                    handler.send_json.assert_called_once_with(200, expected)
+
+    def test_wifi_manual_home_profile_two_returns_verified_sources_without_status(self):
+        import codex_usage
+        import pala_google
+
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = {"device_tokens": {"device-a": "unit-a"}, "processing_mode": "transcribe",
+                  "google_routes": {"general": {"id": "fixture", "title": "General"}}}
+        server = SimpleNamespace(bridge=SimpleNamespace(config=config, state=state))
+        headers = {"Authorization": "Bearer unit-a", "X-Pala-Home": "1", "X-Pala-Refresh": "2"}
+        account = {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 25}}}
+        cases = (
+            (None, None, r"^h4,0,0,-,\d+,75,0,-1,0$"),
+            (OSError("offline"), None, r"^h4,-1,0,-,\d+,75,0,-1,0$"),
+            (None, RuntimeError("signed out"), r"^h2,0,0,-$"),
+            (OSError("offline"), RuntimeError("signed out"), r"^h2,-1,0,-$"),
+        )
+        with patch.object(pala_google, "general_task_count", pala_google.GeneralTaskCount()), \
+                patch.object(codex_usage, "codex_usage", codex_usage.CodexUsage()), \
+                patch.object(pala_google, "count_open_general_tasks", return_value=0) as count, \
+                patch.object(codex_usage, "read_codex_rate_limits", return_value=account) as usage:
+            for count_error, usage_error, expected in cases:
+                with self.subTest(count_error=count_error, usage_error=usage_error):
+                    count.side_effect, usage.side_effect = count_error, usage_error
+                    request = SimpleNamespace(server=server, path="/pala/home?v=4", headers=headers,
+                                              send_error=Mock(), send_json=Mock())
+                    bridge.Handler.do_GET(request)
+                    request.send_error.assert_not_called()
+                    request.send_json.assert_called_once()
+                    status, response = request.send_json.call_args.args
+                    self.assertEqual(status, 200)
+                    self.assertEqual(set(response), {"counts"})
+                    self.assertRegex(response["counts"], expected)
+
+    def test_wifi_manual_home_profile_two_requires_manual_v4_request(self):
+        config = {"device_tokens": {"device-a": "unit-a"}}
+        server = SimpleNamespace(bridge=SimpleNamespace(config=config, state=Path("unused")))
+        for path, manual in (("/pala/home?v=4", False), ("/pala/home?v=3", True)):
+            with self.subTest(path=path, manual=manual):
+                headers = {"Authorization": "Bearer unit-a", "X-Pala-Refresh": "2"}
+                if manual:
+                    headers["X-Pala-Home"] = "1"
+                request = SimpleNamespace(server=server, path=path, headers=headers,
+                                          send_error=Mock(), send_json=Mock())
+                with patch("pala_google.home_dashboard_payload", return_value="h2,4,0,-"):
+                    bridge.Handler.do_GET(request)
+                request.send_json.assert_called_once_with(200, {"counts": "h2,4,0,-"})
+
+    def test_wifi_manual_home_profile_two_rejects_unauthorized_or_invalid_request(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = {"token": "legacy-token", "device_tokens": {"device-a": "unit-a"},
+                  "processing_mode": "invalid"}
+        server = SimpleNamespace(bridge=SimpleNamespace(config=config, state=state))
+        for token, status in (("legacy-token", 401), ("foreign", 401), ("unit-a", 503)):
+            with self.subTest(token=token, status=status):
+                headers = {"Authorization": "Bearer " + token, "X-Pala-Home": "1", "X-Pala-Refresh": "2"}
+                request = SimpleNamespace(server=server, path="/pala/home?v=4", headers=headers,
+                                          send_error=Mock(), send_json=Mock())
+                bridge.Handler.do_GET(request)
+                request.send_error.assert_called_once_with(status)
+                request.send_json.assert_not_called()
+
     def test_wifi_home_probe_does_not_check_transcription(self):
         config = {"token": "legacy-token", "device_tokens": {"device-a": "unit-a"}}
         unavailable = Mock(side_effect=AssertionError("The Home request must not check ASR"))

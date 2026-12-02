@@ -1,10 +1,11 @@
 """Opt-in recorder delivery to one explicitly bound Google Tasks MCP list."""
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 import sqlite3
 import sys
 
 from pala_google import DestinationUnavailable
+from provider_task_views import AccessRevoked
 from workspace_tasks_mcp import GoogleTasksMcp, MCP_URL, McpReadError, _string
 
 
@@ -30,19 +31,28 @@ def connected_tasks(state, binding):
 
     try:
         grant = json.loads((state / 'workspace-write-token.json').read_text(encoding='utf-8'))
-        if set(grant.get('scopes', ())) != {TASKS_WRITE} or not grant.get('refresh_token'):
+        if (not isinstance(grant, dict) or set(grant.get('scopes', ())) != {TASKS_WRITE}
+                or not isinstance(grant.get('refresh_token'), str) or not grant['refresh_token']):
             raise ValueError('An exact renewable Tasks grant is required.')
         credentials = Credentials.from_authorized_user_info(grant, [TASKS_WRITE])
-        with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        raise DestinationUnavailable('The Workspace Tasks grant is unavailable.', reason_code='account_unavailable') from error
+
+    with ExitStack() as resources:
+        try:
+            session = resources.enter_context(AuthorizedSession(credentials, max_refresh_attempts=0))
             client = RecorderTasksMcp(session)
             lists = list(client._lists())
-            if (lists.count((binding['account_list_id'], binding['account_list_title'])) != 1
-                    or lists.count((binding['list_id'], binding['title'])) != 1
-                    or sum(title == binding['title'] for _, title in lists) != 1):
-                raise McpReadError('The authenticated account or selected Tasks list changed.')
-            yield client
-    except (OSError, ValueError, RuntimeError) as error:
-        raise DestinationUnavailable('The configured Workspace Tasks connection is unavailable.') from error
+        except AccessRevoked as error:
+            raise DestinationUnavailable('The Workspace Tasks grant was rejected.', reason_code='account_unavailable') from error
+        except (OSError, ValueError, McpReadError) as error:
+            raise DestinationUnavailable('Workspace Tasks could not list destinations.', reason_code='provider_unavailable') from error
+        if lists.count((binding['account_list_id'], binding['account_list_title'])) != 1:
+            raise DestinationUnavailable('The bound Workspace account could not be verified.', reason_code='account_unavailable')
+        if (lists.count((binding['list_id'], binding['title'])) != 1
+                or sum(title == binding['title'] for _, title in lists) != 1):
+            raise DestinationUnavailable('The selected Workspace Tasks list changed.')
+        yield client
 
 
 @dataclass(frozen=True)
@@ -107,7 +117,7 @@ def prepare_workspace_delivery(state, binding, device, note, captured, text, pla
     if len(text.encode('utf-16-le')) // 2 > 8192:
         raise DestinationUnavailable('The complete transcript exceeds the Workspace Tasks description limit.')
     if plan not in (None, '', 'V2', 'LEGACY'):
-        raise DestinationUnavailable('The recording already has a different delivery plan.')
+        raise DestinationUnavailable('The recording already has a different delivery plan.', reason_code='plan_conflict')
     selected_plan = 'V2' if plan in ('', 'V2') else None
     title = ' '.join(text.split())[:89].rstrip()
     if not title:

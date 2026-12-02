@@ -202,6 +202,82 @@ class RecorderWifiTest(unittest.TestCase):
         self.assertIn("postBackgroundJson(", delivery)
         self.assertNotIn("openAiJsonPost(", delivery)
 
+    def test_accepted_wifi_status_check_cannot_fall_back_to_upload(self):
+        network = (BRIDGE.parent / "pala_note/src/app/network.cpp").read_text(encoding="utf8")
+        query = network.split('if (status["missing"] != true)', 1)[1].split("File f = SD_MMC.open", 1)[0]
+        self.assertIn("if (parts->statusOnly) return false;", query)
+        self.assertIn("transfer.statusOnly = previouslyAccepted;", network)
+        select = network.split("int processPendingNotes(", 1)[1].split("if (!selected.note) {", 1)[0]
+        self.assertIn("if (exactNoteOnly && !selected.note) break;", select)
+
+    def test_wifi_reason_codes_keep_provider_details_private(self):
+        from pala_google import DestinationUnavailable
+        bridge = Bridge.__new__(Bridge)
+        bridge.config = {"processing_mode": "transcribe"}
+        with tempfile.TemporaryDirectory() as folder:
+            bridge.state = Path(folder)
+            def send(route, **fields):
+                doc = {"note": 42, "text": "fixture", "reasonCodes": True, **fields}
+                return bridge.dispatch("/pala/recorder-" + route, json.dumps(doc).encode(),
+                                       "application/json", device=DEVICE)
+            self.assertEqual(send("plan")["reason"], "processing_disabled")
+            with patch("recorder_delivery.prepare_delivery",
+                       side_effect=DestinationUnavailable("private provider details")):
+                self.assertEqual(send("plan"), {"confirmed": False, "reason": "destination_unavailable"})
+                self.assertEqual(send("plan", reasonCodes=False), {"confirmed": False})
+            route = Mock(digest="a" * 64)
+            with patch("recorder_delivery.prepare_delivery") as prepare:
+                prepare.return_value.__enter__.return_value = route
+                self.assertEqual(send("apply", digest="b" * 64)["reason"], "plan_conflict")
+                route.settle.assert_not_called()
+                route.settle.return_value = False
+                self.assertEqual(send("apply", digest=route.digest, mode="reconcile")["reason"],
+                                 "receipt_pending")
+                route.settle.assert_called_once_with("reconcile")
+
+    def test_home_count_refreshes_after_recorder_receipt_from_another_process(self):
+        from pala_google import DeliveryQueue, GeneralTaskCount, home_dashboard_payload
+        config = {"processing_mode": "kubo", "google_routes": {"general": {"id": "g", "title": "General"}}}
+        def start_inline(*, target, args, **ignored):
+            return Mock(start=lambda: target(*args))
+        with tempfile.TemporaryDirectory() as folder, patch("pala_google.general_task_count", GeneralTaskCount()), \
+                patch("pala_google.threading.Thread", side_effect=start_inline), \
+                patch("pala_google.count_open_general_tasks", side_effect=[0, 1]) as read_count:
+            # Run the cache worker synchronously without re-entering its lock.
+            import threading
+            from pala_google import general_task_count
+            general_task_count.lock = threading.RLock()
+            state = Path(folder)
+            def dashboard():
+                return home_dashboard_payload(state, config, DEVICE)
+            self.assertTrue(dashboard().startswith("h2,0,"))
+            DeliveryQueue(state).record_recorder_delivery(DEVICE, 42)
+            self.assertTrue(dashboard().startswith("h2,1,"))
+            self.assertTrue(dashboard().startswith("h2,1,"))
+            self.assertEqual(read_count.call_count, 2)
+
+    def test_manual_home_waits_for_replacement_of_stale_count_worker(self):
+        from pala_google import DeliveryQueue, GeneralTaskCount, home_dashboard_payload
+        target = {"id": "g", "title": "General"}
+        config = {"processing_mode": "kubo", "google_routes": {"general": target}}
+        workers = []
+        def defer(*, target, args, **ignored):
+            return Mock(start=lambda: workers.append(lambda: target(*args)))
+        def advance(_seconds):
+            if workers:
+                workers.pop(0)()
+        cache = GeneralTaskCount()
+        with tempfile.TemporaryDirectory() as folder, patch("pala_google.general_task_count", cache), \
+                patch("pala_google.threading.Thread", side_effect=defer), \
+                patch("pala_google.count_open_general_tasks", side_effect=[0, 1]), \
+                patch("pala_google.time.sleep", side_effect=advance):
+            state = Path(folder)
+            self.assertEqual(cache.get(state, target), -1)
+            DeliveryQueue(state).record_recorder_delivery(DEVICE, 42)
+            value = home_dashboard_payload(state, config, DEVICE, manual=True, wait_for_sources=1)
+            self.assertTrue(value.startswith("h2,1,"))
+            self.assertFalse(workers)
+
     def test_modern_wifi_reconciliation_checks_other_bridge_account_and_route(self):
         from recorder_delivery import dispatch_work
         cfg = {"processing_mode": "kubo", "google_routes": {"general": {"id": "list-a", "title": "Test"}}}

@@ -5,6 +5,7 @@
 #include "../../globals.h"
 #include "../../types.h"
 #include "network.h"
+#include "delivery_journal.h"
 #include "stage2_bench.h"
 #include "provider.h"
 #include "bridge_address.h"
@@ -75,6 +76,19 @@ extern const uint8_t pala_ca_bundle_start[] asm("_binary_certs_pala_ca_bundle_pe
 
 static PalaPerformanceStats performanceStats;
 static std::atomic<bool> backgroundNetworkMode{false};
+// Only the main loop owns the passive Home poll and its deadline.
+static uint32_t followupStartedAt = 0;
+static uint32_t followupBudgetMs = 0;
+void setWifiFollowupDeadline(uint32_t startedAt, uint32_t budgetMs) {
+  followupStartedAt = startedAt;
+  followupBudgetMs = budgetMs;
+}
+uint32_t wifiFollowupBudget(uint32_t requestedMs) {
+  if (!followupBudgetMs) return requestedMs;
+  const uint32_t elapsed = millis() - followupStartedAt;
+  return elapsed >= followupBudgetMs ? 0 : std::min(requestedMs, followupBudgetMs - elapsed);
+}
+
 static bool permanentCloudFailure = false;
 static bool transcriptionHadNoSpeech = false;
 static bool permanentHttpStatus(int status) {
@@ -185,14 +199,16 @@ static String shiftedLocalDate(const String& utcIso, int days) {
 static bool postBackgroundJson(ProviderClient& client, const char* endpoint,
                                const String& apiKey, const String& payload, String& response,
                                uint16_t timeoutMs, String* failure) {
-  if (recordingRequestedDuringSync() || !connectProvider(client, 6000)) return false;
+  const uint32_t connectMs = wifiFollowupBudget(6000);
+  if (recordingRequestedDuringSync() || !connectMs || !connectProvider(client, connectMs)) return false;
   const String headers = String("POST ") + endpoint + " HTTP/1.1\r\n" +
       "Host: " + providerAuthority(client) + "\r\nAuthorization: Bearer " + apiKey +
       "\r\nContent-Type: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n" +
       "Content-Length: " + String(payload.length()) + "\r\n\r\n";
   const auto send = [&](const String& data) {
     for (size_t at = 0; at < data.length();) {
-      if (recordingRequestedDuringSync()) return false;
+      if (recordingRequestedDuringSync() || !wifiFollowupBudget(1)) return false;
+      if (followupBudgetMs) client.setTimeout(std::max<uint32_t>(1, wifiFollowupBudget(2000)));
       const size_t size = std::min(static_cast<size_t>(2048), static_cast<size_t>(data.length() - at));
       const size_t sent = client.write(reinterpret_cast<const uint8_t*>(data.c_str()) + at, size);
       if (!sent) return false;
@@ -203,7 +219,7 @@ static bool postBackgroundJson(ProviderClient& client, const char* endpoint,
   if (!send(headers) || !send(payload)) return false;
   PalaHttpResponse framed(256UL * 1024UL);
   const uint32_t started = millis();
-  const uint32_t limit = timeoutMs ? timeoutMs : 20000UL;
+  const uint32_t limit = wifiFollowupBudget(timeoutMs ? timeoutMs : 20000UL);
   while (!framed.done() && !framed.failed() && millis() - started < limit) {
     if (recordingRequestedDuringSync()) return false;
     for (int budget = 1024; budget > 0 && client.available() && !framed.done() && !framed.failed(); --budget) {
@@ -435,6 +451,7 @@ struct WifiRecordingParts {
   recording_parts::TranscriptArchive& archive;
   bool pending = false;
   bool checkLastOnly = false;
+  bool statusOnly = false;
 };
 
 static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum = 0,
@@ -502,8 +519,8 @@ static bool transcribeTextOnce(const String& wavPath, String& text, int noteNum 
     JsonDocument status;
     if (deserializeJson(status,reply)) return false;
     if (status["missing"] != true) return readTranscript(status);
-    // Another paired Bridge may still need the recording. Upload in order.
-    if (parts->checkLastOnly) return true;
+    // A missing receipt on this peer cannot revoke another peer's durable acceptance.
+    if (parts->statusOnly) return false;
     useIntake = PALA_STAGE3 && status["intake"] == true;
     client.stop();
   }
@@ -641,7 +658,7 @@ static WifiTranscription transcribeRecording(const String& wavPath, int noteNum,
         std::vector<recording_parts::Entry> parts;
         const auto state=recording_parts::read(std::string("/sdcard")+wavPath.c_str(),parts);
         if (state==recording_parts::State::Single)
-          return transcribeTextOnce(wavPath, text, noteNum) && saveNoteTranscript(noteNum, text);
+          return !previouslyAccepted && transcribeTextOnce(wavPath, text, noteNum) && saveNoteTranscript(noteNum, text);
         if (state!=recording_parts::State::Complete && state!=recording_parts::State::Interrupted) return false;
         recording_parts::TranscriptArchive archive;
         archive.start(std::string("/sdcard")+wavPath.c_str(),"wifi");
@@ -651,6 +668,7 @@ static WifiTranscription transcribeRecording(const String& wavPath, int noteNum,
         if (peer.isEmpty()) return false;
 #endif
         WifiRecordingParts transfer{0, static_cast<unsigned>(parts.size()), 0, peer, archive};
+        transfer.statusOnly = previouslyAccepted;
         if (previouslyAccepted && parts.size() > 1) {
           // The Bridge recognizes parts in order. A pending final receipt means
           // there is no complete transcript to collect on this sync.
@@ -1677,7 +1695,17 @@ bool synthesizeBrainSpeech(const String& text, const char* outputPath, bool fast
 }
 
 #if PALA_RECORDER_FIRST
-static bool deliverRecorderText(int note) {
+static const char* deliveryReason(const JsonDocument& reply, const char* fallback) {
+  const char* value = reply["reason"] | "";
+  for (const char* allowed : {"plan_conflict", "receipt_pending", "destination_unavailable",
+                              "account_unavailable", "provider_unavailable", "processing_disabled"}) {
+    if (strcmp(value, allowed) == 0) return allowed;
+  }
+  return fallback;
+}
+
+static bool deliverRecorderText(int note, const char*& reason) {
+  reason = "storage_unavailable";
   if (recordingRequestedDuringSync()) return false;
   File textFile = openRecorderDeliveryTranscript(note);
   const size_t size = textFile ? textFile.size() : 0;
@@ -1686,7 +1714,10 @@ static bool deliverRecorderText(int note) {
   textFile.close();
   if (text.length() != size) return false;
   const String peer = selectedWifiBridge().id;
-  if (peer.isEmpty()) return false;
+  if (peer.isEmpty()) {
+    reason = "bridge_unavailable";
+    return false;
+  }
 
   JsonDocument body;
   body["note"] = note;
@@ -1696,6 +1727,7 @@ static bool deliverRecorderText(int note) {
   if (!recorderDeliveryPlan(note, "", storedPlan)) return false;
   body["plan"] = storedPlan;
   body["ownerProtocol"] = true;
+  body["reasonCodes"] = true;
   const auto exchange = [&](const char* route, JsonDocument& response) {
     if (recordingRequestedDuringSync()) return false;
     String payload, reply;
@@ -1709,34 +1741,58 @@ static bool deliverRecorderText(int note) {
            postBackgroundJson(client, route, key, payload, reply, timeout, nullptr) &&
            !deserializeJson(response, reply);
   };
+  reason = "bridge_unavailable";
   JsonDocument plan;
   if (!exchange("/pala/recorder-plan", plan) || recordingRequestedDuringSync()) return false;
   const String digest = plan["digest"] | "";
+  if (!recorder_work::validDigest({digest.c_str(), digest.length()})) {
+    reason = deliveryReason(plan, "destination_unavailable");
+    return false;
+  }
+  reason = "plan_conflict";
   const String selectedPlan = plan["plan"] | "";
   if (storedPlan.isEmpty()) {
-    if (!recorder_work::validPlan({selectedPlan.c_str(), selectedPlan.length()}) ||
-        !recorderDeliveryPlan(note, selectedPlan, storedPlan)) return false;
+    if (!recorder_work::validPlan({selectedPlan.c_str(), selectedPlan.length()})) return false;
+    if (!recorderDeliveryPlan(note, selectedPlan, storedPlan)) {
+      reason = "storage_unavailable";
+      return false;
+    }
   }
   if (storedPlan != selectedPlan) return false;
   body["plan"] = storedPlan;
   const String attemptOwner = plan["owner"] | "";
   if (attemptOwner.length()) body["owner"] = attemptOwner;
+  if (recordingRequestedDuringSync() || !wifiFollowupBudget(1)) return false;
   const auto claim = claimRecorderDelivery(note, digest, attemptOwner);
+  if (claim == recorder_work::Claim::Error) reason = "storage_unavailable";
   if (claim != recorder_work::Claim::Granted && claim != recorder_work::Claim::Reconcile) return false;
   body["digest"] = digest;
   body["mode"] = claim == recorder_work::Claim::Granted ? "write" : "reconcile";
   stage2::transport("wifi", claim == recorder_work::Claim::Granted ? "write" : "reconcile", note);
   JsonDocument receipt;
-  if (!exchange("/pala/recorder-apply", receipt) || !(receipt["confirmed"] | false) ||
-      digest != String(receipt["digest"] | "")) return false;
+  reason = "receipt_pending";
+  if (!exchange("/pala/recorder-apply", receipt)) return false;
+  if (!(receipt["confirmed"] | false)) {
+    reason = deliveryReason(receipt, "receipt_pending");
+    return false;
+  }
+  if (digest != String(receipt["digest"] | "")) {
+    reason = "plan_conflict";
+    return false;
+  }
   stage2::transport("wifi", "confirmed", note);
+  reason = "storage_unavailable";
   if (!finishRecorderDelivery(note, digest)) return false;
-  if (!recordingRequestedDuringSync() && selectedWifiBridge().id == peer) refreshHomeDelivery();
+#if PALA_STAGE3
+  delivery_journal::record(note, "wifi", "delivery", "delivered");
+#endif
+  if (!recordingRequestedDuringSync() && wifiFollowupBudget(5500) >= 5500 && selectedWifiBridge().id == peer)
+    refreshHomeDelivery(true);
   return true;
 }
 #endif
 
-int processPendingNotes(int preferredNote, int maxNotes) {
+int processPendingNotes(int preferredNote, int maxNotes, bool exactNoteOnly, bool retryNow) {
   owner_trace::WorkScope ownerWork(owner_trace::Work::Sync);
 #if PALA_BRIDGE_DISCOVERY
   const bool transcribeOnly = wifiBridgeTranscriptionOnly();
@@ -1749,7 +1805,9 @@ int processPendingNotes(int preferredNote, int maxNotes) {
   // take place only after the queue reader closes its snapshot.
   static int afterLast = 0;
   const auto eligible = [&](const SyncQueueEntry& entry) {
-    return (!transcribeOnly || entry.kind == SyncQueueKind::Audio) && noteQueueRetryDue(entry.note);
+    if (transcribeOnly && entry.kind != SyncQueueKind::Audio) return false;
+    if (exactNoteOnly && retryNow && entry.note == preferredNote && noteQueueState(entry.note) == "retry") return true;
+    return noteQueueRetryDue(entry.note);
   };
   for (int attempted = 0; attempted < maxNotes && !recordingRequestedDuringSync(); ++attempted) {
     SyncQueueEntry selected;
@@ -1760,6 +1818,7 @@ int processPendingNotes(int preferredNote, int maxNotes) {
         return false;
       });
     }
+    if (exactNoteOnly && !selected.note) break;
     if (!selected.note) {
       visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
         if (entry.note <= afterLast || !eligible(entry)) return true;
@@ -1791,9 +1850,14 @@ int processPendingNotes(int preferredNote, int maxNotes) {
     permanentCloudFailure = false;
 #if PALA_RECORDER_FIRST
     if (entry->hasText) {
-      if (deliverRecorderText(noteNum)) ++done;
-      else if (!recordingRequestedDuringSync())
-        writeNoteQueueState(noteNum, "retry", "delivery pending", true);
+      const char* reason;
+      if (deliverRecorderText(noteNum, reason)) ++done;
+      else if (!recordingRequestedDuringSync() && wifiFollowupBudget(1)) {
+#if PALA_STAGE3
+        delivery_journal::record(noteNum, "wifi", "delivery", reason);
+#endif
+        writeNoteQueueState(noteNum, "retry", reason, true);
+      }
       continue;
     }
 #endif
@@ -1838,16 +1902,28 @@ int processPendingNotes(int preferredNote, int maxNotes) {
 #endif
       if (!previouslyAccepted && !writeNoteQueueState(noteNum, "transcribing")) continue;
       const auto result = transcribeRecording(String(wavPath), noteNum, previouslyAccepted);
-      if (result == WifiTranscription::Pending) return kWifiProcessingHandoff;
+      if (result == WifiTranscription::Pending) {
+#if PALA_STAGE3
+        if (!previouslyAccepted) delivery_journal::record(noteNum, "wifi", "intake", "accepted");
+#endif
+        return kWifiProcessingHandoff;
+      }
       if (result == WifiTranscription::Ready) {
+#if PALA_STAGE3
+        delivery_journal::record(noteNum, "wifi", "transcript", "saved");
+#endif
         stage2::transport("wifi", "transcribed", noteNum);
         writeNoteQueueState(noteNum, "organizing", nullptr, false, true);
         done++;
-      } else if (!recordingRequestedDuringSync()) {
-        const bool saved = writeNoteQueueState(noteNum, permanentCloudFailure ? "blocked" : "retry",
-            transcriptionHadNoSpeech ? "no speech recognized" : "transcription failed", !transcriptionHadNoSpeech);
+      } else if (!recordingRequestedDuringSync() && wifiFollowupBudget(1)) {
+        const bool terminal = transcriptionHadNoSpeech || (permanentCloudFailure && !previouslyAccepted);
+        const char* reason = transcriptionHadNoSpeech ? "no speech recognized" :
+                             previouslyAccepted ? "receipt_pending" : "transcription failed";
+        const bool saved = writeNoteQueueState(noteNum, terminal ? "blocked" : "retry", reason, !transcriptionHadNoSpeech);
 #if PALA_STAGE3
-        if (saved && permanentCloudFailure) clearRecorderProcessing(noteNum);
+        delivery_journal::record(noteNum, "wifi", "transcript",
+                                 transcriptionHadNoSpeech ? "no_speech" : previouslyAccepted ? "receipt_pending" : "retry");
+        if (saved && terminal) clearRecorderProcessing(noteNum);
 #else
         (void)saved;
 #endif

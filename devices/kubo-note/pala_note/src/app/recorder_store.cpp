@@ -3,6 +3,7 @@
 #include "recorder_store.h"
 #if PALA_STAGE3
 #include "archive_month_job.h"
+#include "home_delivery.h"
 #endif
 #include "stage2_bench.h"
 #include "../../globals.h"
@@ -27,15 +28,21 @@ bool loaded = false;
 std::vector<int> obsolete;
 // Unreadable jobs stay on the card. They can be retried on a later scan and
 // must remain part of an explicitly confirmed archive-month deletion.
-std::vector<int> retainedJobs;
+std::vector<recorder_work::RetainedJob> retainedJobs;
 #if PALA_STAGE3
 std::atomic<bool> processingActive{false};
-std::atomic<int> awaitingFiling{0};
+std::atomic<int> awaitingFiling{-1};
+bool unrecognizedJob = false;
 // A readable user-modified status log and its original queue evidence both
 // survive until deletion of the archive month. These IDs consume no job slot.
 std::vector<int> conflictingSilenceLogs;
 
 void refreshProcessingStatus() {
+  if (!loaded) {
+    processingActive.store(false, std::memory_order_relaxed);
+    awaitingFiling.store(-1, std::memory_order_relaxed);
+    return;
+  }
   bool processing = false;
   int waiting = 0;
   for (const auto& note : noteIndex) {
@@ -43,8 +50,13 @@ void refreshProcessingStatus() {
     // An active transcript still needs organization, even after audio processing ends.
     if (note.processing || note.hasText) ++waiting;
   }
+  bool exact = !unrecognizedJob;
+  for (const auto& held : retainedJobs) {
+    if (held.awaiting < 0) exact = false;
+    else waiting += held.awaiting;
+  }
   processingActive.store(processing, std::memory_order_relaxed);
-  awaitingFiling.store(waiting, std::memory_order_relaxed);
+  awaitingFiling.store(exact ? waiting : -1, std::memory_order_relaxed);
 }
 #endif
 
@@ -63,6 +75,11 @@ std::string receiptPath(int note) { return archivePath(note, "delivery"); }
 auto findWork(int note) {
   return std::lower_bound(noteIndex.begin(), noteIndex.end(), note,
       [](const NoteEntry& entry, int id) { return entry.num < id; });
+}
+
+void forgetRetainedJob(int note) {
+  retainedJobs.erase(std::remove_if(retainedJobs.begin(), retainedJobs.end(),
+      [note](const recorder_work::RetainedJob& held) { return held.note == note; }), retainedJobs.end());
 }
 
 bool cleanup(int note) {
@@ -117,6 +134,32 @@ bool readReceipt(const std::string& path, note_transcript::Stored state, std::st
   return true;
 }
 
+#if PALA_STAGE3
+int acceptanceMarker(int note) {
+  const auto path = workPath(note, ".processing");
+  const auto state = note_transcript::inspect(path.c_str());
+  if (state == note_transcript::Stored::Missing) return 0;
+  return note_transcript::committed(state) &&
+         note_transcript::sameBytes(recorder_work::storedPath(path, state).c_str(), "accepted\n") ? 1 : -1;
+}
+
+int retainedFilingState(int note) {
+  const auto path = receiptPath(note);
+  const auto receipt = note_transcript::inspect(path.c_str());
+  std::string digest;
+  if (receipt != note_transcript::Stored::Missing)
+    return note_transcript::committed(receipt) && readReceipt(path, receipt, digest) ? 0 : -1;
+  if (recorderArchivedNoSpeech(note)) return 0;
+  const auto claim = workPath(note, ".claim");
+  if (noteHasCommittedTranscript(note) || acceptanceMarker(note) == 1 || recorder_work::readClaim(claim, digest))
+    return 1;
+  const auto plan = workPath(note, ".plan");
+  std::string selected;
+  return note_transcript::committed(note_transcript::inspect(plan.c_str())) &&
+         recorder_work::plan(plan, claim, {}, selected) ? 1 : -1;
+}
+#endif
+
 bool loadJob(int note, bool boot) {
   note_catalog::Reservation intent;
   const auto source = note_catalog::readReservation(workPath(note, ".job").c_str(), intent);
@@ -163,8 +206,14 @@ bool loadJob(int note, bool boot) {
   const bool blocked = !hasText && noteQueueState(note) == "blocked";
   if (!hasText && (recorder_work::archivedNoSpeech(noSpeechPath(note)) ||
       (blocked && noteQueueError(note) == "no speech recognized"))) return retireNoSpeech(note, boot);
-  const bool processing = !hasText && !blocked && note_transcript::committed(
-      note_transcript::inspect(workPath(note, ".processing").c_str()));
+  // These artifacts can only follow transcription. If its TXT is missing,
+  // keep the job for reconciliation rather than submitting the audio again.
+  if (!hasText && (note_transcript::inspect(workPath(note, ".claim").c_str()) != note_transcript::Stored::Missing ||
+                   note_transcript::inspect(workPath(note, ".plan").c_str()) != note_transcript::Stored::Missing))
+    return false;
+  const int accepted = hasText ? 0 : acceptanceMarker(note);
+  if (accepted < 0) return false;
+  const bool processing = accepted == 1;
 #endif
   if (at != noteIndex.end() && at->num == note) {
     at->hasText = hasText;
@@ -201,6 +250,7 @@ void startRecorderWork() {
   retainedJobs.clear();
   noteIndex.clear();
 #if PALA_STAGE3
+  unrecognizedJob = false;
   conflictingSilenceLogs.clear();
   refreshProcessingStatus();
 #endif
@@ -209,7 +259,11 @@ void startRecorderWork() {
 bool recorderWorkReady() { return loaded; }
 
 void retryRetainedRecorderWork() {
-  if (loaded && !retainedJobs.empty()) startRecorderWork();
+  bool retry = !retainedJobs.empty();
+#if PALA_STAGE3
+  retry |= unrecognizedJob;
+#endif
+  if (loaded && retry) startRecorderWork();
 }
 
 bool scanRecorderWorkSlice() {
@@ -230,7 +284,7 @@ bool scanRecorderWorkSlice() {
       // Wait until after the directory scan to delete from FAT.
       for (int note : obsolete) {
         if (!cleanup(note)) {
-          retainedJobs.push_back(note);
+          retainedJobs.push_back({note, 0});
           Serial.printf("[Storage] cleanup deferred for job %d\n", note);
         }
       }
@@ -243,9 +297,16 @@ bool scanRecorderWorkSlice() {
     }
     const int note = jobNumber(entry->d_name);
     if (note < 0) {
+#if PALA_STAGE3
+      unrecognizedJob = true;
+#endif
       Serial.printf("[Storage] unrecognized job filename: %s\n", entry->d_name);
     } else if (note > 0 && !loadJob(note, true)) {
-      retainedJobs.push_back(note);
+#if PALA_STAGE3
+      retainedJobs.push_back({note, retainedFilingState(note)});
+#else
+      retainedJobs.push_back({note, -1});
+#endif
       Serial.printf("[Storage] retained unreadable job %d\n", note);
     }
   }
@@ -264,7 +325,7 @@ bool reserveRecorderWork(int note, const String& utc) {
 
 bool registerRecorderWork(int note) {
   if (!loaded || !loadJob(note, false)) return false;
-  retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
+  forgetRetainedJob(note);
 #if PALA_STAGE3
   refreshProcessingStatus();
 #endif
@@ -282,8 +343,8 @@ bool visitRecorderWork(bool newestFirst, const std::function<bool(const SyncQueu
   if (includeArchived) {
     for (int note : conflictingSilenceLogs)
       if (!visit({note, SyncQueueKind::None})) return true;
-    for (int note : retainedJobs)
-      if (!visit({note, SyncQueueKind::None})) return true;
+    for (const auto& held : retainedJobs)
+      if (!visit({held.note, SyncQueueKind::None})) return true;
   }
 #endif
   return true;
@@ -317,12 +378,8 @@ bool clearRecorderProcessing(int note) {
     startRecorderWork();
     return false;
   }
-  const auto marker = workPath(note, ".processing");
-  if (!note_catalog::removeIfPresent((marker + ".tmp").c_str()) ||
-      !note_catalog::removeIfPresent((marker + ".bak").c_str()) ||
-      !note_catalog::removeIfPresent(marker.c_str())) return false;
-  at->processing = false;
-  refreshProcessingStatus();
+  // Other blocked or retryable jobs still have no final result. Keep their
+  // durable acceptance marker until a transcript or terminal silence is known.
   return true;
 }
 
@@ -337,7 +394,8 @@ int recorderAwaitingFilingCount() { return awaitingFiling.load(std::memory_order
 
 bool recorderArchiveMonthReadable(archive_month::Month month) {
   if (!loaded) return false;
-  for (int note : retainedJobs) {
+  for (const auto& held : retainedJobs) {
+    const int note = held.note;
     if (pendingPriorityRecording()) return false;
     if (!archive_month::belongsToMonth(month, note)) continue;
     // A verified terminal receipt permits deletion after interrupted cleanup.
@@ -352,7 +410,7 @@ bool recorderArchiveMonthReadable(archive_month::Month month) {
 
 bool discardRecorderArchiveWork(int note) {
   if (!monthly_recordings::sequence(note) || !cleanup(note)) return false;
-  retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
+  forgetRetainedJob(note);
   const auto conflict = std::find(conflictingSilenceLogs.begin(), conflictingSilenceLogs.end(), note);
   if (conflict != conflictingSilenceLogs.end()) conflictingSilenceLogs.erase(conflict);
   const auto at = findWork(note);
@@ -434,23 +492,29 @@ bool finishRecorderDelivery(int note, const String& digest) {
     stage2::cutWindow(stage2::Point::Receipt, note);
   }
 #endif
-  if (!recorder_work::complete(workPath(note, ".claim"), receiptPath(note), {digest.c_str(), digest.length()}))
+#if PALA_STAGE3
+  const auto beforeNewReceipt = invalidateRecorderHomeDelivery;
+  const auto afterNewReceipt = manualHomeDeliveryCommitted;
+#else
+  constexpr auto beforeNewReceipt = nullptr;
+  constexpr auto afterNewReceipt = nullptr;
+#endif
+  if (!recorder_work::complete(workPath(note, ".claim"), receiptPath(note), {digest.c_str(), digest.length()},
+                               beforeNewReceipt, afterNewReceipt))
     return false;
   // The committed receipt is authoritative even when a later unlink fails.
   // Stop offering this row before attempting cleanup; boot or manual recovery
   // will retry any remaining sidecars without issuing another write grant.
   const auto at = findWork(note);
   if (at != noteIndex.end() && at->num == note) noteIndex.erase(at);
+  forgetRetainedJob(note);
+  if (!cleanup(note)) {
+    retainedJobs.push_back({note, 0});
+    Serial.printf("[Storage] delivered job %d awaits cleanup\n", note);
+  }
 #if PALA_STAGE3
   refreshProcessingStatus();
 #endif
-  if (!cleanup(note)) {
-    if (std::find(retainedJobs.begin(), retainedJobs.end(), note) == retainedJobs.end())
-      retainedJobs.push_back(note);
-    Serial.printf("[Storage] delivered job %d awaits cleanup\n", note);
-  } else {
-    retainedJobs.erase(std::remove(retainedJobs.begin(), retainedJobs.end(), note), retainedJobs.end());
-  }
   return true;
 }
 

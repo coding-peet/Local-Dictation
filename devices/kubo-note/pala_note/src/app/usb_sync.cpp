@@ -1,4 +1,5 @@
 #include "recording_parts.h"
+#include "delivery_journal.h"
 #include "usb_sync.h"
 #if PALA_USB_CARD_SERVICE
 #include "usb_storage_boot.h"
@@ -80,6 +81,7 @@ String sessionToken;
 uint32_t activityAt = 0;
 enum class Link { Usb, Bluetooth };
 Link owner = Link::Usb;
+const char* journalLink() { return owner == Link::Usb ? "usb" : "ble"; }
 bool authenticated = false;
 bool homeChanged = false;
 bool receivingWeather = false;
@@ -119,6 +121,7 @@ int selectedPart = -1, savedPiece = -1;
 #if PALA_STAGE3
 bool intakeProtocol = false;
 bool intakeSelected = false;
+bool acceptedAudio = false;
 int acceptedPart = -1;
 #endif
 recording_parts::TranscriptArchive segmentArchive;
@@ -143,6 +146,7 @@ void resetTransfer() {
   selectedPart = savedPiece = -1;
 #if PALA_STAGE3
   acceptedPart = -1;
+  acceptedAudio = false;
 #endif
   receivingPiece=false;
   segmentArchive.reset();
@@ -158,6 +162,7 @@ void resetTransfer() {
 
 #if PALA_RECORDER_FIRST
 bool workProtocol = false;
+int offeredWorkNote = 0;
 #endif
 
 void resetSession() {
@@ -166,6 +171,7 @@ void resetSession() {
 #endif
 #if PALA_RECORDER_FIRST
   workProtocol = false;
+  offeredWorkNote = 0;
 #endif
   resetTransfer();
   hostNonce = "";
@@ -361,6 +367,9 @@ void nextBluetoothWork() {
 
 // True means the selection command has received its response (NOTE or ERROR).
 bool offerRecording(const NoteEntry& note) {
+#if PALA_STAGE3
+  if (note.processing && !intakeProtocol) return false;
+#endif
   // Detect text committed before an interrupted index update.
   if (!note_transcript::canSendAudio(storedNoteTranscript(note.num), note.hasText)) return false;
   const String path = notePath(note.num, "wav");
@@ -380,6 +389,9 @@ bool offerRecording(const NoteEntry& note) {
   downloadBytes = download.size();
   const auto state = recording_parts::read(std::string("/sdcard")+path.c_str(),selectedParts);
   if (state==recording_parts::State::Single) {
+#if PALA_STAGE3
+    if (note.processing) { resetTransfer(); return false; }
+#endif
     reply(String("NOTE ") + selectedNote + " " + downloadBytes);
   } else if (state==recording_parts::State::Complete || state==recording_parts::State::Interrupted) {
     download.close();
@@ -388,6 +400,7 @@ bool offerRecording(const NoteEntry& note) {
 #if PALA_STAGE3
     if (intakeProtocol) {
       intakeSelected = true;
+      acceptedAudio = note.processing;
       reply(String("INTAKE ") + selectedNote + " " + selectedParts.size() + " " +
             selectedParts.back().crc + (note.processing ? " PROCESSING" : " NEW"));
       return true;
@@ -476,6 +489,9 @@ void selectPart(const String& first) {
 }
 
 void readDownload(const String& first, const String& second, bool readingText) {
+#if PALA_STAGE3
+  if (!readingText && acceptedAudio) { reply("ERROR READ"); return; }
+#endif
   uint32_t offset = 0;
   uint32_t length = 0;
   const bool matchesSelection = readingText ? !selectedNote : selectedNote != 0;
@@ -588,11 +604,13 @@ void commitTranscript(bool organizeCalendar) {
     return;
   }
   if (!saveNoteTranscript(note, transcript, route)) {
+    if (PALA_RECORDER_FIRST) delivery_journal::record(note, journalLink(), "transcript", "storage_unavailable");
     reply("ERROR SAVE");
     resetTransfer();
     return;
   }
   homeChanged = true;
+  if (PALA_RECORDER_FIRST) delivery_journal::record(note, journalLink(), "transcript", "saved");
   if (!needsOrganization) finishTransportRecording(note);
   if (plannedBluetooth && !bluetoothBacklog.process) bluetoothBacklog.saved(note);
   reply(String("SAVED ") + note);
@@ -774,16 +792,124 @@ void storeNoteName(const String& encoded, const String& signature) {
   reply(String("NAME-SAVED ") + encoded + " " + proof(String("name-saved ") + encoded));
 }
 
+enum class PairedHomeDelivery { None, Legacy, Manual };
+struct PairedHomeReply {
+  uint32_t request = 0;
+  String peer;
+  Link link = Link::Usb;
+  PairedHomeDelivery delivery = PairedHomeDelivery::None;
+};
+PairedHomeReply pairedHomeReply;
+
+bool parseHomeGeneration(const String& value, uint32_t& request) {
+  return !value.isEmpty() && value[0] != '0' && decimal(value, UINT32_MAX, request);
+}
+
+bool matchesHomeRequest(uint32_t request) {
+  return request && request == manualHomeRefreshRequest() && request == pairedHomeReply.request &&
+      sessionPeer == pairedHomeReply.peer && owner == pairedHomeReply.link;
+}
+
+void reportHomeRequest() {
+  const uint32_t request = manualHomeRefreshRequest();
+  pairedHomeReply = {request, sessionPeer, owner, PairedHomeDelivery::None};
+  reply(String("HOME ") + String(request));
+}
+
 bool storeDeliveryCounts(const String& payload, const String& signature) {
+  constexpr size_t kDashboardLimit = 72;
   bool changed = false;
-  if (payload.length() > 72 || !sameDigest(proof(String("delivery ") + payload), signature) ||
-      !storeHomeDelivery(payload, changed)) {
-    reply("ERROR DELIVERY");
-    return false;
+  if (PALA_RECORDER_FIRST && payload.startsWith("m,")) {
+    if (payload.length() > kDashboardLimit + 13 ||
+        !sameDigest(proof(String("delivery ") + payload), signature)) {
+      reply("ERROR AUTH");
+      return false;
+    }
+    const String body = payload.substring(2);
+    const int separator = body.indexOf(',');
+    uint32_t request = 0;
+    if (separator < 0 || !parseHomeGeneration(body.substring(0, separator), request)) {
+      reply("ERROR SAVE");
+      return false;
+    }
+    if (!matchesHomeRequest(request)) {
+      reply("ERROR BUSY");
+      return false;
+    }
+    const String dashboard = body.substring(separator + 1);
+    if (dashboard.length() > kDashboardLimit ||
+        !(dashboard.startsWith("h2,") || dashboard.startsWith("h4,")) ||
+        !storeManualHomeDelivery(dashboard, changed)) {
+      reply("ERROR SAVE");
+      return false;
+    }
+    pairedHomeReply.delivery = PairedHomeDelivery::Manual;
+  } else {
+    const bool manualDashboard = payload.startsWith("h") && matchesHomeRequest(pairedHomeReply.request);
+    if (payload.length() > kDashboardLimit || !sameDigest(proof(String("delivery ") + payload), signature) ||
+        !(manualDashboard ? storeManualHomeDelivery(payload, changed) : storeHomeDelivery(payload, changed))) {
+      reply("ERROR DELIVERY");
+      return false;
+    }
+    if (manualDashboard && pairedHomeReply.delivery == PairedHomeDelivery::None)
+      pairedHomeReply.delivery = PairedHomeDelivery::Legacy;
   }
   homeChanged |= changed;
   reply(String("DELIVERY-SAVED ") + payload + " " + proof(String("delivery-saved ") + payload));
   return true;
+}
+
+bool finishPairedHome(uint32_t request, HomeRefreshResult result) {
+  if (!completeManualHomeRefresh(request, result)) return false;
+  pairedHomeReply = {};
+  if (result == HomeRefreshResult::Full) delivery_journal::record(0, journalLink(), "home", "saved");
+  homeChanged = true;
+  return true;
+}
+
+void reportHomeResult(const String& payload, const String& signature) {
+  if (payload.length() > 18 || !sameDigest(proof(String("home-result ") + payload), signature)) {
+    reply("ERROR AUTH");
+    return;
+  }
+  const int separator = payload.indexOf(',');
+  uint32_t request = 0;
+  if (separator < 0 || !parseHomeGeneration(payload.substring(0, separator), request) ||
+      !matchesHomeRequest(request)) {
+    reply("ERROR DELIVERY");
+    return;
+  }
+  const String status = payload.substring(separator + 1);
+  const auto delivery = pairedHomeReply.delivery;
+  HomeRefreshResult result;
+  if (status == "failed") {
+    result = HomeRefreshResult::Error;
+  } else if (delivery == PairedHomeDelivery::Legacy &&
+             (status == "full" || status == "partial" || status == "error")) {
+    result = HomeRefreshResult::Full;
+  } else if (status == "full" && delivery == PairedHomeDelivery::Manual) {
+    result = HomeRefreshResult::Full;
+  } else if (status == "error" && delivery == PairedHomeDelivery::None) {
+    result = HomeRefreshResult::Error;
+  } else {
+    reply("ERROR DELIVERY");
+    return;
+  }
+  if (!finishPairedHome(request, result)) { reply("ERROR DELIVERY"); return; }
+  reply(String("HOME-RESULT-SAVED ") + payload + " " + proof(String("home-result-saved ") + payload));
+}
+
+void reportLegacyHomeSaved(const String& first, const String& second) {
+  uint32_t request = 0;
+  const auto delivery = pairedHomeReply.delivery;
+  if (!second.isEmpty() || !parseHomeGeneration(first, request) || !matchesHomeRequest(request) ||
+      delivery == PairedHomeDelivery::Manual ||
+      !finishPairedHome(request, delivery == PairedHomeDelivery::Legacy
+          ? HomeRefreshResult::Full : HomeRefreshResult::Error)) {
+    reply("ERROR COMMAND");
+    return;
+  }
+  reply("OK");
 }
 
 void storeHolidayCalendar(const String& payload, const String& signature) {
@@ -831,6 +957,7 @@ bool handleRecorderWork(const String& command, const String& first, const String
   if (!workProtocol) { reply("ERROR COMMAND"); return true; }
   if (recordingRequestedDuringSync()) { reply("ERROR BUSY"); return true; }
   if (command == "WORK-NEXT") {
+    offeredWorkNote = 0;
     uint32_t after = 0;
     if (!second.isEmpty() || !decimal(first, INT32_MAX, after)) { reply("ERROR COMMAND"); return true; }
     if (!syncQueueReady()) { reply("ERROR BUSY"); return true; }
@@ -842,6 +969,12 @@ bool handleRecorderWork(const String& command, const String& first, const String
     SyncQueueEntry selected;
     visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
       if (entry.note <= static_cast<int>(after)) return true;
+#if PALA_STAGE3
+      if (!intakeProtocol && entry.kind == SyncQueueKind::Audio) {
+        const auto* note = queuedNote(entry.note);
+        if (note && note->processing) return true;
+      }
+#endif
       selected = entry;
       return false;
     });
@@ -854,7 +987,23 @@ bool handleRecorderWork(const String& command, const String& first, const String
       if (owner == Link::Bluetooth) bluetoothDrained = true;
       reply("EMPTY RECHECK");
     } else {
+      offeredWorkNote = selected.note;
       reply(String("WORK ") + selected.note + (selected.kind == SyncQueueKind::Audio ? " AUDIO" : " TEXT"));
+    }
+    return true;
+  }
+  if (command == "WORK-DEFER") {
+    uint32_t id = 0;
+    const auto* note = findIndexedNote(first);
+    if (!decimal(first, INT32_MAX, id) || !note || !note->hasText || !offeredWorkNote ||
+        id != static_cast<uint32_t>(offeredWorkNote) || !recordingSyncAllowed() ||
+        !(second == "destination_unavailable" || second == "account_unavailable" ||
+          second == "processing_disabled" || second == "plan_conflict" ||
+          second == "receipt_pending" || second == "provider_unavailable")) {
+      reply("ERROR COMMAND");
+    } else {
+      delivery_journal::record(id, journalLink(), "delivery", second.c_str());
+      reply("OK");
     }
     return true;
   }
@@ -897,6 +1046,10 @@ bool handleRecorderWork(const String& command, const String& first, const String
       if (grant == recorder_work::Claim::Granted || grant == recorder_work::Claim::Reconcile)
         stage2::transport(owner == Link::Usb ? "usb" : "ble",
                           grant == recorder_work::Claim::Granted ? "write" : "reconcile", id);
+      const char* reason = grant == recorder_work::Claim::Granted ? "claimed" :
+                           grant == recorder_work::Claim::Reconcile ? "reconcile" :
+                           grant == recorder_work::Claim::Conflict ? "plan_conflict" : "storage_unavailable";
+      if (id == static_cast<uint32_t>(offeredWorkNote)) delivery_journal::record(id, journalLink(), "delivery", reason);
       switch (grant) {
         case recorder_work::Claim::Granted: reply("CLAIMED"); break;
         case recorder_work::Claim::Reconcile: reply("RECONCILE"); break;
@@ -905,6 +1058,7 @@ bool handleRecorderWork(const String& command, const String& first, const String
       }
     } else if (finishRecorderDelivery(id, second)) {
       stage2::transport(owner == Link::Usb ? "usb" : "ble", "delivered", id);
+      delivery_journal::record(id, journalLink(), "delivery", "delivered");
       finishTransportRecording(id);
       homeChanged = true;
       reply(String("DELIVERED ") + id);
@@ -973,20 +1127,17 @@ void handleCommand(const String& command, const String& first, const String& sec
     }
     return;
   }
-  if (!authenticated) { reply("ERROR AUTH"); return; }
+  if (!authenticated || (link == Link::Bluetooth && sessionPeer != peer)) { reply("ERROR AUTH"); return; }
   RecordingWindow microphone;
   activityAt = millis();
-  if (PALA_RECORDER_FIRST && command == "HOME-REQUEST" && first.isEmpty()) {
-    reply(String("HOME ") + manualHomeRefreshRequest());
+  if (PALA_RECORDER_FIRST && command == "HOME-REQUEST" && first.isEmpty() && second.isEmpty()) {
+    reportHomeRequest();
+  }
+  else if (PALA_RECORDER_FIRST && command == "HOME-RESULT") {
+    reportHomeResult(first, second);
   }
   else if (PALA_RECORDER_FIRST && command == "HOME-SAVED") {
-    uint32_t request = 0;
-    if (!second.isEmpty() || !decimal(first, UINT32_MAX, request) || !completeManualHomeRefresh(request))
-      reply("ERROR COMMAND");
-    else {
-      homeChanged = true;
-      reply("OK");
-    }
+    reportLegacyHomeSaved(first, second);
   }
 #if PALA_STAGE2_BENCH
   else if (command == "BENCH" && owner == Link::Usb) {
@@ -1056,6 +1207,20 @@ void handleCommand(const String& command, const String& first, const String& sec
   }
   else if (deliveryOnly) reply("ERROR COMMAND");
 #if PALA_RECORDER_FIRST
+  else if (command == "JOURNAL") {
+    uint32_t before = 0;
+    if (!second.isEmpty() || !decimal(first, UINT32_MAX, before)) reply("ERROR COMMAND");
+    else if (recordingRequestedDuringSync()) reply("ERROR BUSY");
+    else {
+      delivery_journal::Entry row;
+      const auto result = delivery_journal::read(before, row);
+      if (result == delivery_journal::Read::Empty) reply("JOURNAL-END");
+      else if (result == delivery_journal::Read::Unavailable) reply("ERROR READ");
+      else reply(String("JOURNAL-ROW ") + row.sequence + " " + row.utc + " " + row.note + " " +
+                 delivery_journal::transports[row.transport - 1] + " " +
+                 delivery_journal::stages[row.stage - 1] + " " + delivery_journal::reasons[row.reason - 1]);
+    }
+  }
   else if ((command.startsWith("WORK-") || command == "NEXT" || command == "BATCH" ||
             command == "BATCH-NEXT" || command == "SELECT" || command == "META" ||
             command == "READ" || command == "AUDIO" || command == "TEXT" ||
@@ -1089,7 +1254,11 @@ void handleCommand(const String& command, const String& first, const String& sec
       const bool saved = silent
           ? writeNoteQueueState(selectedNote, "blocked", "no speech recognized") && clearRecorderProcessing(selectedNote)
           : markRecorderProcessing(selectedNote);
-      if (!saved) { reply("ERROR SAVE"); return; }
+      if (!saved) {
+        delivery_journal::record(selectedNote, journalLink(), "intake", "storage_unavailable");
+        reply("ERROR SAVE"); return;
+      }
+      delivery_journal::record(selectedNote, journalLink(), "intake", silent ? "no_speech" : "accepted");
       homeChanged = true;
       resetTransfer();
       reply("OK");
@@ -1140,6 +1309,9 @@ bool usbSyncChallengePending() {
 bool usbSyncWorking() { return usbSyncActive() && (downloadBytes > 0 || receivingWeather); }
 bool bluetoothSyncActive() { return syncActive(Link::Bluetooth); }
 bool readBluetoothAudio(const String& peer, uint32_t offset, uint8_t* data, size_t length) {
+#if PALA_STAGE3
+  if (acceptedAudio) return false;
+#endif
   if (!bluetoothSyncActive() || sessionPeer != peer || !selectedNote || !download ||
       offset != sentBytes || length == 0 || length > downloadBytes - sentBytes) return false;
   if (download.read(data, length) != length) {

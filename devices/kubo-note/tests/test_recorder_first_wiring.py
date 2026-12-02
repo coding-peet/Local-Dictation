@@ -7,6 +7,13 @@ FIRMWARE = ROOT / "pala_note/pala_note.ino"
 
 
 class RecorderFirstWiring(unittest.TestCase):
+    def test_deep_sleep_retains_completed_home_result_only(self):
+        # The native wake fixture serializes this exact record between processes.
+        source = (APP / "home_delivery.cpp").read_text(encoding="utf-8")
+        retained = [line.strip() for line in source.splitlines() if line.startswith("RTC_DATA_ATTR ")]
+        self.assertEqual(retained, ["RTC_DATA_ATTR RetainedManualHome lastManual{};"])
+        self.assertNotIn("manualPending", source.split("struct RetainedManualHome {", 1)[1].split("};", 1)[0])
+
     def test_recorder_build_uses_pending_store(self):
         notes = (APP / "notes.cpp").read_text(encoding="utf-8")
         sync = (APP / "sync_queue.cpp").read_text(encoding="utf-8")

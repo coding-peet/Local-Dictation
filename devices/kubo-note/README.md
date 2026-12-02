@@ -498,15 +498,41 @@ unfinished items in the Google Tasks list selected as the default destination.
 Zero means the list has no unfinished items. A dash means the count is
 unavailable. The Note keeps its latest snapshot offline.
 
-A stopwatch beside **Google** shows how many dictations are waiting for
-confirmation. Once the queue is empty, a check mark beside **Delivered**
-(**Doručené** in Slovak) appears above the local time of the last confirmed
-delivery. A plain **Google** label with a dash means there is no confirmed
-time to display.
+On Stage 3 RC8, **Waiting** (**Čaká sa**) counts recordings whose complete
+audio was accepted by a Bridge and whose filing is still pending. The Note
+can sleep while the PC transcribes. Once the Note has checked its queue and
+has a confirmed delivery time, **Delivered** (**Doručené**) shows that time.
+A dash means the value is currently unknown.
 
-After submitting a note over Wi-Fi, the Note fetches an update on the same
-connection and briefly checks again while delivery is pending. Bluetooth
-checks also run automatically while Home shows a pending delivery.
+With Wi-Fi first, an awake Note briefly checks for results from the Bridge
+that accepted the audio. Three upper-button taps on Home resume the same
+recording. If the recording was already filed, the Bridge can verify its
+receipt and refresh the open-task count.
+
+In RC11 a manual triple tap checks the configured open-task count and
+Codex allowance. **Obnovené** shows the local completion time after any
+valid reply from Bridge, including one with unchanged values or only
+one updated value. The Note retains the last known value for each omitted
+field. **Chyba** appears when the Note receives no usable reply. A dash
+stands for an unknown local completion time.
+
+Home keeps this result through deep sleep and wake. Background checks can
+update the counters while the manual result and time stay visible.
+Pending recordings show **Čaká sa**. Once a new delivery is confirmed,
+Home shows **Doručené** when the queue is empty. A later manual check can
+replace it. A complete power loss clears the retained manual result.
+
+For a stuck recording, read the most recent 32 diagnostic events over a
+paired link. Use the actual COM port or paired Note serial.
+
+~~~powershell
+py -B devices/kubo-note/mac-bridge/usb_sync.py --port COM24 --journal
+py -B devices/kubo-note/mac-bridge/usb_sync.py --bluetooth "PAIRED_SERIAL" --journal
+~~~
+
+The journal records the recording ID, transport, phase and reason, with UTC
+when available. `receipt_pending` means the Bridge still needs evidence of
+delivery. Leave the claim in place and sync again to check it.
 
 Connect the paired Note by USB to transfer and verify only the counters:
 

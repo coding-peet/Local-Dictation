@@ -24,6 +24,11 @@ class String : public std::string {
   bool isEmpty() const { return empty(); }
   String substring(size_t first) const { return substr(first); }
   String substring(size_t first, size_t end) const { return substr(first, end - first); }
+  int indexOf(char character) const {
+    const auto position = find(character);
+    return position == npos ? -1 : static_cast<int>(position);
+  }
+  bool startsWith(const char* prefix) const { return rfind(prefix, 0) == 0; }
   long toInt() const { return std::strtol(c_str(), nullptr, 10); }
   friend String operator+(const String& a, const String& b) {
     return static_cast<const std::string&>(a) + static_cast<const std::string&>(b);

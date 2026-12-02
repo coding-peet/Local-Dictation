@@ -7,6 +7,9 @@
 #include "transcript_storage.h"
 
 namespace recorder_work {
+// Filing contribution of a job held for SD recovery: -1 unknown, 0 terminal, 1 awaiting.
+struct RetainedJob { int note; int awaiting; };
+
 enum class Claim { Granted, Reconcile, Conflict, Error };
 
 inline bool validDigest(std::string_view digest) {
@@ -132,13 +135,18 @@ inline bool plan(const std::string& path, const std::string& claimPath,
   return true;
 }
 
-inline bool complete(const std::string& claimPath, const std::string& receiptPath, std::string_view digest) {
+inline bool complete(const std::string& claimPath, const std::string& receiptPath, std::string_view digest,
+                     void (*beforeNewReceipt)() = nullptr, void (*afterNewReceipt)() = nullptr) {
   if (!validDigest(digest)) return false;
   const auto receipt = note_transcript::inspect(receiptPath.c_str());
   if (note_transcript::committed(receipt))
     return note_transcript::sameBytes(storedPath(receiptPath, receipt).c_str(), digest);
-  if (receipt != note_transcript::Stored::Missing) return false;
-  return matchesClaim(claimPath, digest) &&
-         note_transcript::storeOnce(receiptPath.c_str(), digest);
+  if (receipt != note_transcript::Stored::Missing || !matchesClaim(claimPath, digest)) return false;
+  // Mask the previous Home snapshot before publishing a new terminal receipt.
+  // A reset between the two durable writes can then only leave an unknown display.
+  if (beforeNewReceipt) beforeNewReceipt();
+  if (!note_transcript::storeOnce(receiptPath.c_str(), digest)) return false;
+  if (afterNewReceipt) afterNewReceipt();
+  return true;
 }
 }

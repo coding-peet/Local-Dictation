@@ -129,6 +129,27 @@ class AsyncIntakeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(note.saved_text.decode(), "prvá druhá")
             self.assertEqual(note.commits, 1)
 
+    async def test_accepted_by_another_bridge_avoids_usb_and_ble_audio_reads(self):
+        note = IntakeNote()
+        note.processing = True
+        with tempfile.TemporaryDirectory() as folder, patch.object(Bridge, "_start_recording_worker"):
+            other = Bridge(Path(folder), {})
+            before = note.downloads.copy()
+            await asyncio.to_thread(usb_sync._drain_link, note, TOKEN, other, threading.Event(), device="test-note")
+
+            def exchange(frame):
+                note.write(frame)
+                note.read_until()
+                return note.read_until()
+
+            peer = GattPeer(TOKEN, bytes(range(16)), command=exchange)
+            link = BleLink(peer, asyncio.get_running_loop())
+            await link.initialize(TOKEN)
+            await asyncio.to_thread(usb_sync.drain_bluetooth_backlog, link, TOKEN, other, "test-note", threading.Event())
+            self.assertEqual(note.downloads, before)
+            self.assertTrue(note.processing)
+            self.assertEqual(note.commits, 0)
+
     async def test_empty_final_receipt_ends_processing_without_committing_or_dispatching(self):
         note = IntakeNote()
         note.processing = True

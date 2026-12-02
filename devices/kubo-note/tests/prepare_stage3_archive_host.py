@@ -28,19 +28,22 @@ def wifi_intake(network, sketch):
 
     context = extract(network, "struct WifiRecordingParts {", "static bool transcribeTextOnce")
     reader = extract(network, "  auto readTranscript =", "  if (count) {\n#if !PALA_BRIDGE_DISCOVERY")
+    missing = extract(network, '    if (status["missing"] != true)', "    useIntake =")
     runner = extract(network, "enum class WifiTranscription", "bool transcribe(const String&")
     # Redirect only the device mount to the test's isolated directory.
     runner = runner.replace('std::string("/sdcard")', 'fixtureMount')
     handoffs = extract(sketch, "std::vector<int> wifiHandoffs;", "#endif")
-    waiting = extract(sketch, "bool awaitingNextWifiSync(int note) {", "#endif")
+    waiting = extract(sketch, "bool manualWifiRetry(int note) {", "#endif")
+    follow = extract(sketch, "bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {", "#endif")
     advance = extract(sketch, "  if (processed == kWifiProcessingHandoff) {", "#endif")
     return (
         context + "\nbool transcribeTextOnce(const String&, String& text, int, WifiRecordingParts* parts = nullptr) {\n"
         "  if (!parts) return false;\n"
         "  const auto part = parts->index, count = parts->count, crc = parts->crc;\n"
-        + reader + "  return readTranscript(simulatedReply(part, count, crc));\n}\n"
+        + reader + "  const auto status = simulatedReply(part, count, crc);\n" + missing
+        + '  ++uploads; return false;\n}\n'
         + runner + handoffs + waiting
-        + "\nvoid advanceQueue(int visibleNote, int processed, bool transcribeOnly) {\n" + advance + "}\n"
+        + "\nvoid advanceQueue(int visibleNote, int processed, bool transcribeOnly) {\n" + advance + "}\n" + follow
     )
 
 
@@ -61,7 +64,25 @@ def silent_work(store):
     replay = replay.replace("  return base;", '  return "." + std::string(base);')
     replay = replay.replace('String("/sdcard")', 'String("./sdcard")')
     filing = store[store.index("recorder_work::Claim claimRecorderDelivery("):store.rindex("\n#endif")]
-    return processing + replay + scan + reserve + visits + status + filing
+    home = (Path(__file__).resolve().parents[1] / "pala_note/src/app/home_delivery.cpp").read_text(encoding="utf-8")
+    snapshot = home[home.index("namespace {"):home.index("void refreshHomeDeliveryAfterSubmission()")]
+    app = Path(__file__).resolve().parents[1] / "pala_note/src/app"
+    header = (app / "bridge_http_get.h").read_text(encoding="utf-8")
+    get = (app / "bridge_http_get.cpp").read_text(encoding="utf-8")
+    passive = header[header.index("struct BridgeGetHeader"):header.index("int pairedBridgeGet(")]
+    passive += get[get.index("static bool readBridgeStatus("):get.index("int pairedBridgeGet(")]
+    ui = (Path(__file__).resolve().parents[1] / "pala_note/src/app/ui.cpp").read_text(encoding="utf-8")
+    row_start = ui.index("  constexpr int left = W / 4, right = 3 * W / 4;", ui.index("void showIdle("))
+    row = ui[row_start:ui.index("  homeBridgeStatus.drawn(", row_start)]
+    sketch = (app.parents[1] / "pala_note.ino").read_text(encoding="utf-8")
+    manual = sketch[sketch.index("uint32_t homeRefreshStartedAt"):sketch.index("#if PALA_STAGE3\nbool wifiAudioAccepted")]
+    manual += sketch[sketch.index("bool pollManualHomeRefresh("):sketch.index("void refreshHomeMetadataWhenIdle")]
+    sleep_start = sketch.index("        // The lock overlays the last e-paper frame.")
+    sleep_end = sketch.index("        enterUltraSleep();", sleep_start) + len("        enterUltraSleep();")
+    manual += "\nvoid sleepAtIdleDeadline() {\n" + sketch[sleep_start:sleep_end] + "\n}\n"
+    return ("namespace manual_poll {\n" + manual + "}\n" +
+            snapshot + passive + processing + replay + scan + reserve + visits + status + filing +
+            "\nvoid paintHomeRow() {\n  const auto counts = homeDeliveryCounts();\n" + row + "}\n")
 
 
 def main():
@@ -71,11 +92,18 @@ def main():
     parser.add_argument("--wifi-intake", type=Path)
     parser.add_argument("--silent-work", type=Path)
     parser.add_argument("--display-pages", type=Path)
+    parser.add_argument("--home-result", type=Path)
     parser.add_argument("--archive-settings-version", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     source = (root / "pala_note/src/app/network.cpp").read_text(encoding="utf-8")
     args.output.write_text(handlers(source), encoding="utf-8", newline="\n")
+    if args.home_result:
+        usb = (root / "pala_note/src/app/usb_sync.cpp").read_text(encoding="utf-8")
+        blocks = (("bool decimal(", "int hexDigit("), ("bool sameDigest(", "String proof("),
+                  ("enum class PairedHomeDelivery", "void storeHolidayCalendar("))
+        args.home_result.write_text("".join(usb[usb.index(start):usb.index(end)] for start, end in blocks),
+                                    encoding="utf-8", newline="\n")
     if args.archive_settings_version:
         config = (root / "pala_note/src/app/note_config.cpp").read_text(encoding="utf-8")
         start = config.index("void addHeapUsage(")
@@ -88,6 +116,9 @@ def main():
         sketch = (root / "pala_note/pala_note.ino").read_text(encoding="utf-8")
     if args.wifi_intake:
         args.wifi_intake.write_text(wifi_intake(source, sketch), encoding="utf-8", newline="\n")
+        delivery = (root / "pala_note/src/app/home_delivery.cpp").read_text(encoding="utf-8")
+        args.wifi_intake.with_name("stage3_home_wifi.inc").write_text(
+            delivery[delivery.index("bool refreshHomeDelivery(bool "):], encoding="utf-8", newline="\n")
     if args.display_pages:
         start = sketch.index("void advanceDisplayPage(bool fromHome) {")
         stop = sketch.index("void enterAquarium()", start)

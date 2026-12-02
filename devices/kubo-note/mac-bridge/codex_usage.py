@@ -1,4 +1,5 @@
 """Read the signed-in Codex account's usage without starting a model session."""
+from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass
 import json
@@ -107,37 +108,64 @@ class CodexUsage:
         self.next_check = 0
         self.refreshing = False
 
-    def get(self, *, force=False):
+    def start_read(self, *, force=False):
+        """Return a receipt only when this call actually starts an account read."""
         now = time.monotonic()
         with self.lock:
-            if not self.refreshing and (force or now >= self.next_check):
-                self.next_check = now + 300
-                self.refreshing = True
-                threading.Thread(target=self._refresh, daemon=True).start()
-            if self.snapshot and now - self.sampled <= 900:
-                utc = time.time()
+            if self.refreshing or (not force and now < self.next_check):
+                return None
+            self.next_check = now + 300
+            self.refreshing = True
+            read = Future()
+            threading.Thread(target=self._refresh, args=(read,), daemon=True).start()
+            return read
 
-                def live(window):
-                    return window if window and (window[1] == 0 or window[1] > utc) else None
+    @staticmethod
+    def _live_snapshot(snapshot, sampled):
+        if snapshot is None or time.monotonic() - sampled > 900:
+            return None
+        utc = time.time()
+        if snapshot.sample_expires <= utc:
+            return None
 
-                five_hours = live(self.snapshot.five_hours)
-                weekly = live(self.snapshot.weekly)
-                if five_hours or weekly:
-                    return UsageSnapshot(five_hours, weekly, self.snapshot.sample_expires)
+        def live(window):
+            return window if window and (window[1] == 0 or window[1] > utc) else None
+
+        five_hours = live(snapshot.five_hours)
+        weekly = live(snapshot.weekly)
+        if five_hours or weekly:
+            return UsageSnapshot(five_hours, weekly, snapshot.sample_expires)
         return None
 
-    def _refresh(self):
+    def value(self, read=None, deadline=0):
+        with self.lock:
+            if read is not None and read.done():
+                completed, snapshot = read.result()
+                if completed <= deadline:
+                    verified = self._live_snapshot(snapshot, completed)
+                    if verified is not None:
+                        return verified, True
+            return self._live_snapshot(self.snapshot, self.sampled), False
+
+    def get(self, *, force=False):
+        self.start_read(force=force)
+        return self.value()[0]
+
+    def _refresh(self, read):
+        snapshot = None
         try:
             result = read_codex_rate_limits()
             snapshot = usage_snapshot(result, int(time.time()))
-            with self.lock:
-                self.snapshot = snapshot
-                self.sampled = time.monotonic()
         except (OSError, ValueError, RuntimeError, Empty, subprocess.SubprocessError):
             # A missing sign-in or status outage must leave Note sync operational.
             pass
         finally:
             with self.lock:
+                completed = time.monotonic()
+                if snapshot is not None:
+                    self.snapshot = snapshot
+                    self.sampled = completed
+                read.set_result((completed, snapshot))
                 self.refreshing = False
 
 

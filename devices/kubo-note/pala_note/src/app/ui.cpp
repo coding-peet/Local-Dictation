@@ -878,6 +878,9 @@ void drawHomeDeliveryLabel(int center, bool checked, TextId text, note_ui::Langu
     line(caron - 2, y - 1, caron, y + 1, BLACK);
     line(caron, y + 1, caron + 2, y - 1, BLACK);
     line(acute - 1, y + 1, acute + 2, y - 1, BLACK);
+  } else if (text == TextId::HomeRefreshed) {
+    const int acute = labelX + textW("Obnoven", 1) + textW("e", 1) / 2;
+    line(acute - 1, y + 1, acute + 2, y - 1, BLACK);
   } else if (text == TextId::HomeWaiting) {
     const int caron = labelX + textW("C", 1) / 2;
     const int acute = labelX + textW("Cak", 1) + textW("a", 1) / 2;
@@ -986,9 +989,14 @@ void showIdle(int pendingCount, int batteryPercent) {
   const auto waitingLabel = TextId::HomeGoogle;
 #endif
   const auto language = screenLanguage();
+  const auto* feedback = manualHomeFeedbackForRow(waiting);
   if (waiting > 0) {
     drawHomeDeliveryLabel(right, false, waitingLabel, language);
     drawHomeDeliveryCount(right, waiting, HomeCountIcon::Stopwatch);
+  } else if (feedback) {
+    const auto label = feedback->result == HomeRefreshResult::Error ? TextId::HomeRefreshError : TextId::HomeRefreshed;
+    drawHomeDeliveryLabel(right, false, label, language);
+    drawHomeDeliveryValue(right, feedback->localTime[0] ? feedback->localTime : "-");
   } else {
     const bool delivered = waiting == 0 && counts.lastDelivery[0];
     drawHomeDeliveryLabel(right, delivered, delivered ? TextId::Delivered : TextId::HomeGoogle, language);

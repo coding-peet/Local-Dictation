@@ -4,6 +4,11 @@
 
 class HomeDeliveryRefresh {
  public:
+  constexpr void invalidate() {
+    received_ = false;
+    attempted_ = false;
+  }
+
   constexpr void submitted(uint32_t now) {
     following_ = true;
     submittedAt_ = now;

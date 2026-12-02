@@ -30,7 +30,7 @@ class RecordingSyncInterruptWiring(unittest.TestCase):
             self.assertLess(interrupt.index(close), interrupt.index("captureMemory();"))
         self.assertNotIn("requestBacklogSync();", interrupt)
         self.assertNotIn("SyncTiming::Manual", interrupt)
-        command = between(USB, 'if (!authenticated) { reply("ERROR AUTH"); return; }', "bool syncActive(")
+        command = between(USB, 'if (!authenticated || (link == Link::Bluetooth && sessionPeer != peer)) { reply("ERROR AUTH"); return; }', "bool syncActive(")
         self.assertLess(command.index("RecordingWindow microphone"), command.index('command == "DELIVERY"'))
         advertise = between(MAIN, "bool startBacklogBluetooth(", "void handleBackgroundBrain(")
         self.assertNotIn("recordingSync.finish()", advertise)

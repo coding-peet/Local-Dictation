@@ -2,6 +2,130 @@
 
 ## B128 field acceptance, 2 December 2026
 
+### RC11 manual Home reply
+
+Triple-tap the upper button with the queue empty. A valid paired Bridge
+reply shows **Obnovené** and the local check time. This applies to unchanged
+data, a reply with only the open-task count or Codex allowance, and a
+valid reply with no fresh values. Omitted fields retain their previous
+values. A missing or invalid reply shows **Chyba**. A waiting recording
+or a newly confirmed delivery takes priority. The manual result survives
+deep sleep, and a background refresh leaves its time alone.
+
+The production ESP32-S3 build and native Stage 3 tests passed. The staged
+Bridge replied over loopback with both values, unchanged values, either
+value alone, and no fresh values. It rejected an unpaired request.
+The final Python run passed 553 tests and skipped one Android test
+because the JDK was unavailable.
+
+The RC11 image SHA-256 is
+`7b63129177ecd2b997b3d799e1ce7fa48dee1cab1c55d48d58a7788ea3f07546`.
+
+#### RC11 hardware results
+
+- Installed the 2,793,136-byte RC11 application on B128. The complete 8 MiB
+  readback matched the expected image byte for byte. The pre-update backup
+  matched every byte outside the new application image. The paired settings
+  readback reported `v2.0.0-stage3-rc11` and zero pending audio and deliveries.
+- At 20:48:52 UTC the Note acknowledged signed USB request 6 using the same
+  values as the seeded baseline, 2 open tasks and 31% weekly Codex allowance.
+  The operator reported that the refresh worked.
+- At 21:03:52 UTC the Note acknowledged signed USB request 7. This reply
+  carried only the current weekly Codex allowance of 31% and omitted the
+  open-task count. The operator read **Obnovené 22:03** on Home. The reported
+  open count was 21. The count immediately before this attempt was not
+  captured, so the device trial does not establish counter retention.
+  The native regression verifies retention of an omitted count.
+- With USB disconnected, the operator waited for the lock, woke the Note
+  with the lower button and read **Obnovené 22:03** again without another
+  triple tap. This verified both the label and the saved time across
+  battery-powered sleep and wake.
+- The managed RC11 HTTPS endpoint answered a paired Home request from the
+  PC with the pinned certificate. The managed Bridge and USB/Bluetooth
+  watcher were running at the end of the hardware trial. The USB checks
+  transferred Home metadata and used read-only provider requests.
+
+The physical RC11 checks cover Home refresh over USB and wake on battery.
+Native transport and receipt tests cover the Wi-Fi and Bluetooth paths,
+waiting precedence, and a new delivery taking priority.
+
+### RC10 retained Home result
+
+RC10 keeps the last completed manual check in ESP32 RTC memory during deep
+sleep. Full, partial and failed checks all use the local completion time.
+A background counter refresh can change the left column. The right column
+continues to show the manual result until a new manual check or delivery.
+A waiting count temporarily takes priority. Replaying an existing delivery
+receipt leaves a later manual result in place.
+
+The native suite starts separate processes for sleep and wake. Only the
+RTC record is copied between them. It checks all three outcomes, a newer
+delivery in the same minute, a stale request, a background refresh, and the
+transition from an unknown queue count to zero. The ESP32-S3 release ELF
+places the 20-byte retained record in `.rtc.data` and the active request
+in regular RAM. The release image SHA-256 is
+`062d1a87cd9b361633bae8f6636513ea93249247004c024c67ef379cf50b5db6`.
+
+Physical acceptance: on the B128, run a manual check, read its time, allow
+Home to lock and wake with the lower button. Check the same result and
+time before and after a background counter refresh.
+
+### RC9 manual Home refresh
+
+To check a manual refresh, triple-tap the upper button on unlocked Home
+with an empty recording queue. Leave the open count and the Codex allowance
+unchanged between two checks. Both checks should briefly show **Obnovené**
+when Bridge rereads every requested source. The previous delivery time
+should return afterwards.
+
+The test fixtures also retain exactly the same displayed values while one
+or both source reads fail. They expect **Čiastočne** with one of two sources
+verified and **Chyba** with neither verified. An older Bridge without a
+freshness result cannot report a full refresh. A pending recording and a
+new delivery receipt take precedence, including two receipts in one minute.
+A replay of an existing receipt preserves its original delivery time.
+
+The production ESP32-S3 build and native firmware tests passed. The
+packaged Bridge returned full, full, partial and error over loopback for
+the same 3 open tasks and 75% allowance. In the Python suite, 545 tests
+passed and one Android pairing test was skipped because the JDK was
+unavailable. Physical display acceptance on B128 remains open.
+
+RC9 application image SHA-256:
+`a6a0298ebae6cce58747b70d671f4500f8920401bfc0b3e0dafe57b664e841fa`
+
+### RC8 asynchronous recording sync
+
+The RC7 home-network trial on 2 December delivered one test task. Wi-Fi
+carried its audio and Bluetooth was active when Bridge recorded delivery.
+That trial did not establish end-to-end Wi-Fi filing.
+
+The RC8 host fixtures exercise the following sequence with synthetic audio:
+
+1. Bridge accepts the complete audio while transcription is pending.
+   Note returns to Home and the recording remains in the waiting count.
+2. Reopen the card and the intake database. Check the same recording and
+   checksum. An unrecognized peer cannot request the accepted audio again.
+3. Commit the returned transcript and resume filing. Drop a provider reply
+   after creation. Reconcile the original task and keep its ID.
+4. Publish the refreshed count and time. Include a stale count lookup in
+   flight, an uncertain SD scan, and an incomplete Home response at sleep.
+5. Read the bounded event journal over paired USB and Bluetooth. Recover
+   valid older entries after an interrupted write.
+
+The final ESP32-S3 build and the native firmware test suite passed. The
+Python device and Bridge suite passed 530 tests and skipped one Android
+pairing test because the JDK was unavailable. All 34 Bridge package files
+matched their SHA-256 manifest. The 2,789,168-byte RC8 application image
+has SHA-256 `7df8685fbb265989cb48b85936c9af50f8bdc1b49ea3e73d0c2add5701cb0977`.
+
+**Physical acceptance still required.** Use an uncabled B128 and an authorized
+test destination. Observe Waiting during a slow transcription, let Home lock,
+then wake the Note and triple tap. Check the same recording in the journal,
+the matching delivery time and the current open count on the display.
+Verify one provider task ID after another sync. Record which transport
+carried the final receipt before attributing success to Wi-Fi.
+
 ### Battery wake with the lower button
 
 On RC6 a short lower-button press left the lock on Home. Connecting USB

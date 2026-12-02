@@ -21,6 +21,7 @@ bool markRecorderProcessing(int note);
 bool clearRecorderProcessing(int note);
 bool recorderArchivedNoSpeech(int note);
 bool recorderProcessingPending();
+// -1 until the full active directory and any retained jobs establish an exact count.
 int recorderAwaitingFilingCount();
 bool recorderHasUnsubmittedAudio();
 #endif

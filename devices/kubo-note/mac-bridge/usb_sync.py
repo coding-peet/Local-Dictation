@@ -58,10 +58,13 @@ REPLY_TYPES = {
     "NAME": ("NAME-SAVED",),
     "CLOCK": ("CLOCK", "CLOCK-SAVED"),
     "BENCH": ("BENCH", "OK"),
+    "JOURNAL": ("JOURNAL-ROW", "JOURNAL-END"),
+    "WORK-DEFER": ("OK",),
     "DELIVERY": ("DELIVERY-SAVED",),
     "HOLIDAYS": ("HOLIDAYS-SAVED",),
     "HOME-REQUEST": ("HOME",),
     "HOME-SAVED": ("OK",),
+    "HOME-RESULT": ("HOME-RESULT-SAVED",),
     "WEATHER": ("OK",),
     "WEATHER-COMMIT": ("OK",),
     "WEATHER-READ": ("FORECAST",),
@@ -308,6 +311,94 @@ def _authenticate(port, tokens, *, hello_timeout=None, ack_timeout=None):
 def _check_stop(stop):
     if stop is not None and stop.is_set():
         raise InterruptedError("Pala USB sync stopped.")
+
+
+DEFER_REASONS = frozenset({"destination_unavailable", "account_unavailable", "processing_disabled",
+                          "plan_conflict", "receipt_pending", "provider_unavailable"})
+JOURNAL_REASONS = DEFER_REASONS | {"accepted", "saved", "delivered", "retry", "interrupted",
+                                   "storage_unavailable", "bridge_unavailable", "no_speech", "claimed", "reconcile"}
+
+
+def read_delivery_journal(link, token):
+    """Read the newest 32 safe events over a paired USB or BLE link, newest first."""
+    _paired_session(link, (token,), settings=True)
+    rows = []
+    before = 0
+    try:
+        for _ in range(32):
+            result = _exchange(link, f"JOURNAL {before}")
+            if result == ["JOURNAL-END"]:
+                break
+            if (len(result) != 7 or result[0] != "JOURNAL-ROW"
+                    or any(not re.fullmatch(r"[0-9]{1,10}", field) for field in result[1:4])
+                    or result[4] not in ("usb", "ble", "wifi")
+                    or result[5] not in ("intake", "transcript", "delivery", "home", "sync")
+                    or result[6] not in JOURNAL_REASONS):
+                raise UsbSyncError("Invalid Note diagnostic entry.")
+            sequence, utc, note = map(int, result[1:4])
+            if not 0 < sequence <= (before - 1 if before else 0xffffffff) or utc > 0xffffffff or note > 0x7fffffff:
+                raise UsbSyncError("Invalid Note diagnostic entry.")
+            rows.append(dict(sequence=sequence, utc=utc or None, note=note or None,
+                             transport=result[4], stage=result[5], reason=result[6]))
+            before = sequence
+        return rows
+    finally:
+        with contextlib.suppress(UsbSyncError, OSError):
+            _expect_ok(link, "CLOSE")
+
+
+def _bluetooth_journal(serial, enrollments):
+    import asyncio
+    from bluetooth_sync import watch_bluetooth
+
+    device = usb_identity(serial)
+    token = enrollments.tokens().get(device)
+    if not token:
+        raise UsbSyncError("Choose a Note paired with this Bridge.")
+    record = enrollments.devices().get(device)
+    stop = threading.Event()
+    rows = None
+    failed = False
+
+    def read(link, _device, paired_token, _settings, *, delivery_only=False):
+        nonlocal rows
+        if delivery_only:
+            return
+        rows = read_delivery_journal(link, paired_token)
+        stop.set()
+
+    def on_error(_error):
+        nonlocal failed
+        failed = True
+        stop.set()
+
+    timer = threading.Timer(45, stop.set)
+    timer.start()
+    try:
+        asyncio.run(watch_bluetooth({device: token}, stop, read, on_error,
+                                    enrollments=lambda: {device: record} if record else {},
+                                    settings_pending=lambda target: target == device))
+    finally:
+        timer.cancel()
+        stop.set()
+    if failed or rows is None:
+        raise UsbSyncError("Could not read the paired Note journal over Bluetooth.")
+    return rows
+
+
+def _report_deferred(link, note, reason):
+    # Older recorder firmware shares WORK4 but does not implement this advisory command.
+    if not getattr(link, "recorder_owner", False) or getattr(link, "defer_unsupported", False):
+        return
+    if not isinstance(reason, str) or reason not in DEFER_REASONS:
+        reason = "destination_unavailable"
+    try:
+        _expect_ok(link, f"WORK-DEFER {note} {reason}")
+    except UsbSyncError as error:
+        if _failure(error).FirmwareCode == "COMMAND":
+            link.defer_unsupported = True
+    except OSError:
+        pass
 
 
 def _download_blocks(port, command, size, stop=None):
@@ -585,12 +676,32 @@ def transfer_note_name(port, tokens, name):
             _expect_ok(port, "CLOSE")
 
 
-def manual_home_request(port, token, completed=None):
-    _paired_session(port, (token,))
+def manual_home_request(port, token, completed=None, *, outcome=None):
+    if completed is not None and (type(completed) is not int or not 0 < completed <= 0xffffffff or
+                                  outcome not in ("full", "partial", "error", "failed")):
+        raise UsbSyncError("Invalid Home refresh result.")
+    token, host, device = _paired_session(port, (token,))
     try:
         if completed is not None:
-            _expect_ok(port, f"HOME-SAVED {completed}")
-            return completed
+            for status in (("failed", "error") if outcome == "failed" else (outcome,)):
+                value = f"{completed},{status}"
+                signature = _proof(token, f"home-result {value}", host, device)
+                try:
+                    response = _exchange(port, f"HOME-RESULT {value} {signature}")
+                except UsbSyncError as error:
+                    code = _failure(error).FirmwareCode
+                    if status == "failed" and code == "DELIVERY":
+                        continue
+                    if code != "COMMAND":
+                        raise
+                    # Older firmware understands only a successful completion.
+                    if status == "full":
+                        _expect_ok(port, f"HOME-SAVED {completed}")
+                    return None
+                proof = _proof(token, f"home-result-saved {value}", host, device)
+                if len(response) != 3 or response[1] != value or not hmac.compare_digest(response[2], proof):
+                    raise UsbSyncError("Pala did not verify the Home refresh result.")
+                return completed
         try:
             response = _exchange(port, "HOME-REQUEST")
         except UsbSyncError as error:
@@ -601,6 +712,28 @@ def manual_home_request(port, token, completed=None):
                 int(response[1]) > 0xffffffff):
             raise UsbSyncError("Invalid Home refresh request.")
         return int(response[1])
+    finally:
+        with contextlib.suppress(OSError, UsbSyncError):
+            _expect_ok(port, "CLOSE")
+
+
+def _exchange_delivery(port, payload, token, host, device):
+    signature = _proof(token, f"delivery {payload}", host, device)
+    response = _exchange(port, f"DELIVERY {payload} {signature}")
+    proof = _proof(token, f"delivery-saved {payload}", host, device)
+    if len(response) != 3 or response[1] != payload or not hmac.compare_digest(response[2], proof):
+        raise UsbSyncError("Pala did not verify the delivery counters.")
+
+
+def transfer_manual_home(port, token, request, update):
+    token, host, device = _paired_session(port, (token,))
+    try:
+        _exchange_delivery(port, f"m,{request},{update}", token, host, device)
+        return True
+    except UsbSyncError as error:
+        if _failure(error).FirmwareCode == "DELIVERY":
+            return False  # Firmware with only the routine dashboard format.
+        raise
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
             _expect_ok(port, "CLOSE")
@@ -637,17 +770,13 @@ def transfer_delivery_counts(port, tokens, payload, *, dashboard=None):
     token, host, device = _paired_session(port, tokens)
     try:
         for candidate in candidates:
-            signature = _proof(token, f"delivery {candidate}", host, device)
             try:
-                response = _exchange(port, f"DELIVERY {candidate} {signature}")
+                _exchange_delivery(port, candidate, token, host, device)
             except UsbSyncError as error:
                 if candidate != payload and _failure(error).FirmwareCode == "DELIVERY":
                     continue  # Older firmware accepts an earlier format.
                 raise
-            proof = _proof(token, f"delivery-saved {candidate}", host, device)
-            if len(response) != 3 or response[1] != candidate or not hmac.compare_digest(response[2], proof):
-                raise UsbSyncError("Pala did not verify the delivery counters.")
-            return
+            return candidate
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
             _expect_ok(port, "CLOSE")
@@ -805,7 +934,8 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                 if final is not None:
                     _check_part_receipt(final, size - 1, size, final_crc)
                 handoff = final is None or final.get("pending") is True
-                if final is not None and handoff and reply[4] == "PROCESSING":
+                # A different paired Bridge may have accepted the audio. Only poll for its receipt.
+                if handoff and reply[4] == "PROCESSING":
                     return SyncedNote(selected, 0, "processing")
                 silent = final is not None and not handoff and final.get("text") == ""
             for index in range(size):
@@ -1144,24 +1274,27 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                 if options.get("plan") == "":
                     saved_plan = _exchange(link, f"WORK-PLAN {note} {plan.plan}")
                     if saved_plan != ["PLAN", plan.plan]:
+                        _report_deferred(link, note, "plan_conflict")
                         continue
                 claim_key = plan.digest
                 if getattr(link, "recorder_owner", False):
                     claim_key += "." + attempt_owner(bridge.state, device, note, plan)
                 claim = _exchange(link, f"WORK-CLAIM {note} {claim_key}")
                 if claim == ["CONFLICT"]:
+                    _report_deferred(link, note, "plan_conflict")
                     continue
                 if claim not in (["CLAIMED"], ["RECONCILE"]):
                     raise UsbSyncError("Invalid recorder delivery claim.")
                 mode = "write" if claim == ["CLAIMED"] else "reconcile"
                 if not settle_recorder_delivery(bridge.state, device, note, plan, mode):
+                    _report_deferred(link, note, "receipt_pending")
                     continue
                 _check_stop(stop)
                 if _exchange(link, f"WORK-DONE {note} {plan.digest}") != ["DELIVERED", str(note)]:
                     raise UsbSyncError("Pala did not confirm the delivery receipt.")
                 saved = True
-        except DestinationUnavailable:
-            pass  # Retain the transcript on the Note and continue other work.
+        except DestinationUnavailable as error:
+            _report_deferred(link, note, getattr(error, "reason_code", "destination_unavailable"))
         except (UsbSyncError, ValueError) as error:
             fault = _failure(error)
             if (one or only_note is not None
@@ -1296,14 +1429,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--port", help="Connected Pala USB port, for example COM24.")
+    mode.add_argument("--bluetooth", metavar="SERIAL", help="Read diagnostics from this paired Bluetooth Note.")
     mode.add_argument("--watch", action="store_true", help="Synchronize when a paired Pala appears.")
     parser.add_argument("--note", type=int, help="Select a specific pending note number.")
     metadata = parser.add_mutually_exclusive_group()
+    metadata.add_argument("--journal", action="store_true", help="Read recent Note diagnostic events as JSON.")
     metadata.add_argument("--weather-only", action="store_true", help="Sync the forecast without transcribing.")
     metadata.add_argument("--name-only", action="store_true", help="Sync the display name without transcribing.")
     metadata.add_argument("--delivery-only", action="store_true", help="Sync Google delivery counters without transcribing.")
     parser.add_argument("--managed", action="store_true", help="Stop on closure of the owning control pipe.")
     args = parser.parse_args()
+    if args.bluetooth and not args.journal:
+        parser.error("--bluetooth requires --journal.")
+    if args.journal and (args.watch or args.note is not None):
+        parser.error("--journal requires --port or --bluetooth and reads all recent note IDs.")
     if (args.watch and args.note is not None) or (args.managed and not args.watch):
         parser.error("--note requires --port, and --managed requires --watch.")
     if (args.weather_only or args.name_only or args.delivery_only) and args.note is not None:
@@ -1353,6 +1492,20 @@ def main():
                 if str(error) != "Pala reported COMMAND.":
                     raise
 
+        if args.journal:
+            if args.bluetooth:
+                rows = _bluetooth_journal(args.bluetooth, enrollments)
+            else:
+                from serial.tools.list_ports import comports
+
+                try:
+                    _, token = paired_port(comports(), args.port, tokens)
+                    with paired_link(args.port, token) as link:
+                        rows = read_delivery_journal(link, token)
+                except OSError:
+                    raise UsbSyncError("Could not read the paired Note journal over USB.") from None
+            print(json.dumps(rows, indent=2))
+            return
         if args.name_only:
             from serial.tools.list_ports import comports
 
@@ -1380,12 +1533,11 @@ def main():
             weather_revision = 0
             delivery_path = STATE / "google-delivery.sqlite"
 
-            def send_delivery(link, token, *, wait_for_sources=0, previous=None, manual=False):
+            def send_delivery(link, token, *, wait_for_sources=0, previous=None):
                 device = token_device(token)
                 queue = router.queue if router is not None else None
                 dashboard = home_dashboard_payload(STATE, config, device, queue=queue, version=4,
-                                                   wait_for_sources=wait_for_sources,
-                                                   **({"manual": True} if manual else {}))
+                                                   wait_for_sources=wait_for_sources)
                 if dashboard == previous:
                     return previous
                 payload = home_delivery_payload(STATE, config, device, queue=queue)
@@ -1553,15 +1705,34 @@ def main():
                 request = manual_home_request(link, token)
                 if not request:
                     return request
+                from pala_google import manual_home_response
+
                 with activity.step("settings"):
-                    send_delivery(link, token, wait_for_sources=4, manual=True)
+                    device = token_device(token)
+                    queue = router.queue if router is not None else None
+                    try:
+                        response = manual_home_response(STATE, config, device, queue=queue)
+                        outcome = "full"
+                        if not transfer_manual_home(link, token, request, response.update):
+                            dashboard, outcome = response.dashboard, response.outcome
+                            legacy = home_delivery_payload(STATE, config, device, queue=queue)
+                            saved = transfer_delivery_counts(link, (token,), legacy, dashboard=dashboard)
+                            if saved != dashboard:
+                                # h3 keeps one usage window. h2 can keep the Open count.
+                                retained = saved.startswith("h3,") or (saved.startswith("h2,") and
+                                                                       not saved.startswith("h2,-1,"))
+                                outcome = "partial" if outcome == "full" and retained else "error"
+                    except (OSError, ValueError, UsbSyncError, sqlite3.Error):
+                        with contextlib.suppress(OSError, UsbSyncError):
+                            manual_home_request(link, token, completed=request, outcome="failed")
+                        raise
+                    manual_home_request(link, token, completed=request, outcome=outcome)
                     send_holidays(link, (token,))
                     send_name(link, token)
                 with activity.step("weather"):
                     forecast = weather.get()
                     if forecast is not None:
                         send_forecast(link, token, forecast)
-                manual_home_request(link, token, completed=request)
                 return request
 
             def refresh_usb(port, token):

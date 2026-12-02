@@ -15,6 +15,7 @@ py -B (Join-Path $PSScriptRoot 'prepare_stage3_archive_host.py') $include `
     --wifi-intake (Join-Path $stage3Output 'stage3_wifi_intake.inc') `
     --silent-work (Join-Path $stage3Output 'stage3_silent_work.inc') `
     --display-pages (Join-Path $stage3Output 'stage3_display_pages.inc') `
+    --home-result (Join-Path $stage3Output 'stage3_home_result.inc') `
     --archive-settings-version (Join-Path $stage3Output 'archive_settings_version.inc')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -48,6 +49,11 @@ set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemR
 call "$vcvars" >nul
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 set "NOTE=$note"
+cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_home_result.cpp" /Fe:test_stage3_home_result.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_stage3_home_result.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 paired Home result cases passed.
 cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_display_pages.cpp" /Fe:test_stage3_display_pages.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_display_pages.exe
@@ -81,7 +87,14 @@ cl /nologo /EHsc /std:c++20 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\test
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_silent_work.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
-for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events) do (
+for %%R in (full partial error delivered) do (
+  test_stage3_silent_work.exe sleep %%R "$captureFixture-rtc"
+  if errorlevel 1 exit /b 1
+  test_stage3_silent_work.exe wake %%R "$captureFixture-rtc"
+  if errorlevel 1 exit /b 1
+)
+echo Stage 3 Home outcomes survived deep-sleep restart cases.
+for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events test_delivery_journal) do (
   cl /nologo /EHsc /O2 /std:c++20 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\%%T.cpp" /Fe:%%T.exe
   if errorlevel 1 exit /b 1
   %%T.exe
@@ -96,5 +109,8 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 "@ | Set-Content -LiteralPath $launcher -Encoding ascii
 
 Push-Location -LiteralPath $stage3Output
-try { & $env:ComSpec /d /c stage3-host-tests.cmd } finally { Pop-Location }
+try { & $env:ComSpec /d /c stage3-host-tests.cmd } finally {
+    Pop-Location
+    if (Test-Path -LiteralPath "$captureFixture-rtc") { Remove-Item -LiteralPath "$captureFixture-rtc" }
+}
 exit $LASTEXITCODE

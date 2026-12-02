@@ -11,6 +11,8 @@ struct PalaPerformanceStats {
 PalaPerformanceStats palaPerformanceStats();
 void palaSetBackgroundNetworkMode(bool active);
 bool palaBackgroundNetworkMode();
+void setWifiFollowupDeadline(uint32_t startedAt, uint32_t budgetMs);
+uint32_t wifiFollowupBudget(uint32_t requestedMs);
 
 bool transcribe(const String& wavPath, int noteNum);
 bool transcribeQuestion(const String& wavPath, String& question);
@@ -31,7 +33,7 @@ bool playBrainSpeech(const String& text, const char* fallbackPath, int sourceCou
                      bool fast = true, uint32_t* interruptedRecEdge = nullptr);
 // No transcript was committed. Bridge has durable audio for every part.
 constexpr int kWifiProcessingHandoff = -1;
-int processPendingNotes(int preferredNote = -1, int maxNotes = 1);
+int processPendingNotes(int preferredNote = -1, int maxNotes = 1, bool exactNoteOnly = false, bool retryNow = false);
 bool recordingRequestedDuringSync();
 
 void setupTransferServer();

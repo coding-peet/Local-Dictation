@@ -63,8 +63,8 @@ def note_title(body):
         if _valid_title(title):
             return title
     except Exception as error:
-        raise DestinationUnavailable("The configured model could not title the note.") from error
-    raise DestinationUnavailable("The configured model returned an unusable title.")
+        raise DestinationUnavailable("The configured model could not title the note.", reason_code="provider_unavailable") from error
+    raise DestinationUnavailable("The configured model returned an unusable title.", reason_code="provider_unavailable")
 
 
 def shopping_products(products):
@@ -241,7 +241,7 @@ def attempt_owner(state, device, note, plan):
                          (plan.digest,)).fetchone()
         if row:
             if row[:2] != (device.casefold(), note) or not re.fullmatch(r"[a-f0-9]{32}", row[2]):
-                raise DestinationUnavailable("The recorder attempt journal is inconsistent.")
+                raise DestinationUnavailable("The recorder attempt journal is inconsistent.", reason_code="plan_conflict")
             return row[2]
         owner = secrets.token_hex(16)
         db.execute("INSERT INTO recorder_attempts VALUES (?,?,?,?)", (plan.digest, device.casefold(), note, owner))
@@ -269,7 +269,7 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
 
     active = processing_config(state, config)
     if active["processing_mode"] != "kubo":
-        raise DestinationUnavailable("Bridge is set to transcription only.")
+        raise DestinationUnavailable("Bridge is set to transcription only.", reason_code="processing_disabled")
     if "workspace_tasks_delivery" in active:
         from workspace_tasks_delivery import prepare_workspace_delivery
 
@@ -295,7 +295,7 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
             # Scope a claim for 'primary' to the current OAuth authorization.
             identity = credentials.account or hashlib.sha256(credentials.refresh_token.encode()).hexdigest()
         except Exception as error:
-            raise DestinationUnavailable("Google Calendar authorization is unavailable.") from error
+            raise DestinationUnavailable("Google Calendar authorization is unavailable.", reason_code="account_unavailable") from error
         digest = plan_digest(device, note, captured, text, identity, target, kind, plan, [zone.key, event])
         yield CalendarDelivery(digest, plan, event, active, state, credentials)
         return
@@ -321,7 +321,7 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
                 matches = [row for row in items(api.tasklists(), maxResults=100)
                            if isinstance(row.get("title"), str) and _spoken_title(row["title"]) == title]
             except Exception as error:
-                raise DestinationUnavailable("The spoken Tasks list could not be checked.") from error
+                raise DestinationUnavailable("The spoken Tasks list could not be checked.", reason_code="provider_unavailable") from error
             if len(matches) == 1:
                 target = matches[0]
         if (not isinstance(target, dict) or target.get("provider", "tasks") != "tasks" or
@@ -331,9 +331,9 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
         try:
             account = api.tasklists().get(tasklist="@default").execute().get("id")
         except Exception as error:
-            raise DestinationUnavailable("The Tasks account could not be checked.") from error
+            raise DestinationUnavailable("The Tasks account could not be checked.", reason_code="provider_unavailable") from error
         if not isinstance(account, str) or not account or account == "@default":
-            raise DestinationUnavailable("The authenticated Tasks account could not be identified.")
+            raise DestinationUnavailable("The authenticated Tasks account could not be identified.", reason_code="account_unavailable")
         _verify_task_list(api, target)
         caption_required = modern and not purchase and bool(task_presentation(entries[0])[1])
         if caption_required and len(entries[0]) > 8000:
@@ -366,6 +366,16 @@ def settle_recorder_delivery(state, device, note, plan, mode):
     return True
 
 
+def pending_reply(payload, reason):
+    reply = {"confirmed": False}
+    if payload.get("reasonCodes") is True:
+        reply["reason"] = reason if reason in {
+            "destination_unavailable", "account_unavailable", "processing_disabled",
+            "provider_unavailable", "plan_conflict", "receipt_pending",
+        } else "destination_unavailable"
+    return reply
+
+
 def dispatch_work(state, config, route, device, payload):
     if not isinstance(payload, dict):
         raise ValueError("Invalid recorder work request.")
@@ -384,9 +394,10 @@ def dispatch_work(state, config, route, device, payload):
                 reply["plan"] = plan.plan or "LEGACY"
             return reply
         if payload.get("digest") != plan.digest:
-            return {"confirmed": False}
+            return pending_reply(payload, "plan_conflict")
         if (payload.get("ownerProtocol") is True and
                 payload.get("owner") != attempt_owner(state, device, payload["note"], plan)):
-            return {"confirmed": False}
+            return pending_reply(payload, "plan_conflict")
         confirmed = settle_recorder_delivery(state, device, payload["note"], plan, payload.get("mode"))
-        return {"confirmed": confirmed, "digest": plan.digest}
+        reply = {"confirmed": True} if confirmed else pending_reply(payload, "receipt_pending")
+        return {**reply, "digest": plan.digest}

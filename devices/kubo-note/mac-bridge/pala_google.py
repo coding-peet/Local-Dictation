@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 from collections import Counter
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -90,6 +91,10 @@ ANOTHER_COMMAND = re.compile(
 
 class DestinationUnavailable(RuntimeError):
     """The authorized target has not been resolved or a write has not started."""
+
+    def __init__(self, message="", *, reason_code="destination_unavailable"):
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 def canonical(text):
@@ -523,11 +528,13 @@ class GeneralTaskCount:
         self.key = None
         self.count = None
         self.changed_at = 0
+        self.last_receipt = None
         self.next_check = 0
         self.refreshing = False
         self.revision = 0
 
-    def get(self, state, target, *, force=False):
+    def start_read(self, state, target, *, force=False):
+        """Return a receipt only when this call actually starts a provider read."""
         key = (state, target["id"], target["title"])
         now = time.monotonic()
         with self.lock:
@@ -536,33 +543,60 @@ class GeneralTaskCount:
                 self.count = None
                 self.next_check = 0
                 self.revision += 1
-            if not self.refreshing and (force or now >= self.next_check):
-                self.refreshing = True
-                self.next_check = now + 60
-                threading.Thread(target=self._refresh, args=(key, target, self.revision), daemon=True).start()
-            if self.count is not None and now - self.changed_at <= 300:
-                return self.count
-        return -1
+            if self.refreshing or (not force and now < self.next_check):
+                return None
+            self.refreshing = True
+            self.next_check = now + 60
+            read = Future()
+            threading.Thread(target=self._refresh, args=(key, target, self.revision, read), daemon=True).start()
+            return read
 
-    def invalidate(self, state, target):
+    def value(self, state, target, read=None, deadline=0):
+        key = (state, target["id"], target["title"])
         with self.lock:
-            if self.key == (state, target["id"], target["title"]):
+            if key != self.key:
+                return -1, False
+            now = time.monotonic()
+            if read is not None and read.done():
+                completed, revision, count = read.result()
+                if (count is not None and revision == self.revision and completed <= deadline
+                        and now - completed <= 300):
+                    return count, True
+            if self.count is not None and now - self.changed_at <= 300:
+                return self.count, False
+            return -1, False
+
+    def get(self, state, target, *, force=False):
+        self.start_read(state, target, force=force)
+        return self.value(state, target)[0]
+
+    def invalidate(self, state, target, *, confirmed_at=None):
+        key = (state, target["id"], target["title"])
+        with self.lock:
+            if confirmed_at is not None:
+                # USB/BLE workers can settle in another process sharing this database.
+                if self.last_receipt and self.last_receipt[0] == key and self.last_receipt[1] >= confirmed_at:
+                    return
+                self.last_receipt = (key, confirmed_at)
+            if self.key == key:
                 self.count = None
                 self.next_check = 0
                 self.revision += 1
 
-    def _refresh(self, key, target, revision):
+    def _refresh(self, key, target, revision, read):
+        count = None
         try:
             count = count_open_general_tasks(key[0], target)
-            with self.lock:
-                if self.key == key and self.revision == revision:
-                    self.count = count
-                    self.changed_at = time.monotonic()
         except Exception:
             # Retain the last good count briefly when the account is offline.
             pass
         finally:
             with self.lock:
+                completed = time.monotonic()
+                if self.key == key and self.revision == revision and count is not None:
+                    self.count = count
+                    self.changed_at = completed
+                read.set_result((completed, revision, count))
                 self.refreshing = False
 
 
@@ -603,43 +637,106 @@ def home_codex_usage(state, config):
     return None
 
 
-def home_dashboard_payload(state, config, device, *, queue=None, version=2, wait_for_sources=0, manual=False):
-    from note_web import processing_config
-
-    active = processing_config(state, config)
-    bindings = active["google_routes"] if active["processing_mode"] == "kubo" else {}
-    deadline = time.monotonic() + wait_for_sources
-    include_usage = bool(device and version >= 3)
+def _dashboard_delivery(state, active, device, queue):
     target = _general_task_target(active) if device else None
-    expect_usage = include_usage and (manual or active["processing_mode"] == "kubo")
-    if manual:
-        from codex_usage import codex_usage
-
-        count = general_task_count.get(state, target, force=True) if target else -1
-        usage = codex_usage.get(force=True) if expect_usage else None
-        while (target and general_task_count.refreshing) or (expect_usage and codex_usage.refreshing):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(.2, remaining))
-        count = general_task_count.get(state, target) if target else -1
-        usage = codex_usage.get() if expect_usage else None
-    else:
-        count = general_open_count(state, config) if device else -1
-        usage = home_codex_usage(state, config) if include_usage else None
-        while (target and count < 0) or (expect_usage and usage is None):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(.2, remaining))
-            if target and count < 0:
-                count = general_open_count(state, config)
-            if expect_usage and usage is None:
-                usage = home_codex_usage(state, config)
     waiting, confirmed = 0, None
     if device and (queue is not None or (state / "google-delivery.sqlite").is_file()):
         queue = queue if queue is not None else DeliveryQueue(state)
+        bindings = active["google_routes"] if active["processing_mode"] == "kubo" else {}
         _, _, waiting, confirmed = queue.home_counts(device, bindings, with_last=True)
+    if target and confirmed is not None:
+        general_task_count.invalidate(state, target, confirmed_at=confirmed)
+    return target, waiting, confirmed, queue
+
+
+@dataclass(frozen=True)
+class ManualHomeResponse:
+    dashboard: str
+    outcome: str
+    update: str
+
+
+def manual_home_response(state, config, device, *, queue=None, version=4, wait_for_sources=4):
+    """Read the requested providers once and build both manual Home response formats."""
+    from codex_usage import codex_usage
+    from note_web import processing_config
+
+    deadline = time.monotonic() + wait_for_sources
+    target, waiting, confirmed, queue = _dashboard_delivery(state, processing_config(state, config), device, queue)
+    expect_usage = bool(device and version >= 3)
+    count_read = usage_read = None
+    while True:
+        # A prior in-flight read may supply display data. Wait for the slot to start our own.
+        if target and count_read is None:
+            count_read = general_task_count.start_read(state, target, force=True)
+        if expect_usage and usage_read is None:
+            usage_read = codex_usage.start_read(force=True)
+        count_pending = target and (count_read is None or not count_read.done())
+        usage_pending = expect_usage and (usage_read is None or not usage_read.done())
+        if not count_pending and not usage_pending:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.05, remaining))
+        if time.monotonic() >= deadline:
+            break
+
+    count, count_verified = -1, False
+    if device:
+        # Another process can settle a delivery or rebind General while these reads run.
+        current = processing_config(state, config)
+        current_target, waiting, confirmed, _ = _dashboard_delivery(state, current, device, queue)
+        if target and current_target == target:
+            count, count_verified = general_task_count.value(state, target, count_read, deadline)
+    usage, usage_verified = codex_usage.value(usage_read, deadline) if expect_usage else (None, False)
+    verified = count_verified + usage_verified
+    if verified == 0:
+        outcome = "error"
+    elif verified == bool(target) + expect_usage:
+        outcome = "full"
+    else:
+        outcome = "partial"
+
+    dashboard = _format_dashboard(count, waiting, confirmed, usage, version)
+    update = _format_dashboard(count if count_verified else -1, waiting, confirmed,
+                               usage if usage_verified else None, version)
+    return ManualHomeResponse(dashboard, outcome, update)
+
+
+def manual_home_dashboard(state, config, device, *, queue=None, version=4, wait_for_sources=4):
+    """Return the legacy Home data and verification status."""
+    response = manual_home_response(state, config, device, queue=queue, version=version,
+                                    wait_for_sources=wait_for_sources)
+    return response.dashboard, response.outcome
+
+
+def home_dashboard_payload(state, config, device, *, queue=None, version=2, wait_for_sources=0, manual=False):
+    from note_web import processing_config
+
+    if manual:
+        return manual_home_dashboard(state, config, device, queue=queue, version=version,
+                                     wait_for_sources=wait_for_sources)[0]
+    active = processing_config(state, config)
+    deadline = time.monotonic() + wait_for_sources
+    target, waiting, confirmed, _ = _dashboard_delivery(state, active, device, queue)
+    include_usage = bool(device and version >= 3)
+    expect_usage = include_usage and active["processing_mode"] == "kubo"
+    count = general_open_count(state, config) if device else -1
+    usage = home_codex_usage(state, config) if include_usage else None
+    while (target and count < 0) or (expect_usage and usage is None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.2, remaining))
+        if target and count < 0:
+            count = general_open_count(state, config)
+        if expect_usage and usage is None:
+            usage = home_codex_usage(state, config)
+    return _format_dashboard(count, waiting, confirmed, usage, version)
+
+
+def _format_dashboard(count, waiting, confirmed, usage, version):
     local_time = (datetime.fromtimestamp(confirmed, ZoneInfo("Europe/Bratislava")).strftime("%H:%M")
                   if confirmed is not None else "-")
     counts = f"{count},{waiting},{local_time}"
@@ -659,9 +756,13 @@ def _api(state, service, version, scope, token):
 
     try:
         credentials = google_credentials(state, scopes=[scope], token_name=token)
+    except Exception as error:
+        raise DestinationUnavailable(f"Google {service} credentials are unavailable.",
+                                     reason_code="account_unavailable") from error
+    try:
         return build(service, version, credentials=credentials, cache_discovery=False)
     except Exception as error:
-        raise DestinationUnavailable(f"Google {service} authorization or service is unavailable.") from error
+        raise DestinationUnavailable(f"Google {service} is unavailable.", reason_code="provider_unavailable") from error
 
 
 def bound_task_list(state, requested_title, *, spoken=False):
@@ -679,7 +780,10 @@ def _verify_task_list(api, target):
     try:
         current = api.tasklists().get(tasklist=target["id"]).execute()
     except Exception as error:
-        raise DestinationUnavailable("The bound Google Tasks list could not be verified.") from error
+        status = getattr(getattr(error, "resp", None), "status", None)
+        reason = ("account_unavailable" if status in (401, 403) else
+                  "destination_unavailable" if status == 404 else "provider_unavailable")
+        raise DestinationUnavailable("The bound Google Tasks list could not be verified.", reason_code=reason) from error
     if current.get("id") != target["id"] or current.get("title") != target["title"]:
         raise DestinationUnavailable("The bound Google Tasks list changed.")
 

@@ -16,6 +16,35 @@ from bridge import Handler
 
 
 class DeliveryTransportTests(unittest.TestCase):
+    def test_result_readiness_tracks_durable_audio_for_only_the_paired_note(self):
+        import zlib
+        from test_long_recording import wav
+        handler = Handler.__new__(Handler)
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            store = recording_parts.SegmentedTranscription(state)
+            bridge = Mock(state=state, recording_parts=store, config={
+                "token": "main", "device_tokens": {"note": "first", "other": "second"},
+            })
+            handler.server = SimpleNamespace(bridge=bridge)
+            handler.path = "/pala/ready"
+            handler.send_json = Mock()
+            def poll(token="first"):
+                handler.headers = {"Authorization": "Bearer " + token, "X-Pala-Result": "42",
+                                   "X-Pala-Intake": "1"}
+                handler.do_GET()
+                return handler.send_json.call_args.args[0]
+            pcm = b"xx" * 512
+            self.assertEqual(poll(), 404)
+            self.assertFalse(store.database.exists())
+            self.assertFalse(store.intake.exists())
+            store.enqueue("note", 42, 0, 1, zlib.crc32(pcm), wav(pcm))
+            self.assertEqual(poll("second"), 404)
+            self.assertEqual(poll(), 200)
+            self.assertTrue(store.process_next(lambda _: {"text": "fixture"}))
+            self.assertEqual(poll(), 200)
+            bridge.local_transcription_status.assert_not_called()
+
     def test_delivery_readiness_does_not_depend_on_asr(self):
         handler = Handler.__new__(Handler)
         with tempfile.TemporaryDirectory() as folder:

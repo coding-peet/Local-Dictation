@@ -550,9 +550,6 @@ class PalaGoogleTests(unittest.TestCase):
             send.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class HomeDashboardTests(unittest.TestCase):
     def test_routine_home_shows_verified_zero_while_delivery_is_paused(self):
         from pala_google import home_dashboard_payload
@@ -629,3 +626,195 @@ class HomeDashboardTests(unittest.TestCase):
              patch("pala_google.general_open_count", return_value=17):
             self.assertRegex(home_dashboard_payload(Path("."), config, "note", queue=queue),
                              r"^h2,17,2,[0-9]{2}:[0-9]{2}$")
+
+
+class ManualHomeDashboardTests(unittest.TestCase):
+    """Drive the real caches with deterministic worker completion and fake provider I/O."""
+
+    def setUp(self):
+        import codex_usage
+        import pala_google
+
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.target = {"id": "general", "title": "General"}
+        self.config = {"processing_mode": "transcribe", "google_routes": {"general": self.target}}
+        self.now = 100.0
+        self.utc = 1_900_000_000
+        self.work = []
+        self.count_cache = pala_google.GeneralTaskCount()
+        self.usage_cache = codex_usage.CodexUsage()
+        self.enterContext(patch.object(pala_google, "general_task_count", self.count_cache))
+        self.enterContext(patch.object(codex_usage, "codex_usage", self.usage_cache))
+        self.count = self.enterContext(patch.object(pala_google, "count_open_general_tasks", return_value=0))
+        self.usage_data = {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 25,
+                                                       "resetsAt": self.utc + 3000}}}
+        self.usage = self.enterContext(patch.object(codex_usage, "read_codex_rate_limits",
+                                                    return_value=self.usage_data))
+        self.enterContext(patch("pala_google.threading.Thread", side_effect=self.defer))
+        self.enterContext(patch("pala_google.time.monotonic", side_effect=lambda: self.now))
+        self.enterContext(patch("pala_google.time.time", side_effect=lambda: self.utc))
+        self.sleep = self.enterContext(patch("pala_google.time.sleep", side_effect=self.advance))
+        self.dashboard = "h4,0,0,-,1900000900,75,1900003000,-1,0"
+
+    def defer(self, *, target, args=(), **unused):
+        return Mock(start=lambda: self.work.append(lambda: target(*args)))
+
+    def advance(self, seconds):
+        self.now += seconds
+        workers, self.work = self.work, []
+        for run in workers:
+            run()
+
+    def refresh(self, **kwargs):
+        from pala_google import manual_home_dashboard
+
+        return manual_home_dashboard(self.state, self.config, "note", **kwargs)
+
+    def test_sparse_response_includes_unchanged_values_verified_by_each_request(self):
+        from pala_google import manual_home_response
+
+        for attempt in range(1, 3):
+            response = manual_home_response(self.state, self.config, "note")
+            self.assertEqual(response.dashboard, self.dashboard)
+            self.assertEqual(response.outcome, "full")
+            self.assertEqual(response.update, self.dashboard)
+            self.assertEqual((self.count.call_count, self.usage.call_count), (attempt, attempt))
+
+    def test_sparse_response_excludes_stale_sources_but_keeps_delivery_data(self):
+        from pala_google import manual_home_response
+
+        self.assertEqual(self.refresh(), (self.dashboard, "full"))
+        queue = Mock()
+        # 09:15 local time in November. This receipt also invalidates the old count once.
+        queue.home_counts.return_value = ("2026-11-20", 8, 2, 1795162500)
+        self.assertEqual(manual_home_response(self.state, self.config, "note", queue=queue).update,
+                         "h4,0,2,09:15,1900000900,75,1900003000,-1,0")
+        cases = (
+            (True, False, "partial", "h4,-1,2,09:15,1900000900,75,1900003000,-1,0"),
+            (False, True, "partial", "h2,0,2,09:15"),
+            (True, True, "error", "h2,-1,2,09:15"),
+        )
+        for count_failed, usage_failed, outcome, expected in cases:
+            with self.subTest(count_failed=count_failed, usage_failed=usage_failed):
+                self.count.side_effect = OSError("offline") if count_failed else None
+                self.usage.side_effect = RuntimeError("signed out") if usage_failed else None
+                response = manual_home_response(self.state, self.config, "note", queue=queue)
+                self.assertEqual(response.dashboard, "h4,0,2,09:15,1900000900,75,1900003000,-1,0")
+                self.assertEqual(response.outcome, outcome)
+                self.assertEqual(response.update, expected)
+
+    def test_sparse_response_reports_delivery_confirmed_during_an_allowance_only_read(self):
+        from pala_google import manual_home_response
+
+        self.config["google_routes"] = {}
+        self.utc = int(datetime(2026, 11, 20, 8, 15, tzinfo=timezone.utc).timestamp())
+
+        def settle(seconds):
+            self.advance(seconds)
+            DeliveryQueue(self.state).record_recorder_delivery("note", 42)
+
+        self.sleep.side_effect = settle
+        response = manual_home_response(self.state, self.config, "note")
+        self.assertEqual(response.outcome, "full")
+        self.assertRegex(response.update, r"^h4,-1,0,09:15,")
+
+    def test_unchanged_count_and_allowance_are_each_read_once_per_request(self):
+        self.assertEqual(self.refresh(), (self.dashboard, "full"))
+        self.assertEqual(self.refresh(), (self.dashboard, "full"))
+        self.assertEqual((self.count.call_count, self.usage.call_count), (2, 2))
+
+    def test_failed_reads_preserve_usable_values_without_confirming_freshness(self):
+        self.assertEqual(self.refresh(), (self.dashboard, "full"))
+        self.count.side_effect = OSError("offline")
+        self.usage.return_value = {"rateLimits": {}}
+        self.assertEqual(self.refresh(), (self.dashboard, "error"))
+        self.assertEqual((self.count.call_count, self.usage.call_count), (2, 2))
+
+    def test_only_the_successful_source_confirms_a_partial_read(self):
+        self.count.side_effect = OSError("offline")
+        self.assertEqual(self.refresh(), (self.dashboard.replace("h4,0,", "h4,-1,"), "partial"))
+        self.count.side_effect = None
+        self.usage.side_effect = RuntimeError("signed out")
+        self.assertEqual(self.refresh(), (self.dashboard, "partial"))
+
+    def test_inflight_reads_from_before_the_request_cannot_confirm_it(self):
+        self.count.side_effect = [0, OSError("offline")]
+        self.usage.side_effect = [self.usage_data, RuntimeError("signed out")]
+        self.count_cache.get(self.state, self.target)
+        self.usage_cache.get()
+        self.assertEqual(self.refresh(), (self.dashboard, "error"))
+        self.assertEqual((self.count.call_count, self.usage.call_count), (2, 2))
+
+    def test_sources_completing_after_the_deadline_cannot_confirm_it(self):
+        def complete_late(seconds):
+            self.advance(seconds + 2)
+
+        self.sleep.side_effect = complete_late
+        self.assertEqual(self.refresh(wait_for_sources=1), (self.dashboard, "error"))
+
+    def test_invalidation_during_manual_count_excludes_its_result(self):
+        def superseded(*_):
+            self.count_cache.invalidate(self.state, self.target)
+            return 8
+
+        self.count.side_effect = superseded
+        self.assertEqual(self.refresh(), (self.dashboard.replace("h4,0,", "h4,-1,"), "partial"))
+
+    def test_allowance_that_expires_while_waiting_is_excluded(self):
+        self.usage_data["rateLimits"]["primary"]["resetsAt"] = self.utc + 1
+        def expire(seconds):
+            self.advance(seconds)
+            self.utc += 2
+
+        self.sleep.side_effect = expire
+        self.assertEqual(self.refresh(), ("h2,0,0,-", "partial"))
+
+    def test_only_applicable_sources_count(self):
+        self.config["google_routes"] = {}
+        self.assertEqual(self.refresh(), (self.dashboard.replace("h4,0,", "h4,-1,"), "full"))
+        self.assertEqual(self.refresh(version=2), ("h2,-1,0,-", "error"))
+        self.count.assert_not_called()
+        self.assertEqual(self.usage.call_count, 1)
+        self.config["google_routes"] = {"general": self.target}
+        self.assertEqual(self.refresh(version=2), ("h2,0,0,-", "full"))
+        self.assertEqual(self.usage.call_count, 1)
+
+    def test_shared_receipt_arriving_after_count_read_invalidates_the_manual_result(self):
+        def settle(seconds):
+            self.advance(seconds)
+            DeliveryQueue(self.state).record_recorder_delivery("note", 42)
+
+        self.sleep.side_effect = settle
+        payload, status = self.refresh()
+        self.assertEqual(status, "partial")
+        self.assertRegex(payload, r"^h4,-1,0,\d\d:\d\d,")
+
+    def test_open_count_must_still_be_usable_when_the_dashboard_returns(self):
+        def age_count(seconds):
+            self.advance(seconds)
+            self.now += 301
+            self.utc += 301
+
+        self.sleep.side_effect = age_count
+        self.assertEqual(self.refresh(wait_for_sources=600),
+                         (self.dashboard.replace("h4,0,", "h4,-1,"), "partial"))
+
+    def test_incomplete_reads_return_cached_data_at_the_deadline(self):
+        self.assertEqual(self.refresh(), (self.dashboard, "full"))
+        self.sleep.side_effect = lambda seconds: setattr(self, "now", self.now + seconds)
+        self.assertEqual(self.refresh(wait_for_sources=.2), (self.dashboard, "error"))
+        self.assertEqual(len(self.work), 2)
+
+    def test_rebinding_the_list_while_reading_excludes_the_previous_list(self):
+        from note_web import PROCESSING
+
+        def rebind(seconds):
+            self.advance(seconds)
+            (self.state / PROCESSING).write_text('{"general":{"id":"other","title":"New"}}', encoding="utf-8")
+
+        self.sleep.side_effect = rebind
+        self.assertEqual(self.refresh(), (self.dashboard.replace("h4,0,", "h4,-1,"), "partial"))
+
+
+if __name__ == "__main__":
+    unittest.main()

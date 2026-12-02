@@ -912,14 +912,14 @@ class Bridge:
             )
         if route in ("/pala/recorder-plan", "/pala/recorder-apply"):
             from pala_google import DestinationUnavailable
-            from recorder_delivery import dispatch_work
+            from recorder_delivery import dispatch_work, pending_reply
 
             if not device:
                 raise ValueError("Recorder delivery requires an individually paired Note.")
             try:
                 return dispatch_work(self.state, self.config, route, device, doc)
-            except DestinationUnavailable:
-                return {"confirmed": False}
+            except DestinationUnavailable as error:
+                return pending_reply(doc, error.reason_code)
         if route == "/pala/transcript-receipt":
             from pala_google import UsbGoogleDelivery
             if not device or type(doc.get("note")) is not int:
@@ -1055,18 +1055,34 @@ class Handler(BaseHTTPRequestHandler):
             if device is None:
                 self.send_error(401)
                 return
+            feedback = None
             try:
                 if self.path == "/pala/delivery":
                     payload = home_delivery_payload(bridge.state, bridge.config, device)
                 else:
                     version = int(self.path[-1]) if "?v=" in self.path else 2
                     manual = self.headers.get("X-Pala-Home") == "1"
-                    payload = home_dashboard_payload(bridge.state, bridge.config, device, version=version,
-                                                     **({"manual": True, "wait_for_sources": 4} if manual else {}))
+                    refresh_profile = self.headers.get("X-Pala-Refresh") if manual and version == 4 else None
+                    if refresh_profile == "1":
+                        from pala_google import manual_home_dashboard
+
+                        payload, feedback = manual_home_dashboard(bridge.state, bridge.config, device,
+                                                                  version=version, wait_for_sources=4)
+                    elif refresh_profile == "2":
+                        from pala_google import manual_home_response
+
+                        payload = manual_home_response(bridge.state, bridge.config, device,
+                                                       version=version, wait_for_sources=4).update
+                    else:
+                        payload = home_dashboard_payload(bridge.state, bridge.config, device, version=version,
+                                                         **({"manual": True, "wait_for_sources": 4} if manual else {}))
             except (OSError, sqlite3.Error, ValueError):
                 self.send_error(503)
                 return
-            self.send_json(200, {"counts": payload})
+            response = {"counts": payload}
+            if feedback is not None:
+                response["refresh"] = feedback
+            self.send_json(200, response)
             return
         if self.path in ("/pala/ready", "/pala/weather", "/pala/name", "/pala/holidays"):
             if not authorize_bridge_device(bridge, self.headers.get("Authorization", "")):
@@ -1099,6 +1115,23 @@ class Handler(BaseHTTPRequestHandler):
                 # Queued uploads only need the paired Bridge and its local storage.
                 intake = self.headers.get("X-Pala-Intake") == "1" and paired_device(
                     bridge, self.headers.get("Authorization", ""))
+                result_note = self.headers.get("X-Pala-Result")
+                if result_note is not None:
+                    device = paired_device(bridge, self.headers.get("Authorization", ""))
+                    if device is None:
+                        self.send_error(401)
+                        return
+                    if not re.fullmatch(r"[1-9][0-9]{0,9}", result_note) or int(result_note) > 2147483647:
+                        self.send_error(400)
+                        return
+                    try:
+                        available = bridge.recording_parts.has_complete_intake(device, int(result_note))
+                    except (OSError, sqlite3.Error):
+                        self.send_json(503, {"ready": False})
+                        return
+                    if not available:
+                        self.send_json(404, {"ready": False, "result": False})
+                        return
                 active = processing_config(bridge.state, bridge.config)
                 mode = active["processing_mode"]
                 if self.headers.get("X-Pala-Delivery") == "1":
@@ -1111,8 +1144,12 @@ class Handler(BaseHTTPRequestHandler):
                         eligible = workspace_accepts_recording(active["workspace_tasks_delivery"], device, note)
                     status = HTTPStatus.OK if eligible else HTTPStatus.CONFLICT
                 else:
-                    status = HTTPStatus.OK if intake else bridge.local_transcription_status()
+                    status = HTTPStatus.OK if intake or result_note is not None else bridge.local_transcription_status()
                 reply = {"ready": status == HTTPStatus.OK, "processing": mode}
+                if result_note is not None:
+                    reply["result"] = True
+                if status == HTTPStatus.CONFLICT and self.headers.get("X-Pala-Reasons") == "1":
+                    reply["reason"] = "processing_disabled" if mode != "kubo" else "destination_unavailable"
                 if intake:
                     reply["intake"] = True
                 if self.headers.get("X-Pala-Receipts") == "1":

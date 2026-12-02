@@ -2,6 +2,11 @@ import hashlib
 import hmac
 import json
 import sys
+import contextlib
+import os
+import tempfile
+import threading
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
@@ -82,6 +87,143 @@ class ReceiptPala(FakePala):
         return len(frame)
 
 
+class ManualHomePala(ReceiptPala):
+    def __init__(self, *, legacy=False, bad_result=False, bad_ack=False, maximum=4,
+                 supports_manual=False, manual_error=None):
+        super().__init__(bad_ack=bad_ack)
+        self.legacy = legacy
+        self.supports_manual = supports_manual
+        self.manual_error = manual_error
+        self.bad_result = bad_result
+        self.maximum = maximum
+        self.results = []
+
+    def write(self, frame):
+        self.assert_frame(frame)
+        command, *args = frame[len(PREFIX):].decode("ascii").split()
+        if command == "HOME-REQUEST":
+            self.reply("HOME 17")
+        elif command == "HOME-RESULT":
+            value, signature = args
+            assert signature == self.proof(f"home-result {value}")
+            if self.legacy:
+                self.reply("ERROR COMMAND")
+            elif value.endswith(",failed") and not self.supports_manual:
+                self.reply("ERROR DELIVERY")
+            else:
+                self.results.append(value)
+                proof = self.proof(f"home-result-saved {value}")
+                self.reply(f"HOME-RESULT-SAVED {value} {proof if not self.bad_result else 'wrong'}")
+        elif command == "HOME-SAVED":
+            self.results.append(("legacy", args))
+            self.reply("OK")
+        elif command == "DELIVERY" and args[0].startswith("m,") and not self.supports_manual:
+            self.reply("ERROR DELIVERY")
+        elif command == "DELIVERY" and args[0].startswith("m,") and self.manual_error:
+            assert args[1] == self.proof(f"delivery {args[0]}")
+            self.reply(f"ERROR {self.manual_error}")
+        elif command == "DELIVERY" and args[0].startswith("h") and int(args[0][1]) > self.maximum:
+            self.reply("ERROR DELIVERY")
+        else:
+            return super().write(frame)
+        self.calls.append((command, args))
+        return len(frame)
+
+
+class ManualHomeTests(unittest.TestCase):
+    def test_watcher_delivers_the_manual_reply_over_usb_and_bluetooth(self):
+        from usb_sync import main
+
+        sample = "h4,17,2,19:32,1795000900,-1,0,29,1795000200"
+        usage_only = sample.replace("h4,17,", "h4,-1,")
+        no_provider_fields = "h2,-1,2,19:32"
+        cases = (
+            ("usb", sample, "full", sample, True, 4, False, None, "full", [f"m,17,{sample}"]),
+            ("ble", sample, "error", no_provider_fields, True, 4, False, None, "full",
+             [f"m,17,{no_provider_fields}"]),
+            ("usb", sample, "partial", usage_only, True, 4, True, None, "failed", [f"m,17,{usage_only}"]),
+            ("ble", sample, "full", sample, True, 4, False, "SAVE", "failed", [f"m,17,{sample}"]),
+            ("usb", sample, "error", no_provider_fields, False, 4, False, None, "error",
+             [f"m,17,{no_provider_fields}", sample]),
+            ("ble", sample, "full", sample, False, 2, False, None, "partial",
+             [f"m,17,{sample}", sample, "h3,17,2,19:32,29,1795000200", "h2,17,2,19:32"]),
+            ("usb", usage_only, "full", usage_only, False, 2, False, None, "error",
+             [f"m,17,{usage_only}", usage_only, "h3,-1,2,19:32,29,1795000200", no_provider_fields]),
+        )
+        for transport, dashboard, freshness, update, manual, maximum, bad_ack, failure, expected, frames in cases:
+            with self.subTest(transport=transport, freshness=freshness, manual=manual, maximum=maximum,
+                              bad_ack=bad_ack, failure=failure):
+                device = ManualHomePala(supports_manual=manual, maximum=maximum,
+                                        bad_ack=bad_ack, manual_error=failure)
+                stop = threading.Event()
+
+                def run_ble(_tokens, _stop, drain, _error, **_options):
+                    if transport == "ble":
+                        drain(device, "fixture-note", TOKEN, False)
+
+                def run_usb(*_args, refresh_attachment, **_options):
+                    if transport == "usb":
+                        refresh_attachment("fixture-port", TOKEN)
+
+                # A subsequently failing display-name operation cannot change the manual result.
+                with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+                    fresh = stack.enter_context(patch(
+                        "pala_google.manual_home_response", create=True,
+                        return_value=SimpleNamespace(dashboard=dashboard, outcome=freshness, update=update)))
+                    for dependency in (
+                        patch("pair.STATE", Path(folder)),
+                        patch("bridge.managed_stop_event", return_value=stop),
+                        patch("bridge.local_dictation_settings", return_value={}),
+                        patch("note_web.serve_settings"),
+                        patch("note_transport.SettingsTransport.serve_bluetooth", return_value=False),
+                        patch("usb_sync._open_link", return_value=contextlib.nullcontext(device)),
+                        patch("usb_sync.drain_bluetooth_backlog", return_value=False),
+                        patch("pala_google.manual_home_dashboard", return_value=(dashboard, freshness)),
+                        patch("pala_google.home_dashboard_payload", side_effect=AssertionError("second lookup")),
+                        patch("pala_google.home_delivery_payload", return_value="2026-12-02,2,0"),
+                        patch("usb_sync.transfer_holidays"),
+                        patch("usb_sync.transfer_note_name", side_effect=OSError("unavailable name")),
+                        patch("usb_sync.watch_paired", side_effect=run_usb),
+                        patch("bluetooth_sync.start_bluetooth_watcher", side_effect=run_ble),
+                        patch.object(sys, "platform", "win32"),
+                        patch.object(sys, "argv", ["usb_sync.py", "--watch", "--managed"]),
+                        patch.dict(os.environ, PALA_NOTE_SETTINGS_OWNER="a" * 32),
+                    ):
+                        stack.enter_context(dependency)
+                    config = {"device_tokens": {"fixture-note": TOKEN}}
+                    Path(folder, "config.json").write_text(json.dumps(config), encoding="utf-8")
+                    try:
+                        main()
+                    except SystemExit as error:
+                        self.assertIn(str(error), ("unavailable name", "Pala did not verify the delivery counters.",
+                                                   "Pala reported SAVE."))
+                self.assertEqual([args[0] for command, args in device.calls if command == "DELIVERY"], frames)
+                self.assertEqual(device.results, [f"17,{expected}"])
+                self.assertEqual(fresh.call_count, 1)
+                self.assertEqual(fresh.call_args.args[2], "fixture-note")
+
+    def test_explicit_failure_downgrades_only_for_older_firmware(self):
+        from usb_sync import manual_home_request
+
+        for supports_manual, expected in ((True, "17,failed"), (False, "17,error")):
+            with self.subTest(supports_manual=supports_manual):
+                device = ManualHomePala(supports_manual=supports_manual)
+                manual_home_request(device, TOKEN, completed=17, outcome="failed")
+                self.assertEqual(device.results, [expected])
+
+    def test_result_refuses_a_bad_receipt_and_legacy_success_for_incomplete_data(self):
+        from usb_sync import manual_home_request
+        device = ManualHomePala(bad_result=True)
+        with self.assertRaisesRegex(UsbSyncError, "verify"):
+            manual_home_request(device, TOKEN, completed=17, outcome="full")
+        self.assertNotIn(("legacy", ["17"]), device.results)
+        for outcome, expected in (("full", [("legacy", ["17"])]), ("partial", []), ("error", [])):
+            with self.subTest(outcome=outcome):
+                device = ManualHomePala(legacy=True)
+                manual_home_request(device, TOKEN, completed=17, outcome=outcome)
+                self.assertEqual(device.results, expected)
+
+
 class UsbWeatherTests(unittest.TestCase):
     def test_home_usage_falls_back_to_previous_dashboard_on_older_note(self):
         from usb_sync import transfer_delivery_counts
@@ -99,7 +241,8 @@ class UsbWeatherTests(unittest.TestCase):
             (ReceiptPala(), [dashboard]),
             (OlderNote(), [dashboard, "h3,17,2,19:32,29,1795000200", "h2,17,2,19:32"]),
         ):
-            transfer_delivery_counts(device, (TOKEN,), "2026-11-20,2,1", dashboard=dashboard)
+            saved = transfer_delivery_counts(device, (TOKEN,), "2026-11-20,2,1", dashboard=dashboard)
+            self.assertEqual(saved, expected[-1])
             self.assertEqual([args[0] for command, args in device.calls if command == "DELIVERY"], expected)
 
     def test_counts_only_uses_the_paired_session_and_checks_the_acknowledgment(self):

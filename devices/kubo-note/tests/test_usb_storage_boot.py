@@ -17,7 +17,7 @@ class UsbStorageBootTests(unittest.TestCase):
         block = source.split('command == "BENCH" && owner == Link::Usb', 1)[1].split('#endif\n  else if (command == "CLOCK"', 1)[0]
         self.assertIn('first == "usb-storage"', block)
         self.assertIn('first == "usb-storage-next"', block)
-        self.assertLess(source.index('if (!authenticated) { reply("ERROR AUTH")'), source.index('first == "usb-storage"'))
+        self.assertLess(source.index('if (!authenticated || (link == Link::Bluetooth && sessionPeer != peer)) { reply("ERROR AUTH")'), source.index('first == "usb-storage"'))
 
     def test_shared_card_is_unmounted_before_transition(self):
         source = (ROOT / "pala_note.ino").read_text(encoding="utf8")
