@@ -1,5 +1,76 @@
 # Stage 3 PC acceptance
 
+## B128 field acceptance, 2 December 2026
+
+### Managed HTTPS Bridge
+
+Local Dictation started its managed Bridge through **Connections > Start Bridge**.
+The runtime reported `running` with no error. Both active network adapters
+were outside the configured discovery subnet, so the listener list was empty
+and no process was listening on port 8443. The managed USB/Bluetooth watcher
+was running. The firewall and discovery configuration were left in place.
+
+### Checks requiring the approved Wi-Fi network
+
+- **New voice note to Google Tasks.** Record one distinct test note on the
+  uncabled B128. Match the Bridge receipt to the task ID in the selected
+  list, check the text, and verify delivery and a zero waiting count on the
+  Note. Sync again and verify the same single task ID. This live Wi-Fi trial is open.
+- **Calendar and Saved items.** The Home refresh fetches a shared Workspace
+  snapshot over authenticated HTTPS. On the approved network, refresh with
+  three upper-button taps and compare both displayed views with current provider
+  data. An offline snapshot can remain visible during a Bluetooth-only check.
+- **Ask Kubo.** The recorder checks for a Wi-Fi connection before posting the
+  spoken question to the Bridge. A spoken question and an audible answer on
+  the uncabled B128 remain to be verified.
+
+### Uncabled Bluetooth delivery to Google Tasks
+
+The managed Bluetooth watcher received a new recording at 14:28:24 local
+time. The Bridge recognized the spoken words. During a later connection
+it began returning the transcript at 14:30:41. At 14:30:45 the Bridge
+recorded delivery. A read of the selected Google Tasks list found one
+matching active task. Its ID, title and description matched the local
+receipt for that B128 recording.
+
+On the follow-up Home check, the operator saw the upper recording count
+clear and the last-delivery time replace the waiting count. RC6 displays
+that time when its local waiting count is zero. A second provider read
+found the same single task ID with matching content.
+
+### Bluetooth archive
+
+On Windows the local password window left the measurement thread in a
+GUI COM apartment. The WinRT scanner failed before reaching the Note.
+The measurement now runs Bluetooth on a worker thread. A Windows check
+reproduced the original callback error and then started and stopped the real
+scanner on the worker. The new CLI regression test covers the password-window
+path without requiring a radio.
+
+B128 subsequently authenticated the encrypted GATT connection. The Note
+returned `BUSY` at the archive protocol handshake while Windows still
+reported it on USB.
+
+In the uncabled trial, B128 requested its normal Note password. The Bridge
+archive reader authenticated over GATT and read the first 32 KiB of the WAV.
+That prefix matched the direct USB reference. After 33,600 bytes the client
+disconnected GATT and observed the disconnect callback. It established a
+second authenticated connection to the same recorder and requested the
+remaining 621,804 bytes starting at offset 33,600.
+
+The complete 655,404-byte stream matched the SHA-256 of the full USB
+reference. The measurement client supplied the resume offset after the last
+complete batch. The private counts and hash comparison are in
+`b128-ble-resume-20261202/confirmed-uncabled.json` under the build directory.
+
+### Bridge regressions
+
+The targeted Bluetooth, archive, discovery, Workspace and Ask Kubo suites
+passed 55 tests. The three delivery suites passed another 23, including
+reconciliation after a lost provider reply without a second insert.
+The additional CLI regression passed as well (79 Python tests total), as did
+all four archive web tests. These runs used test fixtures.
+
 ## Paired archive qualification
 
 The main B128 received the RC4 production build on 1 December 2026.

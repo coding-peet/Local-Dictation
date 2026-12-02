@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import getpass
 import hashlib
 import json
@@ -139,6 +140,13 @@ def bench(link, token, wireless, args, password=None):
             _expect_ok(link, "CLOSE")
 
 
+def run_ble_measurement(measurement):
+    # Tk can leave the Windows UI thread in a single-threaded COM apartment.
+    # WinRT needs a thread that can dispatch callbacks after the dialog closes.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        return worker.submit(asyncio.run, measurement).result()
+
+
 async def bench_ble(tag, token, args, password):
     from bleak import BleakClient, BleakScanner
     from bluetooth_sync import BleLink, SERVICE, require_note_gatt
@@ -198,7 +206,7 @@ def main():
     if args.transport == "BLE":
         from bluetooth_sync import identity
         tag = bytes.fromhex(enrolled["advertiser"]) if enrolled else identity(token)
-        result = asyncio.run(bench_ble(tag, token, args, password))
+        result = run_ble_measurement(bench_ble(tag, token, args, password))
     payload = json.dumps(result, indent=2)
     if args.output:
         args.output.write_text(payload + "\n", encoding="utf-8")
