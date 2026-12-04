@@ -7,9 +7,7 @@ import threading
 import time
 
 from note_archive import supported_version
-from note_web import SettingsMessage
-from note_web import (SettingsError, atomic_write, bridge_preferences, read_object,
-                      patch_bridge_preferences, save_bridge_preferences, valid_note_session)
+from note_web import SettingsError, SettingsMessage, atomic_write, read_object, valid_note_session
 
 PREFIX = b"PALA_CONFIG_V1 "
 PEER_ID = r"[A-Za-z0-9_-]{1,32}"
@@ -317,6 +315,7 @@ class EnrollmentStore:
 @dataclass
 class PairJob:
     transport: str
+    bridge_name: str
     ticket: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     deadline: float = field(default_factory=lambda: time.monotonic() + 90)
     stage: str = "pending"
@@ -336,7 +335,8 @@ class PairJob:
             if self.stage in ("pending", "confirm") and time.monotonic() >= self.deadline:
                 self.stage, self.error = "failed", SettingsMessage.ErrPairWindowExpired
                 self.decision.set()
-            data = {"ok": True, "ticket": self.ticket, "state": self.stage, "transport": self.transport}
+            data = {"ok": True, "ticket": self.ticket, "state": self.stage,
+                    "transport": self.transport, "bridgeName": self.bridge_name}
             if self.stage == "confirm":
                 data["code"] = self.code
             if self.error:
@@ -373,8 +373,10 @@ class PairJob:
 
 
 class PairingBroker:
-    def __init__(self, usb_pair, ble_available):
-        self.usb_pair, self.ble_available = usb_pair, ble_available
+    def __init__(self, usb_pair, ble_available, get_bridge_name):
+        self.usb_pair = usb_pair
+        self.ble_available = ble_available
+        self.get_bridge_name = get_bridge_name
         self.job = None
         self.lock = threading.Lock()
 
@@ -389,7 +391,7 @@ class PairingBroker:
                     raise SettingsError(SettingsMessage.ErrBluetoothRuntimeMissing)
                 if job is not None and job.pending():
                     raise SettingsError(SettingsMessage.ErrPairAlreadyActive)
-                job = self.job = PairJob(transport)
+                job = self.job = PairJob(transport, self.get_bridge_name())
                 if transport == "usb":
                     threading.Thread(target=self.run, args=(job, self.usb_pair),
                                      name="pala-usb-pair", daemon=True).start()
@@ -426,9 +428,9 @@ class PairingBroker:
             job.finish()
 
 
-def complete_pairing(job, exchange, store, name, certificate=None, address=None, attached_serial=None):
+def complete_pairing(job, exchange, store, certificate=None, address=None, attached_serial=None):
     bridge_id = store.bridge_id()
-    request = {"op": "pair.start", "id": bridge_id, "name": name}
+    request = {"op": "pair.start", "id": bridge_id, "name": job.bridge_name}
     if certificate is not None and address is not None:
         request.update(host=address, port=8443)
     status = exchange(request)
@@ -465,42 +467,13 @@ def complete_pairing(job, exchange, store, name, certificate=None, address=None,
 
 
 class SettingsRoute:
-    def __init__(self, state, legacy, transport, pairing):
-        self.state, self.legacy, self.transport, self.pairing = state, legacy, transport, pairing
+    def __init__(self, transport, pairing):
+        self.transport, self.pairing = transport, pairing
 
     def __call__(self, data):
         op = data["op"]
         if op in ("pair.start", "pair.status", "pair.confirm"):
             return self.pairing.route(data)
-        if op == "bridge.save":
-            try:
-                if "changes" in data:
-                    saved = patch_bridge_preferences(self.state, data["changes"], self.legacy())
-                else:
-                    saved = save_bridge_preferences(self.state, data.get("name"), data.get("weatherLocation"),
-                                                    data.get("holidayCountry"))
-            except ValueError as error:
-                raise SettingsError(str(error)) from error
-            return {"ok": True, "bridge": saved}
-        if op == "bridge.processing.save":
-            from note_web import save_processing_preferences
-
-            try:
-                processing = save_processing_preferences(self.state, data.get("mode"),
-                                                         data.get("taskList"), data.get("calendarId"))
-            except ValueError as error:
-                raise SettingsError(str(error)) from error
-            return {"ok": True, "processing": processing}
-        if op == "bridge.processing.check":
-            from bridge import codex_command, require_chatgpt_login
-            from subprocess import TimeoutExpired
-
-            try:
-                cli = codex_command()
-                require_chatgpt_login(cli)
-            except (OSError, RuntimeError, TimeoutExpired):
-                return {"ok": False, "error": SettingsMessage.ErrCodexLoginRequired}
-            return {"ok": True}
         request = note_request(data)
         if valid_note_session(data.get("session")):
             request["session"] = data["session"]
@@ -515,13 +488,9 @@ class SettingsRoute:
             result = {"ok": False, "error": str(error), "transport": ""}
         except (OSError, ValueError, RuntimeError):
             result = {"ok": False, "error": SettingsMessage.ErrAuthenticationOrConnectionFailed, "transport": ""}
-        # Keep Bridge preferences out of the pre-authentication response.
+        # Offer pairing when the Note is disconnected or unlocked.
         if op == "get" and result.get("access") not in ("locked", "setup"):
             capabilities = result.setdefault("capabilities", {"pair": True, "peers": False, "bridgeOrder": False})
             if self.pairing is not None:
                 capabilities["pairBle"] = self.pairing.ble_available
-            from note_web import processing_preferences
-
-            result["bridge"] = {**bridge_preferences(self.state, self.legacy()),
-                                "processing": processing_preferences(self.state)}
         return result

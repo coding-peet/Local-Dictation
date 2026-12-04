@@ -142,6 +142,18 @@ class RecordingWiring(unittest.TestCase):
         self.assertIn("if (recordingRequestedDuringSync()) return false", batch)
         self.assertIn("if (!read || recordingRequestedDuringSync())", batch)
 
+    def test_usb_session_cannot_starve_the_home_recorder_scan(self):
+        main = (SKETCH / "pala_note.ino").read_text(encoding="utf8")
+        loop = main.split("void loop() {", 1)[1]
+        usb = block(loop, "if (usbSyncActive()) {", "if (state == STATE_AQUARIUM)")
+        self.assertIn("state == STATE_IDLE", usb)
+        self.assertIn("!noteCatalogReady()", usb)
+        self.assertIn("!sleepInputPending()", usb)
+        self.assertIn("!usbSyncWorking()", usb)
+        self.assertIn("maintainNoteCatalog();", usb)
+        self.assertLess(usb.index("RecordingWindow microphone;"), usb.index("maintainNoteCatalog();"))
+        self.assertLess(usb.index("maintainNoteCatalog();"), usb.index("delay(5);"))
+
     def test_calendar_interrupt_returns_before_decision_is_delivered(self):
         network = (APP / "network.cpp").read_text(encoding="utf8")
         choice = block(network, "const int result = confirmCalendarEvent(", "String memoryJson")

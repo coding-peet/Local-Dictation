@@ -6,6 +6,7 @@
 #include "../../types.h"
 #include "network.h"
 #include "delivery_journal.h"
+#include "recorder_calendar_choice.h"
 #include "stage2_bench.h"
 #include "provider.h"
 #include "bridge_address.h"
@@ -1697,7 +1698,7 @@ bool synthesizeBrainSpeech(const String& text, const char* outputPath, bool fast
 #if PALA_RECORDER_FIRST
 static const char* deliveryReason(const JsonDocument& reply, const char* fallback) {
   const char* value = reply["reason"] | "";
-  for (const char* allowed : {"plan_conflict", "receipt_pending", "destination_unavailable",
+  for (const char* allowed : {"date_choice_required", "plan_conflict", "receipt_pending", "destination_unavailable",
                               "account_unavailable", "provider_unavailable", "processing_disabled"}) {
     if (strcmp(value, allowed) == 0) return allowed;
   }
@@ -1728,6 +1729,7 @@ static bool deliverRecorderText(int note, const char*& reason) {
   body["plan"] = storedPlan;
   body["ownerProtocol"] = true;
   body["reasonCodes"] = true;
+  body["dateChoices"] = true;
   const auto exchange = [&](const char* route, JsonDocument& response) {
     if (recordingRequestedDuringSync()) return false;
     String payload, reply;
@@ -1744,6 +1746,24 @@ static bool deliverRecorderText(int note, const char*& reason) {
   reason = "bridge_unavailable";
   JsonDocument plan;
   if (!exchange("/pala/recorder-plan", plan) || recordingRequestedDuringSync()) return false;
+  if (strcmp(plan["reason"] | "", "date_choice_required") == 0) {
+    reason = "date_choice_required";
+    delivery_journal::record(note, "wifi", "delivery", reason);
+    const auto choices = plan["dateChoices"].as<JsonArrayConst>();
+    RecorderDateChoice first, second;
+    const auto decode = [](JsonVariantConst value, RecorderDateChoice& choice) {
+      const String wire = String(value["plan"] | "") + " " + (value["due"] | "") + " " + (value["end"] | "");
+      return decodeRecorderDateChoice(wire, choice);
+    };
+    if ((choices.size() != 1 && choices.size() != 2) || !decode(choices[0], first) ||
+        !decode(choices[choices.size() - 1], second) ||
+        !selectRecorderCalendarDate(note, first, second, storedPlan, [] {
+          return wifiFollowupBudget(1) > 0 && WiFi.status() == WL_CONNECTED;
+        })) return false;
+    body["plan"] = storedPlan;
+    plan.clear();
+    if (!exchange("/pala/recorder-plan", plan) || recordingRequestedDuringSync()) return false;
+  }
   const String digest = plan["digest"] | "";
   if (!recorder_work::validDigest({digest.c_str(), digest.length()})) {
     reason = deliveryReason(plan, "destination_unavailable");

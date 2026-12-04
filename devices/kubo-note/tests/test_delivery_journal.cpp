@@ -10,6 +10,9 @@ namespace fs = std::filesystem;
 using namespace delivery_journal;
 
 int main() {
+  assert(code(reasons, "destination_unavailable") == 1);
+  assert(code(reasons, "saved") == 8);
+  assert(code(reasons, "date_choice_required") == 17);
   const auto path = (fs::temp_directory_path() / ("pala-journal-" +
       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
   Entry row;

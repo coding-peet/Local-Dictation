@@ -255,6 +255,10 @@
     "Predvolené",
     "Default"
   ],
+  "NoteBridgeConnections": [
+    "Pripojenia k Bridge",
+    "Bridge connections"
+  ],
   "BridgeName": [
     "Názov Bridge",
     "Bridge name"
@@ -614,6 +618,10 @@
   "NoteUnreachable": [
     "Note je nedostupný.",
     "Could not reach Note."
+  ],
+  "WaitingForNoteTransfer": [
+    "Čakám na dokončenie prenosu z Note…",
+    "Waiting for the Note transfer to finish…"
   ],
   "ReadingSettings": [
     "Načítavam nastavenia…",

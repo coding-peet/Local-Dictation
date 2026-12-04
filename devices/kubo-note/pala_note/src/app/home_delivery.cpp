@@ -1,3 +1,4 @@
+#include "workspace_calendar.h"
 #include "../../config.h"
 #include "home_delivery.h"
 #include "owner_trace.h"
@@ -51,6 +52,9 @@ bool parseCounts(const String& payload, char (&day)[11], unsigned& delivered, un
 void startManualHomeRefresh() {
   if (++lastManual.generation == 0) ++lastManual.generation;
   manualPending = lastManual.generation;
+#if PALA_WORKSPACE_CALENDAR
+  requestWorkspaceCalendarRefresh();
+#endif
   deliveredDuringManual = false;
 }
 

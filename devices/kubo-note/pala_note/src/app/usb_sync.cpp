@@ -47,6 +47,7 @@ void reply(const String& message) {
 #include "monthly_recordings.h"
 #include "notes.h"
 #include "recorder_store.h"
+#include "recorder_calendar_choice.h"
 #include "date_validation.h"
 #include "home_weather.h"
 #include "home_delivery.h"
@@ -60,6 +61,7 @@ void reply(const String& message) {
 #include <SD_MMC.h>
 #include <esp_random.h>
 #include <mbedtls/md.h>
+#include <driver/usb_serial_jtag.h>
 #include <algorithm>
 #include <climits>
 
@@ -73,6 +75,9 @@ constexpr size_t kMaximumWrite = 256;
 constexpr size_t kOrganizationLimit = 80000;
 constexpr size_t kOrganizationChunk = 224;
 constexpr uint32_t kOrganizationTimeoutMs = 300000;
+
+String firstDateChoice;
+int firstDateChoiceNote = 0;
 
 String hostNonce;
 String deviceNonce;
@@ -174,6 +179,8 @@ void resetSession() {
   offeredWorkNote = 0;
 #endif
   resetTransfer();
+  firstDateChoice = "";
+  firstDateChoiceNote = 0;
   hostNonce = "";
   deviceNonce = "";
   sessionPeer = "";
@@ -705,6 +712,12 @@ bool serviceOrganizationConnection() {
   return !recordingRequestedDuringSync() && pollBluetoothSync() && bluetoothSyncActive();
 }
 
+bool serviceRecorderDateConnection() {
+  if (!authenticated || !recordingSyncAllowed() ||
+      notePeerById(sessionPeer).token != sessionToken) return false;
+  return owner == Link::Bluetooth ? serviceOrganizationConnection() : usb_serial_jtag_is_connected();
+}
+
 bool bluetoothOrganizationPost(const char* endpoint, const String& payload, String& response,
                                uint16_t, String* failure, const String& requiredOwner) {
   auto& job = bluetoothOrganization;
@@ -960,7 +973,10 @@ bool handleRecorderWork(const String& command, const String& first, const String
     offeredWorkNote = 0;
     uint32_t after = 0;
     if (!second.isEmpty() || !decimal(first, INT32_MAX, after)) { reply("ERROR COMMAND"); return true; }
-    if (!syncQueueReady()) { reply("ERROR BUSY"); return true; }
+    if (!syncQueueReady()) {
+      reply(recorderWorkStorageUnavailable() ? "ERROR STORAGE" : "ERROR BUSY");
+      return true;
+    }
     if (!recordingSyncAllowed()) {
       if (owner == Link::Bluetooth) bluetoothDrained = true;
       reply(owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY");
@@ -999,7 +1015,8 @@ bool handleRecorderWork(const String& command, const String& first, const String
         id != static_cast<uint32_t>(offeredWorkNote) || !recordingSyncAllowed() ||
         !(second == "destination_unavailable" || second == "account_unavailable" ||
           second == "processing_disabled" || second == "plan_conflict" ||
-          second == "receipt_pending" || second == "provider_unavailable")) {
+          second == "receipt_pending" || second == "provider_unavailable" ||
+          second == "date_choice_required")) {
       reply("ERROR COMMAND");
     } else {
       delivery_journal::record(id, journalLink(), "delivery", second.c_str());
@@ -1013,6 +1030,32 @@ bool handleRecorderWork(const String& command, const String& first, const String
       reply("ERROR NOTE");
     } else {
       reply(recorderDeliveryStatus(id, second));
+    }
+    return true;
+  }
+  if (command == "WORK-DATE-OPTION" || command == "WORK-DATE") {
+    uint32_t id = 0;
+    RecorderDateChoice incoming;
+    if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id) ||
+        !workProtocol || !decodeRecorderDateChoice(second, incoming)) {
+      reply("ERROR COMMAND");
+    } else if (!recordingSyncAllowed()) {
+      reply("ERROR BUSY");
+    } else if (command == "WORK-DATE-OPTION") {
+      firstDateChoice = second;
+      firstDateChoiceNote = id;
+      reply("OK");
+    } else {
+      RecorderDateChoice previous;
+      String selected;
+      const bool matches = firstDateChoiceNote == static_cast<int>(id) &&
+                           decodeRecorderDateChoice(firstDateChoice, previous);
+      firstDateChoice = "";
+      firstDateChoiceNote = 0;
+      if (!matches) reply("ERROR COMMAND");
+      else if (selectRecorderCalendarDate(id, previous, incoming, selected, serviceRecorderDateConnection))
+        reply("DATE-SELECTED " + selected);
+      else reply("DATE-PENDING");
     }
     return true;
   }

@@ -30,7 +30,7 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
 }
 
-function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, count = 0, hash = '', language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
+function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, count = 0, hash = '', bridgeAddress, language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
   const script = html.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
   const elements = new Map();
   const buttons = [];
@@ -54,13 +54,15 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
   let trash = Array.from({ length: count }, (_, index) =>
     ({ num: index + 1, tag: 'Recording', capturedUtc: '', trashedAt: 0 }));
   const calls = [];
-  const timers = [];
+  const timers = new Map();
+  let nextTimer = 0;
   const window = new Element();
   const archiveStorage = new Map();
   window.sessionStorage = {setItem: (key, value) => archiveStorage.set(key, value)};
   window.location = {assign: path => { window.destination = path; }};
   const context = vm.createContext({
-    setTimeout: callback => timers.push(callback),
+    setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; },
+    clearTimeout: id => timers.delete(id),
     location: { hash },
     window,
     document: {
@@ -100,7 +102,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
           reply = {
             ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal, archive },
             targetKey: connected ? targetKey : undefined,
-            device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming,
+            device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming, bridgeAddress,
               pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, developerMode,
               r: storageAudit ? 1 : undefined, ...health } : undefined,
             wifi: [], peers: [], bridge,
@@ -196,7 +198,12 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
     selectOtherNote() { targetKey = 'note-b'; },
     expireWritePermission() { writePermission = 'renewed-nonce'; },
     refresh: () => vm.runInContext('refresh()', context),
-    runTimer: () => timers.shift()(),
+    runTimer() {
+      const [id, callback] = timers.entries().next().value;
+      timers.delete(id);
+      return callback();
+    },
+    pendingTimers: () => timers.size,
     async setTrashOpen(open) {
       el('trash-disclosure').open = open;
       await el('trash-disclosure').dispatch('toggle');
@@ -218,7 +225,7 @@ test('BLE lock exposes only password authentication until successful sign-in', a
   assert.equal(page.el('access-login').hidden, false);
   assert.equal(page.el('refresh').hidden, true);
   assert.equal(page.el('settings-content').hidden, true);
-  assert.notEqual(page.el('bridge-name').value, 'Private Bridge');
+  assert.equal(page.el('bridge-name'), undefined);
   page.el('access-password').value = 'incorrect-fixture-password';
   await page.dispatch('access-login-form', 'submit');
   assert.equal(page.el('settings-content').hidden, true);
@@ -392,21 +399,15 @@ test('USB password save renews an expired permission and stays bound to the orig
   }
 });
 
-test('Recorder shows delivery and hides legacy calendar and processing controls', async () => {
-  const bridge = { processing: { mode: 'kubo', calendarId: 'example', tasksLoginConfigured: true } };
-  const usb = fixture({ transport: 'USB', recorderFirst: true, bridge });
-  await usb.refresh();
-  assert.equal(usb.el('processing-label').textContent, 'Deliver transcripts');
-  assert.equal(usb.el('legacy-processing-fields').hidden, true);
-  assert.equal(usb.el('recorder-archive').hidden, true);
-  assert.doesNotMatch(usb.el('kubo-google-status').textContent, /Calendar/);
-  const portal = fixture({ transport: 'Wi-Fi', portal: true, recorderFirst: true });
-  await portal.refresh();
-  assert.equal(portal.el('recorder-archive').hidden, false);
-  const archiveForm = settings.match(/<form\b[^>]*\bid="recorder-archive"[^>]*>[\s\S]*?<\/form>/)?.[0] ?? '';
-  assert.match(archiveForm, /\baction="\/archive"/);
-  assert.match(archiveForm, /\bmethod="get"/);
-  assert.match(archiveForm, /<button\b[^>]*\btype="submit"[^>]*>/);
+test('Note settings keep the device Bridge address and omit PC Bridge preferences', async () => {
+  const page = fixture({transport: 'USB', recorderFirst: true, bridgeAddress: '192.168.1.31',
+    bridge: {name: 'Desk Bridge', weatherLocation: 'Trnava', processing: {mode: 'kubo'}}});
+  await page.refresh();
+  assert.equal(page.el('bridge').hidden, false);
+  assert.equal(page.el('bridge-address').value, '192.168.1.31');
+  for (const id of ['bridge-name', 'weather-location', 'holiday-country', 'bridge-processing-form']) {
+    assert.equal(page.el(id), undefined);
+  }
 });
 
 test('the recorder archive binds a capable USB Note and preserves the native Wi-Fi navigation', async () => {
@@ -499,19 +500,6 @@ test('each password eye is independent and a weak supported password can be save
     { op: 'auth.save', old: '', password: '12345678', repeat: '12345678' });
   assert.equal(page.el('note-password-new').value, '');
   assert.equal(page.el('note-password-new-strength').dataset.strength, '0');
-});
-
-test('holiday country defaults to Slovakia and persists independently of weather', async () => {
-  const page = fixture({ bridge: { name: 'Desk Bridge', weatherLocation: '' } });
-  await page.refresh();
-  assert.equal(page.el('holiday-country').value, 'SK');
-  assert.equal(page.el('weather-location').value, '');
-  page.el('holiday-country').value = 'CZ';
-  await page.dispatch('bridge-form', 'submit');
-  assert.deepEqual(page.calls.find(call => call.op === 'bridge.save'), {
-    op: 'bridge.save', changes: {holidayCountry: 'CZ'},
-  });
-  assert.equal(page.el('holiday-country').value, 'CZ');
 });
 
 test('settings uses the connected Note name and changes only after saving', async () => {
@@ -873,6 +861,73 @@ test('locked Note advertises its language before login and keeps failed login lo
   assert.equal(page.el('status').textContent, 'Nesprávne heslo.');
 });
 
+test('the pairing dialog shows the saved Bridge name for each transport', async () => {
+  for (const transport of ['usb', 'ble']) {
+    const bridgeName = 'Workshop <2>';
+    const page = fixture({}, {remoteFetch: async (_url, options) => {
+      const request = options.body ? JSON.parse(options.body) : {op: 'get'};
+      let reply = {ok: true};
+      if (request.op === 'pair.start') {
+        assert.equal(request.transport, transport);
+        reply = {ok: true, bridgeName, ticket: 'fixture-ticket'};
+      } else if (request.op === 'pair.status') {
+        assert.equal(page.el('pair-bridge').hidden, false);
+        assert.equal(page.el('pair-bridge-name').textContent, bridgeName);
+        reply = {ok: true, state: 'paired'};
+      }
+      return {ok: true, headers: {get: () => 'application/json'}, json: async () => reply};
+    }});
+    await page.dispatch('pair-' + transport, 'click');
+    assert.equal(page.el('pair-dialog').open, false);
+  }
+});
+
+test('opening settings waits for a busy USB transfer and reveals device settings together', async () => {
+  const bridge = {name: 'Local Bridge', weatherLocation: 'Trnava', holidayCountry: 'SK'};
+  let attempts = 0;
+  const page = fixture({transport: 'USB', bridge, failGet: () => {
+    if (++attempts <= 2) {
+      return {ok: false, errorCode: 'ErrTransferBusy', bridge, capabilities: {pair: true}};
+    }
+  }});
+  await page.refresh();
+  assert.equal(page.el('settings-content').hidden, true);
+  assert.equal(page.el('connection').textContent, '');
+  assert.equal(page.el('status').textContent, 'Waiting for the Note transfer to finish…');
+  assert.equal(page.el('status').dataset.error, 'false');
+  assert.equal(page.pendingTimers(), 1);
+  await page.refresh();
+  assert.equal(page.el('settings-content').hidden, true);
+  assert.equal(page.pendingTimers(), 1);
+  await page.runTimer();
+  assert.equal(attempts, 3);
+  assert.equal(page.pendingTimers(), 0);
+  assert.equal(page.el('settings-content').hidden, false);
+  assert.equal(page.el('note').hidden, false);
+  assert.equal(page.el('bridge').hidden, true);
+  assert.equal(page.el('note-name').value, 'Willow');
+  assert.equal(page.el('status').textContent, '');
+});
+
+test('a disconnect after waiting stops the retry and restores pairing controls', async () => {
+  const page = fixture({transport: 'USB', failGet: (() => {
+    let first = true;
+    return () => {
+      if (first) {
+        first = false;
+        return {ok: false, errorCode: 'ErrTransferBusy'};
+      }
+      return {ok: false, capabilities: {pair: true}};
+    };
+  })()});
+  await page.refresh();
+  await page.runTimer();
+  assert.equal(page.pendingTimers(), 0);
+  assert.equal(page.el('settings-content').hidden, false);
+  assert.equal(page.el('pairing').hidden, false);
+  assert.equal(page.el('note').hidden, true);
+});
+
 test('Bridge codes, older untyped failures and lost connections respect the Note language', async () => {
   let failure;
   const page = fixture({ language: 'sk', failGet: () => {
@@ -881,7 +936,6 @@ test('Bridge codes, older untyped failures and lost connections respect the Note
   } });
   await page.refresh();
   for (const [reply, expected] of [
-    [{ok: false, errorCode: 'ErrTransferBusy', error: 'raw diagnostic'}, 'Prebieha prenos údajov z Note. Skús to o chvíľu.'],
     [{ok: false, error: 'old Bridge diagnostic'}, 'Nastavenia sa nepodarilo načítať. Obnov stránku.'],
     [new Error('Failed to fetch'), 'Note je nedostupný.'],
   ]) {

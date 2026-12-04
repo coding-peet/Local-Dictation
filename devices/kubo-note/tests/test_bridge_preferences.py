@@ -50,6 +50,24 @@ class BridgeNameTests(unittest.TestCase):
                     note_web.save_bridge_name(state, value, {})
                 self.assertEqual((state / note_web.PREFERENCES).read_bytes(), before)
 
+    def test_desktop_round_trip_preserves_bridge_and_delivery_in_separate_saves(self):
+        import bridge_preferences as cli
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli, "STATE", Path(folder)), \
+                patch.object(cli, "legacy_settings", return_value={"PalaWeatherLocation": "Trnava, SK"}):
+            self.assertEqual(cli.dispatch({"op": "get"})["bridge"]["holidayCountry"], "SK")
+            cli.dispatch({"op": "bridge.save", "changes": {"name": "Workshop", "holidayCountry": "CZ"}})
+            cli.dispatch({"op": "bridge.processing.save", "mode": "kubo", "taskList": "", "calendarId": "primary"})
+            cli.dispatch({"op": "bridge.save", "changes": {"weatherLocation": "Brno, CZ"}})
+            result = cli.dispatch({"op": "get"})
+            self.assertEqual(result["bridge"], {
+                "name": "Workshop", "weatherLocation": "Brno, CZ", "holidayCountry": "CZ"})
+            self.assertEqual(result["processing"]["mode"], "kubo")
+            self.assertEqual(result["processing"]["calendarId"], "primary")
+            cli.dispatch({"op": "bridge.processing.save", "mode": "transcribe", "taskList": "", "calendarId": ""})
+            self.assertEqual(cli.dispatch({"op": "get"})["processing"]["calendarId"], "primary")
+
     def test_desktop_command_is_bounded_and_uses_shared_validation(self):
         script = Path(note_web.__file__).with_name("bridge_preferences.py")
         with tempfile.TemporaryDirectory() as folder:

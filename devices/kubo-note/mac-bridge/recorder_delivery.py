@@ -144,6 +144,23 @@ class Delivery:
             return False
 
 
+class DateChoiceRequired(DestinationUnavailable):
+    def __init__(self, choices):
+        super().__init__("Choose the recording's Calendar date on the Note.",
+                         reason_code="date_choice_required")
+        self.choices = choices
+
+
+def _calendar_action_plan(event):
+    start, end = (datetime.fromisoformat(event[field]) for field in ("due", "end"))
+    duration = int((end - start).total_seconds() // 60)
+    title = " ".join(event["title"].split())
+    encoded = f"C1 {start:%Y%m%d%H%M} {duration} {event['minutes']} {title}"
+    if not _valid_title(title) or not _valid_title(encoded):
+        raise ValueError("The event exceeds the recorder's saved plan")
+    return _title_plan(encoded)
+
+
 def _calendar_plan(text, captured, zone):
     from bridge import codex, resolve_action_yearless, validate_action
 
@@ -164,17 +181,22 @@ def _calendar_plan(text, captured, zone):
         if event["kind"] != "event" or not resolve_action_yearless(event, reference):
             raise ValueError("No definite event")
         validate_action(event)
-        if early_tomorrow_choices(event, reference, event["originalTimeText"]):
-            raise ValueError("Ambiguous overnight date")
+        choices = early_tomorrow_choices(event, reference, event["originalTimeText"])
+        if choices:
+            eligible = [dates for dates in choices if all(
+                valid_future_start(dates[field], zone, datetime.now(timezone.utc))
+                for field in ("due", "end"))]
+            if not eligible:
+                raise ValueError("Neither Calendar date is a valid future appointment")
+            raise DateChoiceRequired([
+                {"plan": _calendar_action_plan({**event, **dates}),
+                 "title": event["title"], **dates} for dates in eligible
+            ])
         if not all(valid_future_start(event[field], zone, datetime.now(timezone.utc)) for field in ("due", "end")):
             raise ValueError("The event is in the past or needs a confirmed date")
-        start, end = (datetime.fromisoformat(event[field]) for field in ("due", "end"))
-        duration = int((end - start).total_seconds() // 60)
-        title = " ".join(event["title"].split())
-        encoded = f"C1 {start:%Y%m%d%H%M} {duration} {event['minutes']} {title}"
-        if not _valid_title(title) or not _valid_title(encoded):
-            raise ValueError("The event exceeds the recorder's saved plan")
-        return _title_plan(encoded)
+        return _calendar_action_plan(event)
+    except DateChoiceRequired:
+        raise
     except Exception as error:
         raise DestinationUnavailable("The explicit Calendar request needs a concrete appointment.") from error
 
@@ -377,6 +399,16 @@ def pending_reply(payload, reason):
 
 
 def dispatch_work(state, config, route, device, payload):
+    try:
+        return _dispatch_work(state, config, route, device, payload)
+    except DateChoiceRequired as question:
+        if route == "/pala/recorder-plan" and payload.get("dateChoices") is True:
+            return {"confirmed": False, "reason": "date_choice_required",
+                    "dateChoices": question.choices}
+        return pending_reply(payload, "destination_unavailable")
+
+
+def _dispatch_work(state, config, route, device, payload):
     if not isinstance(payload, dict):
         raise ValueError("Invalid recorder work request.")
     options = {}

@@ -16,6 +16,9 @@
 #include "home_almanac.h"
 #include "note_peers.h"
 #include "notes.h"
+#include "storage_commit.h"
+#include <SD_MMC.h>
+#include <atomic>
 
 namespace {
 using workspace_view::maxRows;
@@ -46,6 +49,23 @@ struct Snapshot {
 };
 
 Snapshot calendar;
+std::atomic<bool> refreshPending{false};
+constexpr const char* cachePath = "/.workspace-calendar.json";
+
+bool persistCalendar(const String& body, const String& peer) {
+  JsonDocument doc;
+  doc["peer"] = peer;
+  doc["payload"] = body;
+  const String path(cachePath), temporary = path + ".tmp";
+  File file = SD_MMC.open(temporary.c_str(), FILE_WRITE);
+  if (!file) return false;
+  const size_t expected = measureJson(doc);
+  const size_t written = serializeJson(doc, file);
+  file.close();
+  if (written == expected && commitStoredFile(SD_MMC, path, temporary)) return true;
+  SD_MMC.remove(temporary.c_str());
+  return false;
+}
 
 bool usableTime(const String& value) {
   const auto day = value.substring(0, 10);
@@ -128,7 +148,14 @@ int fetchWorkspaceCalendar(ProviderClient& client, const char* path) {
     const auto body = http.getString();
     Snapshot next;
     if (body.length() == static_cast<size_t>(size) && parseCalendar(body, client.bridge().id, next)) {
-      calendar = std::move(next);
+      // The provider may still be warming its cache after a Bridge restart.
+      if (next.updated == 0) {
+        calendar.offline = true;
+      } else if (persistCalendar(body, next.peerId)) {
+        calendar = std::move(next);
+      } else {
+        calendar.offline = true;
+      }
     } else {
       calendar.offline = true;
     }
@@ -143,7 +170,31 @@ int fetchWorkspaceCalendar(ProviderClient& client, const char* path) {
 }
 }
 
+void loadWorkspaceCalendar() {
+  calendar = Snapshot{};
+  const String path(cachePath);
+  if (!recoverStoredFile(SD_MMC, path)) return;
+  File file = SD_MMC.open(cachePath, FILE_READ);
+  // The JSON envelope escapes the original body, which can double its size.
+  if (!file || file.isDirectory() || file.size() > 2 * maxBody + 256) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, file, DeserializationOption::NestingLimit(2))) return;
+  const String peer = doc["peer"] | "";
+  const String body = doc["payload"] | "";
+  if (peer.isEmpty() || notePeerById(peer).token.isEmpty() || body.length() > maxBody) return;
+  Snapshot restored;
+  if (parseCalendar(body, peer, restored) && restored.updated > 0) {
+    // A restored snapshot has not contacted the provider in this wake cycle.
+    restored.offline = true;
+    calendar = std::move(restored);
+  }
+}
+
+void requestWorkspaceCalendarRefresh() { refreshPending.store(true); }
+bool workspaceCalendarRefreshPending() { return refreshPending.load(); }
+
 void refreshWorkspaceCalendar() {
+  refreshPending.store(false);
   ProviderClient client;
   client.setHandshakeTimeout(1);
 #if PALA_STAGE3

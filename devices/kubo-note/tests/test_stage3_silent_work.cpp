@@ -119,6 +119,8 @@ struct WorkDirectory {
   DirectoryEntry entry;
 };
 WorkDirectory* cursor = nullptr;
+bool failRecorderDirectoryRead = false;
+int recorderDirectoryReads = 0;
 int makeWorkDirectory(const char* path) {
   fs::create_directories(path);
   return 0;
@@ -130,6 +132,11 @@ WorkDirectory* opendir(const char* path) {
   return dir;
 }
 const DirectoryEntry* readdir(WorkDirectory* dir) {
+  ++recorderDirectoryReads;
+  if (failRecorderDirectoryRead) {
+    errno = EIO;
+    return nullptr;
+  }
   if (dir->position == dir->names.size()) return nullptr;
   std::snprintf(dir->entry.d_name, sizeof(dir->entry.d_name), "%s", dir->names[dir->position++].c_str());
   return &dir->entry;
@@ -197,6 +204,10 @@ void resetBridgeAddressCache() {}
 void renderReadyHome() { backlogScreen = {}; paintHomeRow(); }
 }
 
+struct BatteryReading { bool valid; int percent; };
+BatteryReading readBattery() { return {true, 80}; }
+int paintedHeader = -1;
+void showIdle(int count, int) { paintedHeader = count; }
 #include "stage3_silent_work.inc"
 
 void checkManualPoll() {
@@ -352,9 +363,15 @@ void checkHomeFilingCount() {
   assert(registerRecorderWork(first) && registerRecorderWork(second));
   // An audio job with no final acceptance marker may have sent only some parts.
   assert(recorderAwaitingFilingCount() == 0);
+  paintHomeHeader();
+  assert(paintedHeader == 2);
   assert(markRecorderProcessing(first) && markRecorderProcessing(first));
   assert(recorderAwaitingFilingCount() == 1);
+  paintHomeHeader();
+  assert(paintedHeader == 1);
   assert(markRecorderProcessing(second) && recorderAwaitingFilingCount() == 2);
+  paintHomeHeader();
+  assert(paintedHeader == 0);
 
   bool homeChanged = false;
   assert(storeHomeDelivery("h2,9,0,11:27", homeChanged));
@@ -367,6 +384,8 @@ void checkHomeFilingCount() {
   assert(!manualHomeFeedbackNeedsRedraw());
   while (!scanRecorderWorkSlice()) assert(recorderAwaitingFilingCount() == -1);
   assert(recorderAwaitingFilingCount() == 2);
+  paintHomeHeader();
+  assert(paintedHeader == 0);
   assert(manualHomeFeedbackNeedsRedraw());
   paintHomeRow();
   assert(painted.label == TextId::HomeWaiting && !manualHomeFeedbackNeedsRedraw());
@@ -385,6 +404,8 @@ void checkHomeFilingCount() {
   assert(recorderAwaitingFilingCount() == 2);
   assert(note_transcript::storeOnce(archivePath(first, "txt").c_str(), "Complete transcript."));
   assert(registerRecorderWork(first) && recorderAwaitingFilingCount() == 2);
+  paintHomeHeader();
+  assert(paintedHeader == 0);
   const String digest(64, 'a');
   assert(claimRecorderDelivery(first, digest) == recorder_work::Claim::Granted);
   bool changed = false;
@@ -394,6 +415,8 @@ void checkHomeFilingCount() {
   // Receipt before completion, including a final timestamp in the same minute.
   startManualHomeRefresh();
   assert(finishRecorderDelivery(first, digest) && recorderAwaitingFilingCount() == 1);
+  paintHomeHeader();
+  assert(paintedHeader == 0);
   assert(completeManualHomeRefresh(manualHomeRefreshRequest(), HomeRefreshResult::Full));
   assert(manualHomeFeedbackNeedsRedraw()); // The paired re-read must also repaint the delivery.
   auto snapshot = homeDeliveryCounts();
@@ -752,6 +775,27 @@ void checkDeepSleep(std::string_view phase, std::string_view name, const fs::pat
   assert(manualHomeRefreshRequest() != 1 && manualHomeRefreshRequest() != 2);
   assert(!completeManualHomeRefresh(2, HomeRefreshResult::Full));
 }
+void testRecorderScanRecoversFromSectorReadFailure() {
+  const auto original = fs::current_path();
+  fs::create_directory("recorder-sector-fault");
+  fs::current_path("recorder-sector-fault");
+  fs::create_directory("sdcard");
+  startRecorderWork();
+  const auto attempts = recorderDirectoryReads;
+  failRecorderDirectoryRead = true;
+  assert(!scanRecorderWorkSlice());
+  assert(!recorderWorkReady() && recorderWorkStorageUnavailable());
+  assert(recorderDirectoryReads == attempts + 1);
+  assert(!scanRecorderWorkSlice());
+  assert(recorderDirectoryReads == attempts + 1);
+  homeNow += recorderScanRetryMs;
+  failRecorderDirectoryRead = false;
+  assert(scanRecorderWorkSlice());
+  assert(recorderWorkReady() && !recorderWorkStorageUnavailable());
+  assert(recorderDirectoryReads == attempts + 2);
+  fs::current_path(original);
+}
+
 int main(int argc, char** argv) {
   if (argc == 4) {
     checkDeepSleep(argv[1], argv[2], argv[3]);
@@ -768,6 +812,7 @@ int main(int argc, char** argv) {
   fs::current_path("interrupted");
   startRecorderWork();
   testInterruptedCleanupAndBootRecovery();
+  testRecorderScanRecoversFromSectorReadFailure();
   fs::current_path(original);
   fs::remove_all(root);
   std::cout << "Stage 3 silence archive, capacity and restart cases passed.\n";

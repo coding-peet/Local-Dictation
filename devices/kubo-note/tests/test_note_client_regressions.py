@@ -13,7 +13,7 @@ NOTE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(NOTE / "mac-bridge"))
 
 import bridge
-import note_settings
+import bridge_preferences
 import note_web
 import setup_window
 from pala_google import DeliveryQueue
@@ -53,17 +53,18 @@ class ClientRegressionTests(unittest.TestCase):
             subprocess.run([java, "-classpath", os.pathsep.join((output, str(jar))),
                             "local.palanote.phone.PhoneCacheTest"], check=True, timeout=30)
 
-    def test_partial_browser_save_preserves_new_desktop_name(self):
+    def test_partial_desktop_save_preserves_new_bridge_name(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
             legacy = {"PalaBridgeName": "Original", "PalaWeatherLocation": "Trnava, SK"}
-            route = note_settings.SettingsRoute(state, lambda: legacy, Mock(), None)
+            self.enterContext(patch.object(bridge_preferences, "STATE", state))
+            self.enterContext(patch.object(bridge_preferences, "legacy_settings", return_value=legacy))
             note_web.save_bridge_name(state, "Desk", legacy)
-            result = route({"op": "bridge.save", "changes": {"weatherLocation": "Zilina, SK"}})
+            result = bridge_preferences.dispatch({"op": "bridge.save", "changes": {"weatherLocation": "Zilina, SK"}})
             self.assertEqual(result["bridge"], {"name": "Desk", "weatherLocation": "Zilina, SK",
                                                "holidayCountry": "SK"})
-            with self.assertRaises(note_web.SettingsError):
-                route({"op": "bridge.save", "changes": {"unknown": "bad"}})
+            with self.assertRaises(ValueError):
+                bridge_preferences.dispatch({"op": "bridge.save", "changes": {"unknown": "bad"}})
 
     def test_phone_combines_legacy_and_confirmed_recordings_once(self):
         with tempfile.TemporaryDirectory() as folder:

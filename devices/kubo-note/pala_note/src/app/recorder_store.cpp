@@ -4,6 +4,7 @@
 #if PALA_STAGE3
 #include "archive_month_job.h"
 #include "home_delivery.h"
+#include "workspace_calendar.h"
 #endif
 #include "stage2_bench.h"
 #include "../../globals.h"
@@ -26,11 +27,15 @@ constexpr size_t maxActive = 4096;
 DIR* cursor = nullptr;
 bool loaded = false;
 std::vector<int> obsolete;
+constexpr uint32_t recorderScanRetryMs = 1000;
+bool recorderScanIoFailed = false;
+uint32_t recorderScanFailedAt = 0;
 // Unreadable jobs stay on the card. They can be retried on a later scan and
 // must remain part of an explicitly confirmed archive-month deletion.
 std::vector<recorder_work::RetainedJob> retainedJobs;
 #if PALA_STAGE3
 std::atomic<bool> processingActive{false};
+std::atomic<int> unsubmittedAudio{-1};
 std::atomic<int> awaitingFiling{-1};
 bool unrecognizedJob = false;
 // A readable user-modified status log and its original queue evidence both
@@ -39,22 +44,26 @@ std::vector<int> conflictingSilenceLogs;
 
 void refreshProcessingStatus() {
   if (!loaded) {
+    unsubmittedAudio.store(-1, std::memory_order_relaxed);
     processingActive.store(false, std::memory_order_relaxed);
     awaitingFiling.store(-1, std::memory_order_relaxed);
     return;
   }
   bool processing = false;
   int waiting = 0;
+  int uploads = 0;
   for (const auto& note : noteIndex) {
     processing |= note.processing;
     // An active transcript still needs organization, even after audio processing ends.
     if (note.processing || note.hasText) ++waiting;
+    else ++uploads;
   }
   bool exact = !unrecognizedJob;
   for (const auto& held : retainedJobs) {
     if (held.awaiting < 0) exact = false;
     else waiting += held.awaiting;
   }
+  unsubmittedAudio.store(uploads, std::memory_order_relaxed);
   processingActive.store(processing, std::memory_order_relaxed);
   awaitingFiling.store(exact ? waiting : -1, std::memory_order_relaxed);
 }
@@ -257,6 +266,14 @@ void startRecorderWork() {
 }
 
 bool recorderWorkReady() { return loaded; }
+bool recorderWorkStorageUnavailable() { return recorderScanIoFailed; }
+
+static bool deferRecorderScan() {
+  startRecorderWork();
+  recorderScanIoFailed = true;
+  recorderScanFailedAt = millis();
+  return false;
+}
 
 void retryRetainedRecorderWork() {
   bool retry = !retainedJobs.empty();
@@ -268,10 +285,11 @@ void retryRetainedRecorderWork() {
 
 bool scanRecorderWorkSlice() {
   if (loaded) return true;
+  if (recorderScanIoFailed && millis() - recorderScanFailedAt < recorderScanRetryMs) return false;
   if (!cursor) {
-    if (::mkdir(directory, 0777) != 0 && errno != EEXIST) return false;
+    if (::mkdir(directory, 0777) != 0 && errno != EEXIST) return deferRecorderScan();
     cursor = opendir(directory);
-    if (!cursor) return false;
+    if (!cursor) return deferRecorderScan();
   }
   for (int examined = 0; examined < 4 && !pendingPriorityRecording(); ++examined) {
     errno = 0;
@@ -280,7 +298,7 @@ bool scanRecorderWorkSlice() {
       const bool complete = !errno;
       const bool closed = closedir(cursor) == 0;
       cursor = nullptr;
-      if (!complete || !closed) { startRecorderWork(); return false; }
+      if (!complete || !closed) return deferRecorderScan();
       // Wait until after the directory scan to delete from FAT.
       for (int note : obsolete) {
         if (!cleanup(note)) {
@@ -290,6 +308,7 @@ bool scanRecorderWorkSlice() {
       }
       obsolete.clear();
       loaded = true;
+      recorderScanIoFailed = false;
 #if PALA_STAGE3
       refreshProcessingStatus();
 #endif
@@ -359,6 +378,9 @@ bool markRecorderProcessing(int note) {
   if (!note_transcript::storeOnce(workPath(note, ".processing").c_str(), "accepted\n")) return false;
   at->processing = true;
   refreshProcessingStatus();
+#if PALA_WORKSPACE_CALENDAR
+  requestWorkspaceCalendarRefresh();
+#endif
   return true;
 }
 
@@ -383,11 +405,9 @@ bool clearRecorderProcessing(int note) {
   return true;
 }
 
-bool recorderHasUnsubmittedAudio() {
-  return !loaded || std::any_of(noteIndex.begin(), noteIndex.end(), [](const NoteEntry& row) {
-    return !row.hasText && !row.processing;
-  });
-}
+int recorderUnsubmittedAudioCount() { return unsubmittedAudio.load(std::memory_order_relaxed); }
+
+bool recorderHasUnsubmittedAudio() { return recorderUnsubmittedAudioCount() != 0; }
 
 bool recorderProcessingPending() { return processingActive.load(std::memory_order_relaxed); }
 int recorderAwaitingFilingCount() { return awaitingFiling.load(std::memory_order_relaxed); }
@@ -514,6 +534,9 @@ bool finishRecorderDelivery(int note, const String& digest) {
   }
 #if PALA_STAGE3
   refreshProcessingStatus();
+#if PALA_WORKSPACE_CALENDAR
+  requestWorkspaceCalendarRefresh();
+#endif
 #endif
   return true;
 }

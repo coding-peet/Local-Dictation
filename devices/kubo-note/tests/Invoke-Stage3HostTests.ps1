@@ -28,6 +28,11 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_workspace_view.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 Workspace view cases passed.
+cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"$jsonHeaders" "$note\tests\test_stage3_workspace_cache.cpp" /I"$note\pala_note\src\app" /Fe:test_stage3_workspace_cache.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_stage3_workspace_cache.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Stage 3 Workspace wake cache cases passed.
 cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"$jsonHeaders" /I"$note\pala_note\src\app" "$note\tests\test_archive_settings_version.cpp" /Fe:test_archive_settings_version.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_archive_settings_version.exe
@@ -54,6 +59,11 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_home_result.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 paired Home result cases passed.
+cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_recorder_date_choice.cpp" /Fe:test_recorder_date_choice.exe /link crypt32.lib
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+test_recorder_date_choice.exe
+if not "%errorlevel%"=="0" exit /b %errorlevel%
+echo Recorder Calendar date choice cases passed.
 cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_stage3_display_pages.cpp" /Fe:test_stage3_display_pages.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_display_pages.exe

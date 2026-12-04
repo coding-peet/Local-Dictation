@@ -13,7 +13,7 @@ _ACCOUNT_DATA = re.compile(r"\b(?:tasks?|todos?|calendar|meetings?|events?|appoi
                            r"uloh[ayue]?|kalendar\w*|stretnut\w*|pozn[a-z]*|"
                            r"aufgaben?|termine?|kalender|notizen|postfach)\b")
 _PRIVATE = re.compile(r"\b(?:my|mine|our|ours|private|personal|moj\w*|svoj\w*|nas\w*|"
-                      r"sukromn\w*|mein\w*|unser\w*|personlich\w*)\b")
+                      r"sukromn\w*|mam|som|sme|mi|mne|nam|moje|mein\w*|unser\w*|personlich\w*)\b")
 _TASK = re.compile(r"\b(?:tasks?|todos?|uloh[ayue]?|aufgaben?)\b")
 _READ = re.compile(r"^(?:read|list|show|what|which|do i have|have i|"
                    r"precitaj|ukaz|vypis|ake|ktore|mam|co (?:mam|ma)|"
@@ -22,8 +22,14 @@ _OWN = re.compile(r"\b(?:my|moj\w*|svoj\w*|mam|mi|i have|mein\w*|ich)\b")
 _WEB = re.compile(r"^(?:search (?:the )?web for|look up|find online|vyhladaj (?:na )?webe|"
                   r"najdi na internete|suche im internet nach)\b")
 _PUBLIC_QUESTION = re.compile(r"^(?:which|what|who|when|where|why|how|"
-                               r"ktory|ktora|ktore|co|kto|kedy|kde|preco|ako|"
+                               r"ktory|ktora|ktore|co|kto|kedy|kde|kadial|kade|kam|odkial|kolko|preco|ako|"
                                r"welche[rs]?|was|wer|wann|wo|warum|wie)\b")
+_SPOKEN_NUMBERS = {word: number for number, word in enumerate(
+    "nula jeden dva tri styri pat sest sedem osem devat desat".split()
+)}
+_SPOKEN_NUMBERS.update(jedna=1, jedno=1, dve=2)
+_OPERAND = r"(?:[0-9]{1,9}|" + "|".join(_SPOKEN_NUMBERS) + ")"
+_SLOVAK_SUM = re.compile(rf"kolko je ({_OPERAND})\s*(?:\+|\bplus\b)\s*({_OPERAND})[?.!]?")
 _PERIODS = (
     ("tomorrow", re.compile(r"\b(?:tomorrow|zajtra|morgen)\b")),
     ("today", re.compile(r"\b(?:today|dnes|heute)\b")),
@@ -59,6 +65,10 @@ _LANGUAGES = {"en": "English", "sk": "Slovak", "de": "German"}
 def _routing(question):
     plain = unicodedata.normalize("NFKD", question.casefold())
     plain = "".join(letter for letter in plain if not unicodedata.combining(letter))
+    addition = _SLOVAK_SUM.fullmatch(plain)
+    if addition:
+        total = sum(int(word) if word.isdecimal() else _SPOKEN_NUMBERS[word] for word in addition.groups())
+        return "calculation", str(total)
     account_words = _ACCOUNT_DATA.search(plain)
     private_words = _PRIVATE.search(plain)
     if account_words and _WRITE.search(plain):
@@ -88,7 +98,9 @@ def answer_ask_kubo(question, language, *, search, read_tasks):
     question = " ".join(question.split())
     language = language if isinstance(language, str) and language in _LANGUAGES else "en"
     messages = _PHRASES[language]
-    status, period = _routing(question)
+    status, value = _routing(question)
+    if status == "calculation":
+        return {"status": status, "answer": value}
     try:
         if status == "public":
             answer = search(
@@ -100,7 +112,7 @@ def answer_ask_kubo(question, language, *, search, read_tasks):
                 return {"status": status, "answer": answer.strip()[:900]}
             status = "unavailable"
         elif status == "tasks":
-            rows = read_tasks(period)
+            rows = read_tasks(value)
             if rows is not None:
                 return {"status": status, "answer": "\n".join(_task_line(row) for row in rows) or messages["empty"]}
             status = "unavailable"

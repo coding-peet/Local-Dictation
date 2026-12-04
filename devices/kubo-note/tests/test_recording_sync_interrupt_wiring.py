@@ -45,7 +45,7 @@ class RecordingSyncInterruptWiring(unittest.TestCase):
                       "recordingRequestedDuringSync()"):
             self.assertLess(close.index(guard), finish)
         checks = between(close, "#if PALA_STAGE3", "#endif").split("#else")
-        self.assertIn("if (queue.audio && recorderHasUnsubmittedAudio()) return;", checks[0])
+        self.assertIn("if (queue.audio || queue.organization) return;", checks[0])
         self.assertIn("if (queue.audio || (queue.organization && !PALA_RECORDER_FIRST)) return;", checks[1])
         self.assertLess(close.index("#endif"), finish)
 

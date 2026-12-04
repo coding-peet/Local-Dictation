@@ -35,6 +35,31 @@ class AskKuboRouteTest(unittest.TestCase):
         self.assertIn("Which river", model.call_args.args[0])
 
     @patch("bridge.ask_task_rows")
+    @patch("bridge.codex", return_value="Public river answer.")
+    def test_slovak_river_question(self, model, tasks):
+        question = "Kadiaľ tečie Trnávka a kam sa vlieva?"
+        self.assertEqual(self.ask(question, language="sk")["answer"], "Public river answer.")
+        self.assertIn(question, model.call_args.args[0])
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
+    @patch("bridge.codex")
+    def test_slovak_spoken_sum(self, model, tasks):
+        for question in ("Koľko je 5+2?", "Koľko je päť plus dva?", "Koľko je 5 plus 2."):
+            with self.subTest(question=question):
+                self.assertEqual(self.ask(question, language="sk")["answer"], "7")
+        model.assert_not_called()
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
+    @patch("bridge.codex")
+    def test_personal_questions_with_new_question_words(self, model, tasks):
+        for question in ("Koľko mám na účte?", "Kadiaľ som išiel včera?", "Kam mi prišiel balík?"):
+            self.assertEqual(self.ask(question, language="sk")["status"], "clarify")
+        model.assert_not_called()
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
     @patch("bridge.codex")
     def test_explicit_task_question_uses_read_only_rows_and_never_searches(self, model, tasks):
         tasks.return_value = [ViewItem("list", "fixture", "id",

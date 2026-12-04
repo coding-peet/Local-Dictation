@@ -66,8 +66,18 @@ struct {
   void finish() { active = false; }
 } recordingSync;
 constexpr int kWifiProcessingHandoff = -1;
+constexpr uint32_t BACKGROUND_IDLE_MS = 8000;
 std::vector<SyncQueueEntry> queue;
-int blocked, interruptedSync, nextBackgroundAttemptAt, backlogSyncTotal;
+int blocked, interruptedSync, nextBackgroundAttemptAt, backlogSyncTotal, activeSyncNote;
+struct QueueCounts { int audio = 0, organization = 0; };
+QueueCounts syncQueueCounts() {
+  QueueCounts counts;
+  for (const auto& entry : queue) {
+    if (entry.kind == SyncQueueKind::Audio) ++counts.audio;
+    if (entry.kind == SyncQueueKind::Organization) ++counts.organization;
+  }
+  return counts;
+}
 bool home, backlogRequested, backlogSyncActive;
 int stoppedWifi = 0;
 void stopWifi() { ++stoppedWifi; }
@@ -300,14 +310,15 @@ void queues() {
     assert(recordingSync.active && !home && backlogRequested && nextBackgroundAttemptAt == 0);
   }
   advanceQueue(42, kWifiProcessingHandoff, false);
-  assert(!recordingSync.active && home && !backlogRequested && !backlogSyncActive);
-  assert(awaitingNextWifiSync(42) && awaitingNextWifiSync(47) && awaitingNextWifiSync(53));
+  assert(recordingSync.active && home && !backlogRequested && !backlogSyncActive);
+  assert(nextBackgroundAttemptAt == now + BACKGROUND_IDLE_MS);
+  assert(wifiHandoffs.empty());  // The next pass may collect each receipt.
   resetQueue({{42,K::Audio}, {47,K::Organization}});
   advanceQueue(42, kWifiProcessingHandoff, false);
   assert(recordingSync.active && !home);
   queue.pop_back();
   advanceQueue(47, 1, false);
-  assert(!recordingSync.active && home);
+  assert(recordingSync.active && home && wifiHandoffs.empty());
   resetQueue({{42,K::Audio}, {47,K::Organization}});
   advanceQueue(42, kWifiProcessingHandoff, true);
   assert(recordingSync.active && !home);  // Another note is ready for a delivery-capable peer.
@@ -321,6 +332,19 @@ void queues() {
   blocked = 48;
   advanceQueue(42, kWifiProcessingHandoff, false);
   assert(home);
+}
+
+void drainedSyncWaitsForDelivery() {
+  using K = SyncQueueKind;
+  resetQueue({{42,K::Audio}});
+  finishDrainedRecordingSync();
+  assert(recordingSync.active);  // Accepted audio still awaits its transcript.
+  queue[0].kind = K::Organization;
+  finishDrainedRecordingSync();
+  assert(recordingSync.active);  // Saved transcript still awaits delivery.
+  queue.clear();
+  finishDrainedRecordingSync();
+  assert(!recordingSync.active);
 }
 
 void awakeFollowup() {
@@ -400,6 +424,7 @@ int main() {
   assert(std::filesystem::create_directory(fixtureMount));
   receipts();
   queues();
+  drainedSyncWaitsForDelivery();
   awakeFollowup();
   std::filesystem::remove_all(fixtureMount);
   std::cout << "Stage 3 Wi-Fi receipt and queue cases passed.\n";

@@ -1,6 +1,7 @@
 """Extract the current Note handlers verbatim for the host-side fixtures."""
 
 import argparse
+import re
 from pathlib import Path
 
 
@@ -34,8 +35,9 @@ def wifi_intake(network, sketch):
     runner = runner.replace('std::string("/sdcard")', 'fixtureMount')
     handoffs = extract(sketch, "std::vector<int> wifiHandoffs;", "#endif")
     waiting = extract(sketch, "bool manualWifiRetry(int note) {", "#endif")
-    follow = extract(sketch, "bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {", "#endif")
+    follow = extract(sketch, "bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {", "\n#endif\n\nbool canFollowHomeDeliveryOverBluetooth()")
     advance = extract(sketch, "  if (processed == kWifiProcessingHandoff) {", "#endif")
+    drained = extract(sketch, "void finishDrainedRecordingSync() {", "void rememberRecordingSyncNote(int note) {")
     return (
         context + "\nbool transcribeTextOnce(const String&, String& text, int, WifiRecordingParts* parts = nullptr) {\n"
         "  if (!parts) return false;\n"
@@ -43,7 +45,7 @@ def wifi_intake(network, sketch):
         + reader + "  const auto status = simulatedReply(part, count, crc);\n" + missing
         + '  ++uploads; return false;\n}\n'
         + runner + handoffs + waiting
-        + "\nvoid advanceQueue(int visibleNote, int processed, bool transcribeOnly) {\n" + advance + "}\n" + follow
+        + "\nvoid advanceQueue(int visibleNote, int processed, bool transcribeOnly) {\n" + advance + "}\n" + follow + drained
     )
 
 
@@ -53,7 +55,8 @@ def silent_work(store):
         return store[start:store.index(end, start)]
 
     # The native scenario uses a private ./sdcard directory instead of a device mount.
-    processing = span("std::atomic<bool> processingActive", "#endif\n\nstd::string workPath(")
+    processing = span("constexpr uint32_t recorderScanRetryMs", "// Unreadable jobs")
+    processing += span("std::atomic<bool> processingActive", "#endif\n\nstd::string workPath(")
     replay = span("std::string workPath(", "int jobNumber(")
     scan = span("int jobNumber(", "\n}\n}\n") + "\n}\n"
     scan += span("void startRecorderWork()", "bool reserveRecorderWork(")
@@ -75,6 +78,8 @@ def silent_work(store):
     row_start = ui.index("  constexpr int left = W / 4, right = 3 * W / 4;", ui.index("void showIdle("))
     row = ui[row_start:ui.index("  homeBridgeStatus.drawn(", row_start)]
     sketch = (app.parents[1] / "pala_note.ino").read_text(encoding="utf-8")
+    header_start = sketch.index("  const BatteryReading battery = readBattery();", sketch.index("void renderReadyHome()"))
+    header = sketch[header_start:sketch.index("  displayedHomeDay =", header_start)]
     manual = sketch[sketch.index("uint32_t homeRefreshStartedAt"):sketch.index("#if PALA_STAGE3\nbool wifiAudioAccepted")]
     manual += sketch[sketch.index("bool pollManualHomeRefresh("):sketch.index("void refreshHomeMetadataWhenIdle")]
     sleep_start = sketch.index("        // The lock overlays the last e-paper frame.")
@@ -82,6 +87,7 @@ def silent_work(store):
     manual += "\nvoid sleepAtIdleDeadline() {\n" + sketch[sleep_start:sleep_end] + "\n}\n"
     return ("namespace manual_poll {\n" + manual + "}\n" +
             snapshot + passive + processing + replay + scan + reserve + visits + status + filing +
+            "\nvoid paintHomeHeader() {\n" + header + "}\n" +
             "\nvoid paintHomeRow() {\n  const auto counts = homeDeliveryCounts();\n" + row + "}\n")
 
 
@@ -126,6 +132,20 @@ def main():
         input_stop = sketch.index("#if PALA_BRIDGE_DISCOVERY\nbool yieldBacklogToUsb()", input_start)
         args.display_pages.write_text(sketch[start:stop] + sketch[input_start:input_stop],
                                       encoding="utf-8", newline="\n")
+    choice = (root / "pala_note/src/app/recorder_calendar_choice.cpp").read_text(encoding="utf-8")
+    args.output.with_name("recorder_date_choice_actual.inc").write_text(
+        choice[choice.index("bool decodeRecorderDateChoice("):choice.rindex("#endif")],
+        encoding="utf-8", newline="\n")
+    workspace = (root / "pala_note/src/app/workspace_calendar.cpp").read_text(encoding="utf-8")
+    def workspace_span(start, end):
+        first = workspace.index(start)
+        return workspace[first:workspace.index(end, first)]
+    cache = workspace_span("struct Row {", "bool usableTime(")
+    cache += workspace_span("bool parseCalendar(", "String dayTime(")
+    cache += workspace_span("int fetchWorkspaceCalendar(", "\n}\n}\n\nvoid loadWorkspaceCalendar()") + "\n}\n"
+    cache += workspace_span("void loadWorkspaceCalendar()", "void requestWorkspaceCalendarRefresh()")
+    cache = re.sub(r"\bString\b", "std::string", cache).replace(".isEmpty()", ".empty()")
+    args.output.with_name("workspace_cache_actual.inc").write_text(cache, encoding="utf-8", newline="\n")
     if args.recording_screen:
         ui=(root / "pala_note/src/app/ui.cpp").read_text(encoding="utf-8")
         start=ui.index("void paintRecordingScreen(")

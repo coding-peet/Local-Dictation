@@ -72,6 +72,8 @@ REPLY_TYPES = {
     "BATCH-NEXT": ("WORK", "EMPTY"),
     "WORK-PROTOCOL": ("WORK1", "WORK2", "WORK3", "WORK4"),
     "WORK-PLAN": ("PLAN",),
+    "WORK-DATE-OPTION": ("OK",),
+    "WORK-DATE": ("DATE-SELECTED", "DATE-PENDING"),
     "WORK-STATUS": ("STATUS",),
     "WORK-NEXT": ("WORK", "EMPTY"),
     "WORK-CLAIM": ("CLAIMED", "RECONCILE", "CONFLICT"),
@@ -313,7 +315,7 @@ def _check_stop(stop):
         raise InterruptedError("Pala USB sync stopped.")
 
 
-DEFER_REASONS = frozenset({"destination_unavailable", "account_unavailable", "processing_disabled",
+DEFER_REASONS = frozenset({"date_choice_required", "destination_unavailable", "account_unavailable", "processing_disabled",
                           "plan_conflict", "receipt_pending", "provider_unavailable"})
 JOURNAL_REASONS = DEFER_REASONS | {"accepted", "saved", "delivered", "retry", "interrupted",
                                    "storage_unavailable", "bridge_unavailable", "no_speech", "claimed", "reconcile"}
@@ -1199,9 +1201,27 @@ def _recorder_protocol(link, *, intake=False):
         return False
 
 
+def transfer_recorder_date_choice(link, note, choices):
+    if len(choices) not in (1, 2):
+        raise UsbSyncError("Invalid recorder Calendar date choices.")
+    frames = choices if len(choices) == 2 else choices * 2
+    for index, choice in enumerate(frames):
+        command = "WORK-DATE-OPTION" if index == 0 else "WORK-DATE"
+        wire = f"{command} {note} {choice['plan']} {choice['due']} {choice['end']}"
+        response = _exchange(link, wire, reply_timeout=40 if index else None)
+        if index == 0 and response != ["OK"]:
+            raise UsbSyncError("The Note did not accept the first Calendar date.")
+    if response == ["DATE-PENDING"]:
+        return None
+    if len(response) != 2 or response[0] != "DATE-SELECTED" or response[1] not in {
+            choice["plan"] for choice in choices}:
+        raise UsbSyncError("The Note did not verify its selected Calendar date.")
+    return response[1]
+
+
 def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_note=None, one=False):
     from pala_google import DestinationUnavailable
-    from recorder_delivery import attempt_owner, prepare_delivery, settle_recorder_delivery
+    from recorder_delivery import DateChoiceRequired, attempt_owner, prepare_delivery, settle_recorder_delivery
 
     after = only_note - 1 if only_note is not None else 0
     if "workspace_tasks_delivery" in bridge.config:
@@ -1293,6 +1313,16 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                 if _exchange(link, f"WORK-DONE {note} {plan.digest}") != ["DELIVERED", str(note)]:
                     raise UsbSyncError("Pala did not confirm the delivery receipt.")
                 saved = True
+        except DateChoiceRequired as question:
+            _report_deferred(link, note, "date_choice_required")
+            try:
+                if transfer_recorder_date_choice(link, note, question.choices) is not None:
+                    # The Note durably saved its choice. Reopen this same work item.
+                    after = note - 1
+                    continue
+            except UsbSyncError as error:
+                if _failure(error).FirmwareCode != "COMMAND":
+                    raise
         except DestinationUnavailable as error:
             _report_deferred(link, note, getattr(error, "reason_code", "destination_unavailable"))
         except (UsbSyncError, ValueError) as error:
@@ -1656,7 +1686,6 @@ def main():
             def enroll(job, exchange, *, attached_serial=None):
                 from bridge_discovery import bridge_name
 
-                prefs = bridge_preferences(STATE, local_dictation_settings())
                 certificate_path = STATE / "discovery-cert.pem"
                 certificate = address = None
                 if config.get("discovery_id") and certificate_path.is_file() and (STATE / "discovery-key.pem").is_file():
@@ -1664,8 +1693,7 @@ def main():
                     certificate = certificate_path.read_text(encoding="ascii")
                     if not 0 < len(certificate) <= 2_048:
                         raise SettingsError(SettingsMessage.ErrInvalidBridgeCertificate)
-                return complete_pairing(job, exchange, enrollments, prefs["name"],
-                                        certificate, address, attached_serial=attached_serial)
+                return complete_pairing(job, exchange, enrollments, certificate, address, attached_serial=attached_serial)
 
             def pair_usb(job):
                 port = connected_usb(allow_unpaired=True)
@@ -1680,7 +1708,8 @@ def main():
                     transfer_lock.release()
 
             transport = SettingsTransport(connected_usb, read_usb, transfer_lock, stop, ble_available, enrollments.tokens)
-            pairing = PairingBroker(pair_usb, ble_available)
+            pairing = PairingBroker(pair_usb, ble_available,
+                                    lambda: bridge_preferences(STATE, local_dictation_settings())["name"])
 
             def cancel_pairing_on_stop():
                 stop.wait()
@@ -1815,7 +1844,7 @@ def main():
                         enrollments=enrollments.devices, pairing=pairing if web_owner else None, enroll=enroll,
                         settings_pending=transport.wants_bluetooth if web_owner else None, pairing_lock=transfer_lock)
             try:
-                route = SettingsRoute(STATE, local_dictation_settings, transport.request, pairing)
+                route = SettingsRoute(transport.request, pairing)
                 if web_owner:
                     from note_archive import NoteArchive
 

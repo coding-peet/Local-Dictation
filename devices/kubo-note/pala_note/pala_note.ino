@@ -163,7 +163,7 @@ void traceDiagnosticScreen(const char* screen, uint32_t detail = 0);
 RecordingSyncSchedule recordingSync;
 #if PALA_STAGE3
 // Accepted audio remains in the durable queue until its transcript is saved.
-// Visit each accepted note at most once per authorized synchronization.
+// Skip accepted Wi-Fi rows until the current pass has offered the other rows.
 std::vector<int> wifiHandoffs;
 std::vector<int> manualWifiRetries;
 WifiResultPoll wifiResultPoll;
@@ -863,10 +863,12 @@ void renderReadyHome() {
   owner_trace::WorkScope ownerWork(owner_trace::Work::Home);
   backlogScreen = {};
   const BatteryReading battery = readBattery();
-  // The home screen only exposes recordings that are not transcribed yet.
-  // Rebuilding structure/vector indexes is silent maintenance: the transcript
-  // is already searchable and must not leave a permanent "waiting" badge.
-  showIdle(pendingTranscriptionCount(), battery.valid ? battery.percent : -1);
+#if PALA_STAGE3
+  const int pending = recorderUnsubmittedAudioCount();
+#else
+  const int pending = pendingTranscriptionCount();
+#endif
+  showIdle(pending, battery.valid ? battery.percent : -1);
   displayedHomeDay = localDayKey();
   displayedHomeUsage = homeDeliveryCounts().codexAt(time(nullptr), palaPrefersWeeklyCodexLimit());
   nextHomeClockCheckAt = millis() + 60000UL;
@@ -1971,8 +1973,8 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
 #endif
   if (visibleNote < 0 && !waitingAudio) {
 #if PALA_STAGE3
-    // All remaining items have been handed off or are in backoff.
-    recordingSync.finish();
+    // Accepted audio still has a result to collect. The schedule bounds retries.
+    if (!recorderProcessingPending()) recordingSync.finish();
 #endif
     stopWifi();
     if (backlogSyncActive || backlogScreen.link != BacklogLink::Deferred) {
@@ -2074,7 +2076,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     pendingBefore = pendingTranscriptionCount();
     if (pendingBefore == 0) {
       if (!sleepDue()) refreshHomeHolidays();
-      recordingSync.finish();
+      finishDrainedRecordingSync();
       stopWifi();
       backlogSyncActive = false;
       backlogSyncTotal = 0;
@@ -2139,13 +2141,18 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   }
   if (!wifiHandoffs.empty()) {
     bool more = false;
+    bool awaitingResults = false;
     visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
-      more = entry.kind != SyncQueueKind::Embedding && !awaitingNextWifiSync(entry.note) &&
-             wifiWorkDue(entry.note);
+      const bool handedOff = awaitingNextWifiSync(entry.note);
+      awaitingResults |= entry.kind == SyncQueueKind::Audio && handedOff;
+      more = entry.kind != SyncQueueKind::Embedding && !handedOff && wifiWorkDue(entry.note);
       return !more;
     });
     if (!more) {
-      recordingSync.finish();
+      wifiHandoffs.clear();
+      // Poll another receipt round without resetting the original sync deadline.
+      if (awaitingResults) nextBackgroundAttemptAt = millis() + BACKGROUND_IDLE_MS;
+      else recordingSync.finish();
       backlogRequested = false;
       backlogSyncActive = false;
       backlogSyncTotal = 0;
@@ -2173,6 +2180,10 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     returnFromBackgroundSync();
     return;
   }
+#if PALA_WORKSPACE_CALENDAR
+  if (workspaceCalendarRefreshPending() && !sleepDue() && !::recordingRequestedDuringSync())
+    refreshWorkspaceCalendar();
+#endif
   const auto after = syncQueueCounts();
   const int pendingAfter = transcribeOnly ? after.audio :
       indexingNote >= 0 ? (processed > 0 ? 0 : 1) : after.audio + after.organization;
@@ -2239,6 +2250,10 @@ bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {
     processed = processPendingNotes(note, 1, true);
     palaSetBackgroundNetworkMode(false);
   }
+#if PALA_WORKSPACE_CALENDAR
+  if (workspaceCalendarRefreshPending() && canStart() && !::recordingRequestedDuringSync())
+    refreshWorkspaceCalendar();
+#endif
   setWifiFollowupDeadline(0, 0);
   const auto after = syncQueueKindFor(note);
   if (processed > 0 && mayFile && after == SyncQueueKind::Organization && canStart()) {
@@ -2338,7 +2353,12 @@ void refreshHomeMetadataWhenIdle(uint32_t homeSleepMs) {
   const bool deliveryFollowup = homeDeliveryNeedsFollowup(now);
   const bool onCooldown = utc < retryHomeWeatherAfter && retryHomeWeatherAfter - utc <= 300;
   const bool routineDue = !onCooldown && (weatherDue || nameDue || holidayDue);
-  if ((!routineDue && !deliveryDue && !deliveryFollowup) ||
+#if PALA_WORKSPACE_CALENDAR
+  const bool workspaceDue = workspaceCalendarRefreshPending();
+#else
+  const bool workspaceDue = false;
+#endif
+  if ((!routineDue && !deliveryDue && !deliveryFollowup && !workspaceDue) ||
       (recordingSyncAllowed() && hasQueuedAudio())) return;
   if (routineDue) retryHomeWeatherAfter = utc + 300;
   if (deliveryDue) homeDeliveryRefreshAttempted(now);
@@ -2348,6 +2368,9 @@ void refreshHomeMetadataWhenIdle(uint32_t homeSleepMs) {
     if (routineDue && weatherDue) updated = refreshHomeForecast() || updated;
     if (deliveryFollowup || deliveryDue) updated = refreshHomeDelivery() || updated;
     if (deliveryDue || (routineDue && holidayDue)) updated = refreshHomeHolidays() || updated;
+#if PALA_WORKSPACE_CALENDAR
+    if (workspaceDue && !::recordingRequestedDuringSync()) refreshWorkspaceCalendar();
+#endif
   }
   stopWifi();
   if (updated && bothButtonsUp() && !upperButton.pressLatched && !lowerButton.pressLatched) renderReadyHome();
@@ -2459,7 +2482,13 @@ bool initializeStorage() {
   owner_trace::WorkScope ownerWork(owner_trace::Work::Mount);
   SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
   markWavBoot("mount_begin");
-  if (!SD_MMC.begin("/sdcard", true)) return false;
+#if PALA_STAGE3
+  // Use the standard SD clock for stable 1-bit transfers on this board.
+  constexpr int sdFrequency = SDMMC_FREQ_DEFAULT;
+#else
+  constexpr int sdFrequency = BOARD_MAX_SDMMC_FREQ;
+#endif
+  if (!SD_MMC.begin("/sdcard", true, false, sdFrequency)) return false;
   markWavBoot("mounted");
   if (!SD_MMC.exists(NOTES_DIR) && !SD_MMC.mkdir(NOTES_DIR)) return false;
   markWavBoot("notes_dir");
@@ -2744,7 +2773,9 @@ void finishDrainedRecordingSync() {
       recordingRequestedDuringSync()) return;
   const auto queue = syncQueueCounts();
 #if PALA_STAGE3
-  if (queue.audio && recorderHasUnsubmittedAudio()) return;
+  // An accepted recording stays in audio until the transcript is saved,
+  // then in organization until the destination confirms delivery.
+  if (queue.audio || queue.organization) return;
 #else
   if (queue.audio || (queue.organization && !PALA_RECORDER_FIRST)) return;
 #endif
@@ -3045,6 +3076,9 @@ void setup() {
   markWavBoot("holidays_done");
   loadHomeForecast();
   markWavBoot("forecast_done");
+#if PALA_WORKSPACE_CALENDAR
+  loadWorkspaceCalendar();
+#endif
   restoreHomeDeliveryRefresh();
   markWavBoot("delivery_done");
   refreshRecordingSpace();
@@ -3103,6 +3137,13 @@ void loop() {
 #endif
   if (usbSyncActive()) {
     stopBluetoothSync();
+#if PALA_STAGE3
+    // An authenticated USB probe must not block the scan it is waiting for.
+    if (state == STATE_IDLE && !noteCatalogReady() && !sleepInputPending() && !usbSyncWorking()) {
+      RecordingWindow microphone;
+      maintainNoteCatalog();
+    }
+#endif
     if ((backlogScreen.manualConnecting && usbSyncWorking()) ||
         (backlogScreen.link != BacklogLink::Deferred &&
          (backlogScreen.link != BacklogLink::Usb || !backlogScreen.authenticated))) {

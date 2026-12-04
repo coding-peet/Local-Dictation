@@ -13,7 +13,7 @@ inline constexpr const char* transports[] = {"usb", "ble", "wifi"};
 inline constexpr const char* stages[] = {"intake", "transcript", "delivery", "home", "sync"};
 inline constexpr const char* reasons[] = {"destination_unavailable", "account_unavailable", "processing_disabled",
     "plan_conflict", "receipt_pending", "provider_unavailable", "accepted", "saved", "delivered", "retry",
-    "interrupted", "storage_unavailable", "bridge_unavailable", "no_speech", "claimed", "reconcile"};
+    "interrupted", "storage_unavailable", "bridge_unavailable", "no_speech", "claimed", "reconcile", "date_choice_required"};
 
 template<size_t N>
 inline uint8_t code(const char* const (&names)[N], std::string_view value) {

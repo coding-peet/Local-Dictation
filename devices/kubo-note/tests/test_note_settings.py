@@ -20,7 +20,7 @@ from note_bluetooth_pair import windows_numeric_pair
 from note_settings import (EnrollmentStore, PairJob, PairingBroker, SettingsRoute,
                            complete_pairing, encode_request, note_request, note_response)
 from note_transport import BluetoothRequest, SettingsTransport
-from note_web import API, SettingsMessage, SettingsError, SettingsHTTPServer, bridge_preferences, settings_page
+from note_web import API, SettingsMessage, SettingsError, SettingsHTTPServer, settings_page
 from test_usb_sync import FakePala, TOKEN
 from usb_sync import main, paired_config
 
@@ -159,7 +159,8 @@ class RecorderSettingsTests(unittest.TestCase):
     def test_note_is_first_with_generic_settings_copy(self):
         page = settings_page().decode("utf-8")
         self.assertLess(page.index('<section id="note"'), page.index('<section id="wireless-radios"'))
-        self.assertIn("Deliver transcripts", page)
+        self.assertIn("Bridge connections", page)
+        self.assertNotIn('id="bridge-processing-form"', page)
         self.assertNotIn("Enable Kubo processing", page)
 
 
@@ -291,24 +292,11 @@ class NoteSettingsTests(unittest.TestCase):
         with self.assertRaises(SettingsError):
             note_request({**base, "weeklyCodexLimit": "weekly"})
 
-    def test_preferences_do_not_rewrite_live_legacy_settings(self):
-        with tempfile.TemporaryDirectory() as folder:
-            state = Path(folder)
-            legacy = {"PalaBridgeName": "Legacy", "PalaWeatherLocation": "Trnava, SK", "Endpoint": "unchanged"}
-            route = SettingsRoute(state, lambda: legacy, lambda data: ({"ok": False}, "USB"), None)
-            self.assertEqual(route({"op": "get"})["bridge"]["weatherLocation"], "Trnava, SK")
-            self.assertEqual(route({"op": "get"})["bridge"]["holidayCountry"], "SK")
-            self.assertEqual(route({"op": "bridge.save", "name": "Desk Bridge",
-                                    "weatherLocation": "Wien, at", "holidayCountry": "CZ"})["bridge"],
-                             {"name": "Desk Bridge", "weatherLocation": "Wien, AT", "holidayCountry": "CZ"})
-            self.assertEqual(bridge_preferences(state, legacy)["weatherLocation"], "Wien, AT")
-            saved = route({"op": "bridge.save", "name": "Desk Bridge", "weatherLocation": ""})
-            self.assertEqual(saved["bridge"]["holidayCountry"], "CZ")
-            with self.assertRaises(SettingsError):
-                route({"op": "bridge.save", "name": "Desk Bridge", "weatherLocation": "",
-                       "holidayCountry": "XX"})
-            self.assertEqual(legacy["PalaWeatherLocation"], "Trnava, SK")
-            self.assertEqual(legacy["Endpoint"], "unchanged")
+    def test_host_preferences_are_rejected_before_contacting_the_note(self):
+        route = SettingsRoute(self.fail, None)
+        for op in ("bridge.save", "bridge.processing.save", "bridge.processing.check"):
+            with self.subTest(op=op), self.assertRaises(SettingsError):
+                route({"op": op})
 
     def test_locked_ble_read_does_not_include_bridge_or_other_settings(self):
         def transport(request):
@@ -318,24 +306,23 @@ class NoteSettingsTests(unittest.TestCase):
             return {"ok": False, "access": "locked", "_selectedDevice": "fixture-note",
                     "device": {"name": "Private Note"}, "wifi": [{"ssid": "Private network"}]}, "BLE"
 
-        with tempfile.TemporaryDirectory() as folder:
-            route = SettingsRoute(Path(folder), lambda: {"PalaBridgeName": "Private Bridge"}, transport, None)
-            locked = route({"op": "get"})
-            self.assertEqual(locked["access"], "locked")
-            self.assertEqual(locked["_selectedDevice"], "fixture-note")
-            self.assertFalse({"device", "wifi", "bridge", "capabilities"} & locked.keys())
-            signed_in = route({"op": "get", "session": "a1" * 24})
-            self.assertEqual(signed_in["bridge"]["name"], "Private Bridge")
-            self.assertEqual(signed_in["device"]["name"], "Kubo")
+        route = SettingsRoute(transport, None)
+        locked = route({"op": "get"})
+        self.assertEqual(locked["access"], "locked")
+        self.assertEqual(locked["_selectedDevice"], "fixture-note")
+        self.assertFalse({"device", "wifi", "bridge", "capabilities"} & locked.keys())
+        signed_in = route({"op": "get", "session": "a1" * 24})
+        self.assertNotIn("bridge", signed_in)
+        self.assertEqual(signed_in["device"]["name"], "Kubo")
 
     def test_note_response_omits_all_credentials(self):
         wire = {"ok": True, "device": {"name": "Kubo", "language": "sk", "token": "secret"},
                 "wifi": [{"ssid": "MyWiFi", "password": "secret"}],
                 "peers": [{"id": "bridge-a", "name": "Bridge", "token": "secret", "primary": True}],
                 "token": "secret"}
-        with tempfile.TemporaryDirectory() as folder:
-            route = SettingsRoute(Path(folder), lambda: {}, lambda data: (wire, "USB"), None)
-            public = route({"op": "get"})
+        route = SettingsRoute(lambda data: (wire, "USB"), None)
+        public = route({"op": "get"})
+        self.assertNotIn("bridge", public)
         self.assertNotIn("secret", json.dumps(public))
         self.assertEqual(public["wifi"], [{"ssid": "MyWiFi"}])
         self.assertEqual(public["peers"], [{"id": "bridge-a", "name": "Bridge", "primary": True}])
@@ -357,37 +344,34 @@ class NoteSettingsTests(unittest.TestCase):
             requests.append(data)
             return replies[data["op"]], "BLE"
 
-        with tempfile.TemporaryDirectory() as folder:
-            route = SettingsRoute(Path(folder), lambda: {}, transfer, None)
-            self.assertTrue(route({"op": "get"})["device"]["memoryTrash"])
-            self.assertEqual(route({"op": "trash.status"}), {"ok": True, "transport": "BLE", "days": 90, "count": 1})
-            entry = {"num": 7, "tag": "note", "trashedAt": 0, "capturedUtc": "2026-11-21T00:15:00Z"}
-            self.assertEqual(route({"op": "trash.entry", "index": 0, "_target": "bound-note", "extra": "ignored"}),
-                             {"ok": True, "transport": "BLE", "entry": entry})
-            self.assertEqual(requests[-1], {"op": "trash.entry", "index": 0, "_target": "bound-note"})
-            self.assertEqual(route({"op": "trash.restore", "num": 7}), {"ok": True, "transport": "BLE"})
-            self.assertEqual(route({"op": "trash.retention", "days": 3650}), {"ok": True, "transport": "BLE"})
-            self.assertEqual(route({"op": "trash.empty", "confirmation": "EMPTY TRASH"}),
-                             {"ok": True, "transport": "BLE", "more": True})
-            self.assertEqual(requests[-1], {"op": "trash.empty", "confirmation": "EMPTY TRASH"})
-            del replies["get"]["device"]["memoryTrash"]
-            self.assertNotIn("memoryTrash", route({"op": "get"})["device"])
+        route = SettingsRoute(transfer, None)
+        self.assertTrue(route({"op": "get"})["device"]["memoryTrash"])
+        self.assertEqual(route({"op": "trash.status"}), {"ok": True, "transport": "BLE", "days": 90, "count": 1})
+        entry = {"num": 7, "tag": "note", "trashedAt": 0, "capturedUtc": "2026-11-21T00:15:00Z"}
+        self.assertEqual(route({"op": "trash.entry", "index": 0, "_target": "bound-note", "extra": "ignored"}),
+                         {"ok": True, "transport": "BLE", "entry": entry})
+        self.assertEqual(requests[-1], {"op": "trash.entry", "index": 0, "_target": "bound-note"})
+        self.assertEqual(route({"op": "trash.restore", "num": 7}), {"ok": True, "transport": "BLE"})
+        self.assertEqual(route({"op": "trash.retention", "days": 3650}), {"ok": True, "transport": "BLE"})
+        self.assertEqual(route({"op": "trash.empty", "confirmation": "EMPTY TRASH"}),
+                         {"ok": True, "transport": "BLE", "more": True})
+        self.assertEqual(requests[-1], {"op": "trash.empty", "confirmation": "EMPTY TRASH"})
+        del replies["get"]["device"]["memoryTrash"]
+        self.assertNotIn("memoryTrash", route({"op": "get"})["device"])
 
     def test_trash_request_rejects_invalid_metadata_or_missing_exact_confirmation(self):
-        with tempfile.TemporaryDirectory() as folder:
-            route = SettingsRoute(Path(folder), lambda: {}, self.fail, None)
-            for bad in ({"op": "trash.entry", "index": -1}, {"op": "trash.entry", "index": True},
-                        {"op": "trash.restore", "num": 0}, {"op": "trash.retention", "days": 3651},
-                        {"op": "trash.retention", "days": 0}, {"op": "trash.empty"},
-                        {"op": "trash.empty", "confirmation": "EMPTY TRASH "},
-                        {"op": "trash.empty", "confirmation": "MOVE ALL"}):
-                with self.subTest(bad=bad), self.assertRaises(SettingsError):
-                    route(bad)
+        route = SettingsRoute(self.fail, None)
+        for bad in ({"op": "trash.entry", "index": -1}, {"op": "trash.entry", "index": True},
+                    {"op": "trash.restore", "num": 0}, {"op": "trash.retention", "days": 3651},
+                    {"op": "trash.retention", "days": 0}, {"op": "trash.empty"},
+                    {"op": "trash.empty", "confirmation": "EMPTY TRASH "},
+                    {"op": "trash.empty", "confirmation": "MOVE ALL"}):
+            with self.subTest(bad=bad), self.assertRaises(SettingsError):
+                route(bad)
 
     def test_trash_malformed_reply_cannot_signal_permanent_deletion_complete(self):
-        with tempfile.TemporaryDirectory() as folder:
-            route = SettingsRoute(Path(folder), lambda: {}, lambda data: ({"ok": True, "more": "false"}, "USB"), None)
-            self.assertFalse(route({"op": "trash.empty", "confirmation": "EMPTY TRASH"})["ok"])
+        route = SettingsRoute(lambda data: ({"ok": True, "more": "false"}, "USB"), None)
+        self.assertFalse(route({"op": "trash.empty", "confirmation": "EMPTY TRASH"})["ok"])
 
     def test_usb_config_uses_existing_authentication_and_reassembles_ble_pages(self):
         class Device(FakePala):
@@ -472,6 +456,7 @@ class NoteSettingsTests(unittest.TestCase):
                 match data["op"]:
                     case "pair.start":
                         self.assertEqual(data["host"], f"{discovery}.local")
+                        self.assertEqual(data["name"], "My Bridge")
                         return {"ok": True, "state": "approved", "ticket": ticket}
                     case "pair.certificate":
                         self.assertEqual(data["ticket"], ticket)
@@ -481,7 +466,7 @@ class NoteSettingsTests(unittest.TestCase):
                         return paired
                 raise AssertionError("Unexpected pairing operation.")
 
-            complete_pairing(PairJob("usb"), exchange, store, "My Bridge", "A" * 544,
+            complete_pairing(PairJob("usb", "My Bridge"), exchange, store, "A" * 544,
                              f"{discovery}.local", attached_serial=serial)
             self.assertEqual(chunk_calls, [(0, 240, False), (240, 240, False), (480, 64, True)])
             self.assertEqual(legacy["device_tokens"][serial], TOKEN)
@@ -505,14 +490,20 @@ class NoteSettingsTests(unittest.TestCase):
                 return {"ok": True, "state": "paired", "id": bridge, "serial": "010203040506",
                         "advertiser": "020304050607", "token": TOKEN}
 
-            self.assertEqual(complete_pairing(PairJob("ble"), exchange, store, "My Bridge"), "010203040506")
+            self.assertEqual(complete_pairing(PairJob("ble", "My Bridge"), exchange, store), "010203040506")
             self.assertEqual([call["op"] for call in requests], ["pair.start", "pair.status"])
             self.assertNotIn("host", requests[0])
+            self.assertEqual(requests[0]["name"], "My Bridge")
             self.assertEqual(store.tokens()["010203040506"], TOKEN)
 
     def test_broker_only_exposes_explicit_numeric_code_and_can_cancel(self):
-        broker = PairingBroker(lambda _: None, True)
-        ticket = broker.route({"op": "pair.start", "transport": "ble"})["ticket"]
+        configured_name = "Workshop"
+        broker = PairingBroker(lambda _: None, True, lambda: configured_name)
+        started = broker.route({"op": "pair.start", "transport": "ble"})
+        self.assertEqual(started["bridgeName"], "Workshop")
+        configured_name = "Renamed during pairing"
+        self.assertEqual(broker.route({"op": "pair.status", "ticket": started["ticket"]})["bridgeName"], "Workshop")
+        ticket = started["ticket"]
         job = broker.claim_ble()
         self.assertIsNone(broker.claim_ble())
         with self.assertRaises(SettingsError):
@@ -573,7 +564,7 @@ class WindowsPairingTests(unittest.IsolatedAsyncioTestCase):
                         DevicePairingProtectionLevel=SimpleNamespace(ENCRYPTION_AND_AUTHENTICATION=3),
                         DevicePairingResultStatus=SimpleNamespace(PAIRED=0)),
                 }
-                job = PairJob("ble")
+                job = PairJob("ble", "My Bridge")
                 device = SimpleNamespace(address="01:02:03:04:05:06")
                 with patch.dict(sys.modules, modules):
                     if old_bond:
@@ -686,7 +677,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                         data = json.loads(reply.read())
                         self.assertFalse(data["ok"])
                         self.assertTrue(data["capabilities"]["pair"])
-                        self.assertEqual(data["bridge"]["weatherLocation"], "")
+                        self.assertNotIn("bridge", data)
                         self.assertIn("csrf", data)
                     finally:
                         connection.close()

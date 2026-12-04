@@ -949,7 +949,9 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 - Set a persistent idle sleep timeout of 1 to 99 minutes for Home and
   Web Companion. Default restores 1 minute on Home, a 3-minute budget
   with queued work, and 5 minutes in Web Companion. Finish an active stage
-  before sleeping and leave unfinished recordings recoverable.
+  before sleeping and leave unfinished recordings recoverable. After a Bridge
+  accepts audio, use the remaining synchronization window for transcription
+  and delivery. A handoff alone does not end the scheduled sync.
 - On awake Home, one lower tap opens Events when enabled, two lower taps
   play the weekly briefing, and holding the lower button asks Kubo.
   Three lower taps open the aquarium. Three upper taps request recording
