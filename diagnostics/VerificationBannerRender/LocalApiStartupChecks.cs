@@ -50,7 +50,7 @@ public static class LocalApiStartupChecks
     {
         var root=typeof(LocalApiLauncher).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute=>attribute.Key=="LocalDictation.SourceRoot").Value!;
         var launcher=Path.Combine(root,"scripts","Start-CandidateServer.ps1");
-        var fixture=Path.Combine(output,"startup-launcher-fixture-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Path.Combine(fixture,"env"));File.WriteAllText(Path.Combine(fixture,"env","pyvenv.cfg"),"synthetic guard fixture");
+        var fixture=TestStores.Create(output,"startup-launcher-fixture");Directory.CreateDirectory(Path.Combine(fixture,"env"));File.WriteAllText(Path.Combine(fixture,"env","pyvenv.cfg"),"synthetic guard fixture");
         var harness=Path.Combine(fixture,"check-launcher.ps1");
         File.WriteAllText(harness,"""
             param([string]$Launcher,[int]$Port,[string]$Fixture,[string]$Expected)

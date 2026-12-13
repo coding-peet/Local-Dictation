@@ -26,7 +26,7 @@ static class SettingsSearchChecks
     public static void Run(string theme, string output, List<string> checks)
     {
         var draft = new TextBox { Text = "An unsaved page value." };
-        var pages = new UIElement[] { new Border(), new Border(), new Border { Child = draft }, new Border(), new Border() };
+        var pages = new UIElement[] { new Border(), new Border(), new Border { Child = draft }, new Border(), new Border(), new Border() };
         var pageChanges = 0;
         var ui = typeof(MainWindowShell).Assembly.GetType("LocalDictation.App.Views.Ui")!;
         var buttonFactory = ui.GetMethod("Button", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)!;

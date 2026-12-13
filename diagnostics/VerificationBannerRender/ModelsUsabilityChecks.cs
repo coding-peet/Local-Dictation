@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -20,19 +19,27 @@ static class ModelsUsabilityChecks
     {if(root is T found)yield return found;for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)foreach(var child in Find<T>(VisualTreeHelper.GetChild(root,i)))yield return child;}
     public static void Run(string theme,string output,List<string> checks)
     {
-        var controller=(AppController)RuntimeHelpers.GetUninitializedObject(typeof(AppController));
-        Set(controller,"<Connected>k__BackingField",true);Set(controller,"<Settings>k__BackingField",new Settings());
+        var controller = ReviewWorkflowChecks.Controller(output, new ReviewDocument());
+        var ctor = typeof(SettingsWindow).GetConstructor(Fields, null, [typeof(AppController), typeof(bool)], null)!;
+        var window = (SettingsWindow)ctor.Invoke([controller, false]);
+        try
+        {
+            GeneralStartupChecks.UseOfflineBridgePreferences(window);
+            Set(controller, "<Connected>k__BackingField", true);
+            CheckPage(window, theme, output, checks);
+        }
+        finally { window.Close(); }
+    }
+
+    static void CheckPage(SettingsWindow window, string theme, string output, List<string> checks)
+    {
         var shared=new ModelInfo{Id="example/shared",Name="Whisper · shared",Installed=true,RuntimeTested=true,LiveSupported=true,RemovalRestriction="Shared model files are kept."};
         var owned=new ModelInfo{Id="example/managed",Name="Whisper · installed",Installed=true,RuntimeTested=true,CanRemove=true};
-        var window=(SettingsWindow)RuntimeHelpers.GetUninitializedObject(typeof(SettingsWindow));Set(window,"controller",controller);
-        Set(window,"catalogChoice",new StackPanel());
-        Set(window,"catalogModels",new ListBox{DisplayMemberPath="Label",SelectedValuePath="Id",MinHeight=96,MaxHeight=160});
-        var grid=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,CanUserDeleteRows=false,
-            SelectionMode=DataGridSelectionMode.Single,SelectionUnit=DataGridSelectionUnit.FullRow,HeadersVisibility=DataGridHeadersVisibility.Column,MinHeight=110,MaxHeight=230,RowHeight=48,Margin=new(0,8,0,8)};
-        Set(window,"installedModels",grid);Set(window,"repository",new TextBox());
-        foreach(var name in new[]{"installedEmpty","removalReason","modelActionStatus","importStatus"})Set(window,name,new TextBlock{Text="",FontSize=13,TextWrapping=TextWrapping.Wrap});
-        Set(window,"progress",new ProgressBar{Minimum=0,Maximum=100,Height=6});
-        var page=(FrameworkElement)typeof(SettingsWindow).GetMethod("ModelsPage",Fields)!.Invoke(window,null)!;
+        var shell = (MainWindowShell)window.Content;
+        shell.Navigation.SelectedIndex = (int)MainSection.Models;
+        var page = (FrameworkElement)shell.PageHost.Content;
+        shell.PageHost.Content = null;
+        var grid = (DataGrid)typeof(SettingsWindow).GetField("installedModels", Fields)!.GetValue(window)!;
         page.SetResourceReference(Control.BackgroundProperty,"Canvas");
         // Detached page fixtures inherit the same typography as the real Window.
         page.SetResourceReference(TextElement.FontFamilyProperty,"MaterialDesignFont");
@@ -80,8 +87,8 @@ static class ModelsUsabilityChecks
         Layout(page,760,720);Save(page,760,720,Path.Combine(output,"models-simple-"+theme+".png"));checks.Add("plain installed/add model blocks "+theme);
         Layout(page,448,640);Verify("Live model status fits without compact horizontal overflow",()=>VerifyLiveStatus(grid));
         Save(page,448,640,Path.Combine(output,"models-simple-compact-"+theme+".png"));checks.Add("selected model management and compact layout "+theme);
-        var nav=new ListBox();foreach(var label in new[]{"General","Models","Dictation","History"})nav.Items.Add(label);Set(window,"navigation",nav);window.SelectHistory();
-        Require(nav.SelectedItem?.ToString()=="History"&&typeof(SettingsWindow).GetMethod("ReviewPage",Fields)==null,"History navigation still depends on the removed Pending Review page.");checks.Add("single History destination "+theme);
+        window.SelectHistory();
+        Require(shell.Navigation.SelectedIndex==(int)MainSection.History&&typeof(SettingsWindow).GetMethod("ReviewPage",Fields)==null,"History navigation still depends on the removed Pending Review page.");checks.Add("single History destination "+theme);
         Require(failures.Count==0,string.Join(Environment.NewLine,failures));
     }
     static void VerifyLiveStatus(DataGrid grid)

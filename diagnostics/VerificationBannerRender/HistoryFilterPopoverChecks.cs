@@ -63,7 +63,7 @@ public static class HistoryFilterPopoverChecks
         var first=new ReviewDocument{Created=DateTimeOffset.Now,PrimaryModel="alpha-model",InsertedAt=DateTimeOffset.Now};first.SetPrimary("Keep alpha selected transcript.");
         var second=new ReviewDocument{Created=first.Created.AddDays(-1),PrimaryModel="beta-model"};second.SetPrimary("Keep beta text-only transcript.");
         var third=new ReviewDocument{Created=first.Created.AddDays(-2),PrimaryModel="other-model"};third.SetPrimary("Other unrelated words.");
-        var store=new HistoryStore(Path.Combine(output,"filter-fixture-"+Guid.NewGuid().ToString("N")));foreach(var doc in new[]{first,second,third})store.Add(doc,new byte[32000]);
+        var store=new HistoryStore(TestStores.Create(output,"filter-fixture"));foreach(var doc in new[]{first,second,third})store.Add(doc,new byte[32000]);
         var owner=ReviewWorkflowChecks.Controller(output,first);Set(owner,"historyStore",store);Set(owner,"<History>k__BackingField",new List<HistoryEntry>{new(first,1),new(second,1){HasAudio=false},new(third,1){HasAudio=false}});
         var sourceText=string.Join("|",new[]{first.Primary,second.Primary,third.Primary});
         using var panel=new HistoryPanel(owner);panel.SetActive(true);Layout(panel,760);

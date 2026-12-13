@@ -39,7 +39,7 @@ static class Program
             var destinations=new Dictionary<string,ITextDelivery>{{parent.Id,target}};
             Set(controller,"destinations",destinations);
             Set(controller,"canonicalReviews",new Dictionary<string,ReviewDocument>{{parent.Id,parent},{child.Id,child}});
-            Set(controller,"pending",new PendingReviews(new ReviewStore(Path.Combine(output,"receipt-fixture",Guid.NewGuid().ToString("N")))));
+            Set(controller,"pending",new PendingReviews(new ReviewStore(TestStores.Create(output,"receipt-fixture"))));
             Property(controller,"History",new List<HistoryEntry>());
             var transfer=typeof(AppController).GetMethod("TransferReplayDestination",Fields)!;
             Require((bool)transfer.Invoke(controller,[parent,child,target])!,"Replay lost a valid original delivery target.");
@@ -58,7 +58,7 @@ static class Program
         if(args.Length is not (2 or 4)||args[0]!="--output"||(args.Length==4&&args[2]!="--only"))throw new ArgumentException("Use --output ABSOLUTE_DIRECTORY [--only CHECK_CLASS]");
         var only=args.Length==4?args[3]:null;
         var output=Path.GetFullPath(args[1]);Directory.CreateDirectory(output);
-        Environment.SetEnvironmentVariable("LOCAL_DICTATION_HOME",Path.Combine(output,"synthetic-home"));
+        Environment.SetEnvironmentVariable("LOCAL_DICTATION_HOME",TestStores.Create(output,"synthetic-home"));
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Resources.MergedDictionaries.Add((ResourceDictionary)System.Windows.Markup.XamlReader.Parse("""
             <md:BundledTheme xmlns:md="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
@@ -109,8 +109,11 @@ static class Program
             AfterRecordingChecks.Controller(output,checks);
             HoldShortcutFlowChecks.Check(output,checks);
             ShortcutSettingsChecks.Run(output,checks);
+            ReadAloudSettingsChecks.Run(output,checks);
+            SpeechBannerChecks.Run(output,checks);
             LocalApiStartupChecks.Run(output,checks);
             HistoryRetentionChecks.Run(output,checks);
+            ReviewStorageStatusChecks.Run(output,checks);
             HistoryDeleteChecks.Run(output,checks);
             var cancelledController=(AppController)RuntimeHelpers.GetUninitializedObject(typeof(AppController));
             var cancelledRunType=typeof(AppController).GetNestedType("Run",BindingFlags.NonPublic)!;
@@ -173,6 +176,7 @@ static class Program
                 }
             }
             }
+            TestStores.RemoveAfterSuccess();
             File.WriteAllText(Path.Combine(output,"results.json"),JsonSerializer.Serialize(new{Passed=true,NoProductStartup=true,NoNativeWindowHandle=true,NoInput=true,NoAudio=true,Checks=checks},new JsonSerializerOptions{WriteIndented=true}));
             Console.WriteLine($"PASS {checks.Count} silent WPF state/layout checks; no native window handle, input or audio.");
         }
@@ -181,7 +185,11 @@ static class Program
             File.WriteAllText(Path.Combine(output,"results.json"),JsonSerializer.Serialize(new{Passed=false,Error=error.GetBaseException().ToString(),Checks=checks}));
             Console.Error.WriteLine(error.GetBaseException());Environment.ExitCode=1;
         }
-        finally{app.Shutdown();}
+        finally
+        {
+            app.Shutdown();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
+        }
 
         void Save(FrameworkElement root,int width,int height,string name)
         {

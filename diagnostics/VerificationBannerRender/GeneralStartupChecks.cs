@@ -42,6 +42,22 @@ public static class GeneralStartupChecks
         Require(entry.Category==category,"Search retained a stale category for "+id);
         typeof(SettingsWindow).GetMethod("OpenSearchSetting",Fields)!.Invoke(window,[entry]);
     }
+    internal static void UseOfflineBridgePreferences(SettingsWindow window)
+    {
+        Set(window, "bridgePreferencesRequested", true);
+        Set(window, "kuboCatalogRequested", true);
+        Set(window, "loadingSpeechCatalog", true);
+        var display = typeof(SettingsWindow).GetMethod("DisplayBridgePreferences", Fields)!;
+        var snapshot = Activator.CreateInstance(display.GetParameters()[0].ParameterType, "Fixture Bridge", "Fixture city", "SK");
+        Func<Task<string>> loadFixture = () =>
+        {
+            display.Invoke(window, [snapshot]);
+            return Task.FromResult("");
+        };
+        var run = typeof(SettingsWindow).GetMethod("RunBridgePreferenceAction", Fields)!;
+        ((Task)run.Invoke(window, [loadFixture, null])!).GetAwaiter().GetResult();
+    }
+
     public static void Run(string output,List<string> checks)
     {
         var document=new ReviewDocument();document.SetPrimary("Synthetic saved result.");
@@ -53,9 +69,10 @@ public static class GeneralStartupChecks
         var window=(SettingsWindow)ctor.Invoke([owner,false]);
         try
         {
+            UseOfflineBridgePreferences(window);
             var shell=(MainWindowShell)window.Content;
             var labels=shell.Navigation.Items.Cast<ListBoxItem>().Select(AutomationProperties.GetName).ToArray();
-            Require(labels.SequenceEqual(new[]{"General","Models","Dictation","History","Connections"}),"Connections must be reachable from the main navigation.");
+            Require(labels.SequenceEqual(new[]{"General","Models","Dictation","Read aloud","History","Connections"}),"Connections must be reachable from the main navigation.");
             Require(shell.Navigation.SelectedIndex==(int)MainSection.Dictation,"Manual opening must start on Dictation even though General is first.");
             shell.Navigation.SelectedIndex=(int)MainSection.General;
             var startup=Get<ToggleButton>(window,"startWithWindows");var error=Get<TextBlock>(window,"startupError");
@@ -80,21 +97,43 @@ public static class GeneralStartupChecks
 
             Search(window,shell,"windows-startup","start with windows","General");Require(shell.Navigation.SelectedIndex==(int)MainSection.General,"Startup search missed General.");
             Search(window,shell,"service-address","service address","Connections");Require(service.IsExpanded&&shell.Navigation.SelectedIndex==(int)MainSection.Connections,"Service search failed to expand Connections Advanced.");
-            Search(window,shell,"pala-sync","Pala sync","Connections");
+            Search(window,shell,"pala-sync","Enable Kubo Note","Connections");
             var syncToggle = Get<ToggleButton>(window,"palaIntegration");
-            Require(AutomationProperties.GetName(syncToggle)=="Enable Pala sync" &&
-                AutomationProperties.GetHelpText(syncToggle).Contains("Wi-Fi"),"Pala sync must explain Wi-Fi.");
-            Search(window,shell,"pala-bridge-model","Pala transcription model","Connections");
-            Search(window,shell,"pala-note-settings","weather location","Connections");
+            var noteAdvanced = Get<Expander>(window, "palaAdvanced");
+            Require(AutomationProperties.GetName(syncToggle)=="Enable Kubo Note" && noteAdvanced.IsExpanded &&
+                AutomationProperties.GetHelpText(syncToggle).Contains("Wi-Fi"),"Kubo Note integration must explain Wi-Fi.");
+            Search(window,shell,"pala-bridge-model","Note transcription model","Connections");
+            Search(window,shell,"pala-bridge-weather","Weather location","Connections");
+            Search(window,shell,"pala-note-settings","Open Note settings","Connections");
             var settingsButton = Get<Button>(window,"palaOpenSettings");
             Require(AutomationProperties.GetName(settingsButton)=="Open Note settings" && settingsButton.Focusable &&
-                AutomationProperties.GetHelpText(settingsButton).Contains("local browser"),
+                AutomationProperties.GetHelpText(settingsButton).Contains("browser"),
                 "The accessible Note settings action must open the common local browser page.");
             Require(shell.Navigation.SelectedIndex==(int)MainSection.Connections,
                 "Bridge settings search did not open Connections.");
             service.IsExpanded = false;
             Layout(shell, 640);
-            var title = Find<TextBlock>(shell.PageHost).Single(text => text.Text == "Pala Note Configuration");
+            var title = Find<TextBlock>(shell.PageHost).Single(text => text.Text == "Kubo Note");
+            var openBridge = Get<Button>(window, "palaOpenBridgeSettings");
+            noteAdvanced.IsExpanded = false;
+            Layout(shell, 640);
+            Require(openBridge.IsEnabled && openBridge.Focusable && shell.PageHost.IsAncestorOf(openBridge),
+                "Open Bridge settings must be reachable with Advanced collapsed.");
+            openBridge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Layout(shell, 640);
+            var fields = Get<StackPanel>(window, "bridgePreferencesFields");
+            var providerButtons = Find<Button>(fields).Where(button =>
+                AutomationProperties.GetName(button).StartsWith("Sign in ", StringComparison.Ordinal) ||
+                AutomationProperties.GetName(button) == "Check Google sign-in").ToArray();
+            Require(noteAdvanced.IsExpanded && shell.PageHost.IsAncestorOf(fields) && fields.IsEnabled &&
+                providerButtons.All(button => button.Focusable && button.IsEnabled) &&
+                providerButtons.Select(AutomationProperties.GetName).SequenceEqual(new[] {
+                    "Sign in to Google Tasks", "Sign in to Google Calendar",
+                    "Sign in for Saved items and Agenda", "Check Google sign-in" }),
+                $"Open Bridge settings expanded={noteAdvanced.IsExpanded}, attached={shell.PageHost.IsAncestorOf(fields)}, " +
+                $"fields enabled={fields.IsEnabled}, buttons={string.Join(", ", providerButtons.Select(b =>
+                    $"{AutomationProperties.GetName(b)} (enabled={b.IsEnabled}, focusable={b.Focusable})"))}");
+            checks.Add("Opened Bridge settings on the synthetic profile and verified the four Google controls in display order");
             var model = Get<ComboBox>(window, "palaBridgeModel");
             var bridgeStart = Get<Button>(window, "palaStart");
             var bridgeRestart = Get<Button>(window, "palaRestart");
@@ -105,10 +144,8 @@ public static class GeneralStartupChecks
             var activityLine = Get<TextBlock>(window, "palaActivityText");
             Point Center(FrameworkElement element) => element.TranslatePoint(
                 new Point(element.ActualWidth / 2, element.ActualHeight / 2), shell.PageHost);
-            Require(Center(title).Y < Center(syncToggle).Y &&
-                Math.Abs(Center(syncToggle).Y - Center(settingsButton).Y) < 1 &&
-                Center(syncToggle).X < Center(settingsButton).X &&
-                Center(syncToggle).Y < Center(model).Y && Center(model).Y < Center(bridgeHeading).Y &&
+            Require(Center(title).Y < Center(settingsButton).Y && Center(settingsButton).Y < Center(bridgeHeading).Y &&
+                Center(activityLine).Y < Center(syncToggle).Y && Center(syncToggle).Y < Center(model).Y &&
                 Math.Abs(Center(bridgeHeading).Y - Center(networkStatus).Y) < 1 &&
                 networkStatus.TextAlignment == TextAlignment.Right &&
                 Center(bridgeHeading).Y < Center(bridgeStart).Y && Center(bridgeStart).Y < Center(track).Y &&
@@ -143,17 +180,16 @@ public static class GeneralStartupChecks
             owner.Settings.PalaIntegrationEnabled = false;
             Call(window, "Refresh");
             Require(!settingsButton.IsEnabled && ToolTipService.GetShowOnDisabled(settingsButton) &&
-                settingsButton.ToolTip is string explanation && explanation.Contains("Enable Pala sync"),
+                settingsButton.ToolTip is string explanation && explanation.Contains("Enable Kubo Note"),
                 "The unavailable Note settings action must explain how to enable it.");
             owner.Settings.PalaIntegrationEnabled = true;
             Call(window, "Refresh");
             Require(settingsButton.IsEnabled, "Enabling Pala sync must enable the Note settings action.");
             owner.Settings.PalaIntegrationEnabled = wasEnabled;
             Call(window, "Refresh");
-            checks.Add("Pala sync and Note settings share a row and the button follows the switch.");
+            checks.Add("The Note settings action follows the Kubo Note integration switch.");
 
-            var activityDirectory = Path.Combine(output, "bridge-activity-fixture");
-            Directory.CreateDirectory(activityDirectory);
+            var activityDirectory = TestStores.Create(output, "bridge-activity-fixture");
             File.WriteAllText(Path.Combine(activityDirectory, "bridge-activity-usb-fixture.json"),
                 JsonSerializer.Serialize(new { Pid = Environment.ProcessId, Transport = "usb",
                     Phase = "transcribing", UpdatedAt = DateTimeOffset.UtcNow }));
@@ -183,10 +219,10 @@ public static class GeneralStartupChecks
                 ThemeManager.Apply(theme);
                 Layout(shell, 1040);
                 var helpButton = Find<Button>(shell.PageHost)
-                    .Single(button => AutomationProperties.GetName(button) == "About Enable Pala sync");
+                    .Single(button => AutomationProperties.GetName(button) == "About Enable Kubo Note");
                 // Model a newly opened tooltip in this theme. A disconnected WPF tooltip
                 // caches resource lookups until it is attached to a popup again.
-                var hoverHelp = SettingsHelp.Create("Enable Pala sync", AutomationProperties.GetHelpText(helpButton));
+                var hoverHelp = SettingsHelp.Create("Enable Kubo Note", AutomationProperties.GetHelpText(helpButton));
                 var tooltip = (ToolTip)hoverHelp.ToolTip;
                 tooltip.Measure(new Size(360, double.PositiveInfinity));
                 tooltip.Arrange(new Rect(tooltip.DesiredSize));

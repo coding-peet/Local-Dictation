@@ -39,7 +39,7 @@ static class ReviewWorkflowChecks
     internal static AppController Controller(string output,ReviewDocument document,AutomationWorker? worker=null)
     {
         var controller=(AppController)RuntimeHelpers.GetUninitializedObject(typeof(AppController));
-        Set(controller,"pending",new PendingReviews(new ReviewStore(Path.Combine(output,"synthetic-review",Guid.NewGuid().ToString("N")))));
+        Set(controller,"pending",new PendingReviews(new ReviewStore(TestStores.Create(output,"synthetic-review"))));
         Set(controller,"canonicalReviews",new Dictionary<string,ReviewDocument>{{document.Id,document}});
         Set(controller,"destinations",new Dictionary<string,ITextDelivery>());Set(controller,"inserting",new HashSet<string>());
         Property(controller,"History",new List<HistoryEntry>{new(document,4)});
@@ -87,6 +87,40 @@ static class ReviewWorkflowChecks
             var result=await controller.InsertReviewAtSelectedCursor(doc);
             Require(!result.Success&&captures==1&&doc.InsertedAt==null,"Unsupported selected field was accepted.");checks.Add("unsupported selected field keeps transcript");
         }
+        foreach(var (allowFallback,interveningInput,ownedDraft) in new[]{
+            (true,false,false), (false,false,false), (true,true,false), (true,false,true)})
+        {
+            using var worker=new AutomationWorker();
+            var doc=Document();
+            var controller=Controller(output,doc,worker);
+            var fallbackField=typeof(AppController).GetField("pasteWithoutTextRange",Fields);
+            Require(fallbackField!=null,"Explicit Insert has no native fallback for an unavailable text range.");
+            var focused=(GlobalInput)typeof(AppController).GetField("input",Fields)!.GetValue(controller)!;
+            var failure=typeof(WindowsTextDelivery).GetNestedType("TextRangeUnavailableException",BindingFlags.NonPublic)!;
+            Set(controller,"captureInsertionTarget",(Func<CancellationToken,ITextDelivery>)(_=>{
+                if(interveningInput)focused.Epoch.UserInput();
+                throw (Exception)Activator.CreateInstance(failure,true)!;
+            }));
+            if(ownedDraft)
+            {
+                var delivery=new Delivery();
+                delivery.Apply("Earlier live text.",CancellationToken.None);
+                Set(controller,"destinations",new Dictionary<string,ITextDelivery>{{doc.Id,delivery}});
+            }
+            var pastes=0;
+            Set(controller,"pasteWithoutTextRange",(Action<nint,string,Func<bool>,CancellationToken>)((window,text,current,token)=>{
+                token.ThrowIfCancellationRequested();
+                Require(window==42&&text==doc.OutputText&&current(),"Fallback lost the exact selected window, review text or input epoch.");
+                pastes++;
+            }));
+            var manual=typeof(AppController).GetMethod("InsertReviewAtSelectedCursor",new[]{typeof(ReviewDocument),typeof(bool)})!;
+            var result=await (Task<ReviewInsertionResult>)manual.Invoke(controller,[doc,allowFallback])!;
+            var expected=allowFallback&&!interveningInput&&!ownedDraft?1:0;
+            Require(pastes==expected&&!result.Success&&doc.InsertedAt==null&&doc.OutputText=="Prepared transcript.",
+                "Fallback replayed input, skipped the delivery guard or issued a confirmation without readback.");
+            if(expected==1)Require(result.Message.Contains("Ctrl+V",StringComparison.Ordinal),"The result did not identify the unconfirmed paste.");
+        }
+        checks.Add("explicit fallback queues one unconfirmed paste and preserves target, review and live draft guards");
         using(var worker=new AutomationWorker())using(var release=new ManualResetEventSlim())
         {
             var doc=Document();var controller=Controller(output,doc,worker);var selected=new Delivery();var captures=0;
@@ -134,7 +168,7 @@ static class ReviewWorkflowChecks
             var doc=Document();doc.ManualFinalDraft="Exact edited wording.";
             doc.Pieces=[new("difference",doc.Primary,"Other wording.",true)];
             var controller=Controller(output,doc,worker);Set(controller,"bannerProgress",new CompactReviewProgress(doc));
-            var reviewDirectory=Path.Combine(output,"saved-edited-text-"+Guid.NewGuid().ToString("N"));
+            var reviewDirectory=TestStores.Create(output,"saved-edited-text");
             Set(controller,"pending",new PendingReviews(new ReviewStore(reviewDirectory)));
             var target=new Delivery();Set(controller,"destinations",new Dictionary<string,ITextDelivery>{{doc.Id,target}});
             var save=typeof(AppController).GetMethod("SaveBannerEditedText");
@@ -163,6 +197,12 @@ static class ReviewWorkflowChecks
             finally{File.Delete(blocker);}
         }
     }
+    public static void Run(string output,List<string> checks)
+    {
+        Insertion(output,checks);
+        Render("Light",output,checks);
+    }
+
     public static void Render(string theme,string output,List<string> checks)
     {
         using(var worker=new AutomationWorker())
@@ -221,6 +261,8 @@ static class ReviewWorkflowChecks
             var insertAction=Find<Button>(content).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Insert completed dictation");
             Require(insertAction.IsEnabled&&!insertAction.Focusable&&insertAction.Content?.ToString()=="Insert",
                 "The idle banner replaced Insert with recovery or took keyboard focus.");
+            var openReview=Find<Button>(content).SingleOrDefault(b=>b.ToolTip?.ToString()=="Open Review");
+            Require(openReview is {IsEnabled:true,Focusable:false},"A ready transcript must open Review from the focus-neutral banner center.");
             Require(!Find<Button>(content).Any(b=>b.Content?.ToString()=="Resolve"),"A recovery action remains in the banner.");
             Require(new WindowInteropHelper(banner).Handle==0,"Pending banner render created a native window.");
             Save(content,392,88,Path.Combine(output,"pending-insert-banner-"+theme+".png"));
@@ -236,6 +278,7 @@ static class ReviewWorkflowChecks
             Require(second.IsReadOnly&&second.Text==doc.Verification&&second.ActualHeight>0,"The full second transcript is hidden or editable.");
             var insert=Find<Button>(root).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Insert");
             Require(!insert.Focusable&&insert.IsEnabled,"Review Insert can steal the chosen cursor or is unavailable.");
+            Require(Find<Button>(root).Any(b=>b.Content?.ToString()=="Copy text"&&b.IsEnabled),"Review has no direct copy action for ready text.");
             Require(Find<Button>(root).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Transcribe again"&&b.IsEnabled),"Review still uses a separate second-transcript picker.");
             Require(Find<Button>(root).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Use this transcript"),"The complete alternative cannot be selected in one action.");
             Require(new WindowInteropHelper(review).Handle==0,"Review rendering created a native window.");

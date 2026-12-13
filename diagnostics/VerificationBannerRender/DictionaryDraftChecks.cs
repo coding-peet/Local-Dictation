@@ -17,9 +17,14 @@ public static class DictionaryDraftChecks
     static SettingsWindow Window(AppController owner)=>(SettingsWindow)typeof(SettingsWindow).GetConstructor(Fields,null,[typeof(AppController),typeof(bool)],null)!.Invoke([owner,false]);
     public static void Run(string output,List<string> checks)
     {
-        var buildRoot=Path.GetFullPath(@"C:\AI\build\Local-Dictation-personal-tools")+Path.DirectorySeparatorChar;
-        var testRoot=Path.GetFullPath(Path.Combine(output,"dictionary-draft-fixture-"+Guid.NewGuid().ToString("N")));
-        Require(testRoot.StartsWith(buildRoot,StringComparison.OrdinalIgnoreCase)&&!Directory.Exists(testRoot),"Dictionary test requires a fresh isolated directory below the personal-tools build root.");
+        var checkout = typeof(AppController).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "LocalDictation.SourceRoot").Value!;
+        var buildRoot = Path.Combine(Directory.GetParent(checkout)!.FullName, "build");
+        var approvedRoots = new[] { buildRoot, @"D:\AI\build\Local-Dictation" };
+        var testRoot=Path.Combine(TestStores.Create(output,"dictionary-draft-fixture"),"store");
+        Require(approvedRoots.Any(root => testRoot.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase)) && !Directory.Exists(testRoot),
+                "Dictionary test requires a fresh isolated directory below a Local Dictation build root.");
         var store=new PersonalDictionaryStore(testRoot);
         var owner=ReviewWorkflowChecks.Controller(output,new ReviewDocument());Set(owner,"noHotkey",true);Set(owner,"dictionaryStore",store);
         var window=Window(owner);

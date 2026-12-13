@@ -32,7 +32,7 @@ public static class ImportIntegrationChecks
         Require(endpoint=="http://127.0.0.1:48226","This check only uses the explicitly selected synthetic fixture on 48226.");
         var settings=new Settings{Endpoint=endpoint!,PrimaryModel="kinit/whisper-large-v3-turbo-sk",VerificationModel="openai/whisper-large-v3",VerifyAfterRecording=true,Language="sk",PreferredLanguages=["sk"]};
         using var api=new ApiClient(settings);var healthTask=api.Get("/health");Pump(healthTask);Require(healthTask.Result.GetProperty("runtime").GetProperty("synthetic_fixture").GetBoolean(),"Refusing a non-synthetic API.");
-        var root=Path.Combine(output,"integration");Directory.CreateDirectory(root);
+        var root=TestStores.Create(output,"integration");
         var paths=new[]{Path.Combine(root,"ordinary.wav"),Path.Combine(root,"too-long.wav"),Path.Combine(root,"broken.wav"),Path.Combine(root,"stereo.wav")};
         File.WriteAllBytes(paths[0],Wave());File.WriteAllBytes(paths[1],Wave(seconds:2));File.WriteAllBytes(paths[2],[1,2,3]);File.WriteAllBytes(paths[3],Wave(48000,2));var original=paths.Select(p=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p)))).ToArray();
         var owner=ReviewWorkflowChecks.Controller(output,new ReviewDocument());Set(owner,"<Settings>k__BackingField",settings);var modelsTask=api.Models();Pump(modelsTask);Set(owner,"<Models>k__BackingField",modelsTask.Result);Set(owner,"<Connected>k__BackingField",true);

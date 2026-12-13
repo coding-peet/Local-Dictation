@@ -53,6 +53,25 @@ static class ShortcutSettingsChecks
             Require(field is Button,"The shortcut setting is still presented as a text field instead of an explicit keycap recorder.");
             var button=(Button)field;
             Require(Equals(button.Style,System.Windows.Application.Current.FindResource("Md3IconButton")),"Shortcut editing still looks like a stretched input field.");
+            var readButton=Get<Button>(window,"readShortcutEdit");
+            Border Card(System.Windows.DependencyObject child)
+            {
+                while(child is not Border) child=System.Windows.LogicalTreeHelper.GetParent(child);
+                return (Border)child;
+            }
+            Require(Card(button)!=Card(readButton),"Dictation and Read aloud share the same shortcut card.");
+            Require(Equals(button.Style,readButton.Style),"The two shortcut editors have different buttons.");
+            Require(Find<Border>(Card(readButton)).Where(b=>Equals(b.Tag,"ShortcutKey"))
+                .Select(b=>((TextBlock)b.Child).Text).SequenceEqual(new[]{"Ctrl","Alt","R"}),
+                "Read aloud does not present its saved shortcut as individual keys.");
+            var shell=(MainWindowShell)window.Content;
+            foreach(var name in new[]{"Dictation shortcut","Read aloud shortcut"})
+            {
+                shell.Search.Query=name;
+                Require(Get<ListBox>(shell.Search,"results").Items.Cast<SettingsSearchEntry>().Any(e=>e.Label==name),
+                    "Search must find the shortcut card by its displayed name.");
+            }
+            shell.Search.Clear();
             var pressMode=Get<RadioButton>(window,"shortcutPress");var holdMode=Get<RadioButton>(window,"shortcutHold");
             holdMode.IsChecked=true;Require(owner.Settings.ShortcutMode==ShortcutMode.Hold&&Settings.Load().ShortcutMode==ShortcutMode.Hold,"Hold mode did not save automatically.");
             pressMode.IsChecked=true;Require(owner.Settings.ShortcutMode==ShortcutMode.Toggle,"Press mode did not save automatically.");
@@ -89,7 +108,7 @@ static class ShortcutSettingsChecks
             Require(owner.Settings.Shortcut=="Ctrl+F"&&!input.CapturingShortcut,"Search intercepted the shortcut gesture or capture stayed active.");
             Click();Click();Require(!input.CapturingShortcut,"Clicking the active recorder did not cancel capture.");
             var originalHome=Environment.GetEnvironmentVariable("LOCAL_DICTATION_HOME");
-            var blockedHome=Path.Combine(output,"shortcut-save-blocked");File.WriteAllText(blockedHome,"synthetic fixture");
+            var blockedHome=Path.Combine(TestStores.Create(output,"shortcut-save"),"blocked");File.WriteAllText(blockedHome,"synthetic fixture");
             try
             {
                 Environment.SetEnvironmentVariable("LOCAL_DICTATION_HOME",blockedHome);
@@ -118,6 +137,10 @@ static class ShortcutSettingsChecks
                 foreach(var width in new[]{640,1040})
                 {
                     root.Measure(new(width,760));root.Arrange(new(0,0,width,760));root.UpdateLayout();SettingsHelpChecks.SettleForRender(root);
+                    var page=(ScrollViewer)((MainWindowShell)root).PageHost.Content;
+                    var card=Card(button);
+                    var y=card.TransformToAncestor((System.Windows.FrameworkElement)page.Content).Transform(new System.Windows.Point()).Y;
+                    page.ScrollToVerticalOffset(y);root.UpdateLayout();
                     var bindingRow=(System.Windows.FrameworkElement)System.Windows.LogicalTreeHelper.GetParent(Get<WrapPanel>(window,"shortcutKeys"));
                     foreach(var cap in Find<System.Windows.Controls.Border>(Get<WrapPanel>(window,"shortcutKeys")).Where(b=>Equals(b.Tag,"ShortcutKey")))
                     {

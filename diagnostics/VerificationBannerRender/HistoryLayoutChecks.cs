@@ -51,7 +51,7 @@ public static class HistoryLayoutChecks
     static void Check(string theme,string output,List<string> checks)
     {
         ThemeManager.Apply(theme);
-        var directory=Path.Combine(output,"history-layout-fixture",Guid.NewGuid().ToString("N"));var store=new HistoryStore(directory);
+        var directory=TestStores.Create(output,"history-layout-fixture");var store=new HistoryStore(directory);
         var first=new ReviewDocument();first.SetPrimary(string.Concat(Enumerable.Repeat("Synthetic long transcript for resizing the History detail and checking narrow scrollbars. ",100)));
         store.Add(first,new byte[64000]);
         for(var i=1;i<20;i++){var document=new ReviewDocument{Created=first.Created.AddMinutes(-i)};document.SetPrimary("Earlier synthetic dictation with a two-line preview for resize checks.");store.Add(document,new byte[64000]);}

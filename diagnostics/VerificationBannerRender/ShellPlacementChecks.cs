@@ -40,7 +40,7 @@ public static class ShellPlacementChecks
         var help=Button("Help",()=>helpCalls++);var helpName=AutomationProperties.GetName(help);
         var connection=new TextBlock{Text="Ready · Local transcription"};var saved=new TextBlock{Text="Saved automatically"};var alert=new TextBlock();
         saved.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        var labels=new[]{"General","Models","Dictation","History","Connections"};
+        var labels=new[]{"General","Models","Dictation","Read aloud","History","Connections"};
         var pages=labels.Select(label=>{var caption=new TextBlock{Text=label+" workspace",FontSize=20};caption.SetResourceReference(TextBlock.ForegroundProperty,"Ink");return (UIElement)new Border{Padding=new(16),Child=caption};}).ToArray();
         using var shell=new MainWindowShell(new ListBox(),pages,record,help,connection,saved,alert,selected.Add);
         shell.Search.SetEntries([new("model","Dictation","Dictation model","Choose the model used for speech recognition.")]);
@@ -65,7 +65,7 @@ public static class ShellPlacementChecks
         for(var index=0;index<pages.Length;index++)
         {
             shell.Navigation.SelectedIndex=index;Layout(shell,640,600);
-            Require(ReferenceEquals(shell.PageHost.Content,pages[index])&&saved.Visibility==(index is (int)MainSection.General or (int)MainSection.Dictation or (int)MainSection.Connections?Visibility.Visible:Visibility.Collapsed),"Saving success is shown on an unrelated page or hidden from a settings page.");
+            Require(ReferenceEquals(shell.PageHost.Content,pages[index])&&saved.Visibility==(index is (int)MainSection.General or (int)MainSection.Dictation or (int)MainSection.ReadAloud or (int)MainSection.Connections?Visibility.Visible:Visibility.Collapsed),"Saving success is shown on an unrelated page or hidden from a settings page.");
         }
         shell.Search.Query="model";Layout(shell,640,600);
         Require(shell.PageHost.Visibility==Visibility.Hidden&&shell.Search.ResultsView.Visibility==Visibility.Visible&&saved.Visibility==Visibility.Collapsed,"Search does not overlay the selected page without routine saving chrome.");

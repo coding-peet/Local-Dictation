@@ -64,6 +64,42 @@ public static class HistoryInsertChecks
     }
     static async Task CheckAsync(string output,List<string> checks)
     {
+        foreach(var interruption in new[]{"none","input","foreground","dispatch"})
+        {
+            using var worker=new AutomationWorker();
+            var source=Source();var original=JsonSerializer.Serialize(source);
+            var owner=Controller(output,source,worker,new Delivery());
+            var noRange=typeof(WindowsTextDelivery).GetNestedType("TextRangeUnavailableException",BindingFlags.NonPublic)!;
+            nint foreground=42;
+            var restores=0;var dispatched=0;
+            Set(owner,"insertionForegroundWindow",(Func<nint>)(()=>foreground));
+            Set(owner,"restoreHistoryDestination",(Action<HistoryInsertionDestination,CancellationToken>)((_,_)=>restores++));
+            void PhysicalInput() => typeof(AppController).GetMethod("DestinationChanged",Fields)!
+                .Invoke(owner,[new DestinationInput("Synthetic physical input",false,42)]);
+            Set(owner,"captureInsertionTarget",(Func<CancellationToken,ITextDelivery>)(_=>{
+                if(interruption=="input")PhysicalInput();
+                if(interruption=="foreground")foreground=99;
+                throw (Exception)Activator.CreateInstance(noRange,true)!;
+            }));
+            Set(owner,"pasteWithoutTextRange",(Action<nint,string,Func<bool>,CancellationToken>)((window,text,current,token)=>{
+                if(interruption=="dispatch") PhysicalInput();
+                token.ThrowIfCancellationRequested();
+                Require(window==42&&text=="Beta"&&current(),"History fallback lost its selected destination, exact text or input guard.");
+                dispatched++;
+            }));
+            var result=await Insert(owner,source,"Beta");
+            var expected=interruption=="none"?1:0;
+            Require(!result.Success&&dispatched==expected&&restores==1&&owner.BannerReview==null,
+                "History did not perform one guarded paste from its explicit button, or opened an unnecessary banner.");
+            if(expected==1)
+                Require(result.Message.Length==0,"A dispatched, unverified History paste still shows a warning.");
+            else
+                Require(!string.IsNullOrWhiteSpace(result.Message),"An interrupted History paste did not explain the problem.");
+            Require(owner.Pending.Count==0&&owner.PrivateReviewCount==0&&JsonSerializer.Serialize(source)==original,
+                "History fallback persisted a copy or changed the original item.");
+        }
+        checks.Add("History button pastes the exact selection once, with input and foreground checks and no confirmation banner");
+
         foreach(var text in new[]{"Beta","Alpha Beta Gamma"})
         {
             using var worker=new AutomationWorker();var source=Source();var original=JsonSerializer.Serialize(source);var delivery=new Delivery();var owner=Controller(output,source,worker,delivery);var restored=false;
@@ -116,7 +152,9 @@ public static class HistoryInsertChecks
             var source=Source();var delivery=new Delivery();var owner=Controller(output,source,worker,delivery);var restores=0;
             Set(owner,"historyInsertionDestination",(Func<HistoryInsertionDestination?>)(()=>null));
             Set(owner,"restoreHistoryDestination",(Action<HistoryInsertionDestination,CancellationToken>)((_,_)=>restores++));
-            Require(!(await Insert(owner,source,"Beta")).Success&&restores==0&&delivery.Calls==0,"Missing History target reached activation or delivery.");
+            var result=await Insert(owner,source,"Beta");
+            Require(!result.Success&&restores==0&&delivery.Calls==0&&result.Message.Contains("another application",StringComparison.Ordinal),
+                "A missing History target must show selection guidance without attempting insertion.");
             checks.Add("missing History destination refuses without dispatch");
         }
         using(var worker=new AutomationWorker())

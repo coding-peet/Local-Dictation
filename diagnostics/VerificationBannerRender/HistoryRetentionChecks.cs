@@ -30,7 +30,7 @@ public static class HistoryRetentionChecks
         ThemeManager.Apply(theme);
         var old=new ReviewDocument{Created=DateTimeOffset.UtcNow.AddDays(-10)};old.SetPrimary("Synthetic saved text remains after recording expiry.");
         var recent=new ReviewDocument{Created=DateTimeOffset.UtcNow.AddHours(-2)};recent.SetPrimary("Synthetic recent recording.");
-        var store=new HistoryStore(Path.Combine(output,"retention-fixture",Guid.NewGuid().ToString("N")));store.Add(old,new byte[32000]);store.Add(recent,new byte[32000]);
+        var store=new HistoryStore(TestStores.Create(output,"retention-fixture"));store.Add(old,new byte[32000]);store.Add(recent,new byte[32000]);
         var owner=ReviewWorkflowChecks.Controller(output,old);Set(owner,"historyStore",store);Set(owner,"<History>k__BackingField",store.Load());Set(owner,"noHotkey",true);
         var window=(SettingsWindow)typeof(SettingsWindow).GetConstructor(Fields,null,[typeof(AppController),typeof(bool)],null)!.Invoke([owner,false]);
         var shell=(MainWindowShell)window.Content;window.Content=null;
@@ -49,7 +49,8 @@ public static class HistoryRetentionChecks
             foreach(var width in new[]{640,1040})
             {
                 Layout(frame,width);
-                var enable=Find<TextBlock>(frame).Single(t=>t.Text=="Enable");var title=Find<TextBlock>(frame).Single(t=>t.Text=="Keyboard shortcut");
+                var title=Find<TextBlock>(frame).Single(t=>t.Text=="Dictation shortcut");
+                var enable=Find<TextBlock>((Grid)title.Parent).Single(t=>t.Text=="Enable");
                 double Center(FrameworkElement e)=>e.TransformToAncestor(frame).Transform(new Point(0,e.ActualHeight/2)).Y;
                 Require(enable.FontSize==title.FontSize&&enable.FontWeight==title.FontWeight&&Math.Abs(Center(enable)-Center(title))<1,"Enable does not match the Keyboard shortcut heading size/weight/vertical alignment.");
                 var ink=((SolidColorBrush)frame.FindResource("Ink")).Color;

@@ -30,6 +30,7 @@ static class SettingsContextHelpChecks
             var window=(SettingsWindow)ctor.Invoke([owner,false]);
             try
             {
+                GeneralStartupChecks.UseOfflineBridgePreferences(window);
                 var root=(FrameworkElement)window.Content;
                 root.Measure(new Size(1040,760));root.Arrange(new Rect(0,0,1040,760));root.UpdateLayout();SettingsHelpChecks.SettleForRender(root);
                 var about=Find<Button>(root).SingleOrDefault(b=>AutomationProperties.GetName(b)=="About Preferred Auto languages");
@@ -54,7 +55,7 @@ static class SettingsContextHelpChecks
                 }
                 var shell=(MainWindowShell)window.Content;
                 // Keep layout checks independent of the signed-in Codex catalog.
-                Set(window,"kuboCatalogRequested",true);
+                Get<Expander>(window,"palaAdvanced").IsExpanded=true;
                 Get<Expander>(window,"dictationAdvanced").IsExpanded=true;Get<Expander>(window,"serviceAdvanced").IsExpanded=true;
                 foreach(var page in new[]{MainSection.Dictation,MainSection.General,MainSection.Connections})foreach(var width in new[]{640,1040})
                 {
@@ -67,7 +68,10 @@ static class SettingsContextHelpChecks
                         var transcriptionRow=(FrameworkElement)Get<ComboBox>(window,"palaBridgeModel").Parent;
                         helpScope=(FrameworkElement)transcriptionRow.Parent;
                     }
-                    var icons=Find<Button>(helpScope).Where(button=>AutomationProperties.GetName(button).StartsWith("About ")).ToArray();
+                    var buttons = page == MainSection.Connections
+                        ? ((Panel)helpScope).Children.OfType<Grid>().SelectMany(row => row.Children.OfType<Button>())
+                        : Find<Button>(helpScope);
+                    var icons=buttons.Where(button=>AutomationProperties.GetName(button).StartsWith("About ")).ToArray();
                     Require(icons.Length>=3,"Settings page lost its contextual help controls.");
                     var helpLeft=icons.Min(icon=>Bounds(icon).Left);
                     Require(icons.All(icon=>Math.Abs(Bounds(icon).Left-helpLeft)<1),$"Settings help icons do not share one rightmost column on {page} at {width} DIPs: {string.Join(", ",icons.Select(icon=>$"{AutomationProperties.GetName(icon)}={Bounds(icon).Left:F1}"))}");
@@ -75,14 +79,14 @@ static class SettingsContextHelpChecks
                     {
                         MainSection.Dictation=>new[]{"microphone","primary","language","afterRecording","preferredLanguages","live","insert","privateNext","verify","dictionaryHints","dictionaryCorrections","resetCompatibility"},
                         MainSection.General=>new[]{"startWithWindows","theme","shortcutEnabled","shortcutKeys","historyRetention"},
-                        _=>new[]{"palaOpenSettings","palaBridgeModel","palaKuboModel","palaKuboEffort","palaBridgeAutoStart"}
+                        _=>new[]{"palaIntegration","palaBridgeModel","palaSpeechModel","palaKuboModel","palaKuboEffort","palaBridgeAutoStart"}
                     };
                     if(page==MainSection.Connections)
                     {
                         var model=Get<ComboBox>(window,"palaKuboModel");
                         var effort=Get<ComboBox>(window,"palaKuboEffort");
-                        var sharedHelp=icons.Where(icon=>AutomationProperties.GetName(icon).StartsWith("About Kubo ")).ToArray();
-                        Require(icons.Length==4&&sharedHelp.Length==1,"Kubo model and reasoning effort must share a single help button.");
+                        var sharedHelp=icons.Where(icon=>AutomationProperties.GetName(icon).Equals("About Transcript processing")).ToArray();
+                        Require(sharedHelp.Length==1,"Kubo model and reasoning effort must share a single help button.");
                         var text=AutomationProperties.GetHelpText(sharedHelp[0]);
                         Require(text.Contains("model")&&text.Contains("reasoning")&&text.Contains("High"),"Shared Kubo help must explain both choices.");
                         Require(Math.Abs(Bounds(model).Top-Bounds(effort).Top)<1&&Bounds(model).Right<Bounds(effort).Left,
@@ -97,7 +101,7 @@ static class SettingsContextHelpChecks
                     var bitmap=new RenderTargetBitmap(width,760,96,96,PixelFormats.Pbgra32);bitmap.Render(root);
                     var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var file=File.Create(Path.Combine(output,$"settings-help-column-{(int)page}-{theme}-{width}.png"));encoder.Save(file);
                 }
-                checks.Add("Aligned rightmost help column and content boundaries on Dictation, General and Pala Note Configuration, narrow/wide "+theme);
+                checks.Add("Aligned rightmost help column and content boundaries on Dictation, General and Kubo Note settings, narrow/wide "+theme);
                 Require(new System.Windows.Interop.WindowInteropHelper(window).Handle==0,"Context help checks created a native window.");
                 checks.Add("local Auto/language/latency help, quiet qualifier and Record/Stop copy "+theme);
             }

@@ -20,7 +20,7 @@ public static class CompatibilityStatusChecks
     {
         var originalTheme=ThemeManager.Choice;
         var originalHome=Environment.GetEnvironmentVariable("LOCAL_DICTATION_HOME");
-        Environment.SetEnvironmentVariable("LOCAL_DICTATION_HOME",Path.Combine(output,"compatibility-home"));
+        Environment.SetEnvironmentVariable("LOCAL_DICTATION_HOME",TestStores.Create(output,"compatibility-home"));
         try
         {
             foreach(var theme in new[]{"Light","Dark"})
@@ -28,7 +28,7 @@ public static class CompatibilityStatusChecks
                 ThemeManager.Apply(theme);
                 var owner=ReviewWorkflowChecks.Controller(output,new ReviewDocument());
                 typeof(AppController).GetField("noHotkey",Fields)!.SetValue(owner,true);
-                typeof(AppController).GetField("dictionaryStore",Fields)!.SetValue(owner,new PersonalDictionaryStore(Path.Combine(output,"compatibility-dictionary-"+theme)));
+                typeof(AppController).GetField("dictionaryStore",Fields)!.SetValue(owner,new PersonalDictionaryStore(TestStores.Create(output,"compatibility-dictionary-"+theme)));
                 owner.Settings.FinalOnlyApplications=["example.exe"];
                 var window=(SettingsWindow)typeof(SettingsWindow).GetConstructor(Fields,null,[typeof(AppController),typeof(bool)],null)!.Invoke([owner,false]);
                 try

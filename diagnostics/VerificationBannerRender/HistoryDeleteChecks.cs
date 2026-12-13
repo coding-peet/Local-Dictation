@@ -20,7 +20,7 @@ static class HistoryDeleteChecks
     {if(root is T value)yield return value;for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)foreach(var child in Find<T>(VisualTreeHelper.GetChild(root,i)))yield return child;}
     public static void Run(string output,List<string> checks)
     {
-        var directory=Path.Combine(output,"delete-fixture",Guid.NewGuid().ToString("N"));
+        var directory=TestStores.Create(output,"delete-fixture");
         var store=new HistoryStore(directory);
         var first=new ReviewDocument();first.SetPrimary("Keep this synthetic transcript.");
         var empty=new ReviewDocument{Created=first.Created.AddMinutes(-1)};

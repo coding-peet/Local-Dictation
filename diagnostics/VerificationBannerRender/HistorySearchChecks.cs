@@ -28,7 +28,7 @@ public static class HistorySearchChecks
         ThemeManager.Apply(theme);
         var first=new ReviewDocument{Created=DateTimeOffset.Now,PrimaryModel="first"};first.SetPrimary(new string('x',100)+" hidden napätie");
         var second=new ReviewDocument{Created=first.Created.AddDays(-1),PrimaryModel="archived/model"};second.SetPrimary("saved text only");
-        var store=new HistoryStore(Path.Combine(output,"search-fixture",Guid.NewGuid().ToString("N")));store.Add(first,new byte[32000]);store.Add(second,new byte[32000]);
+        var store=new HistoryStore(TestStores.Create(output,"search-fixture"));store.Add(first,new byte[32000]);store.Add(second,new byte[32000]);
         var controller=ReviewWorkflowChecks.Controller(output,first);Set(controller,"historyStore",store);Set(controller,"<History>k__BackingField",new List<HistoryEntry>{new(first,1),new(second,1){HasAudio=false}});
         Set(controller,"<Models>k__BackingField",null); // History remains usable before a model catalog is available.
         using var panel=new HistoryPanel(controller);Layout(panel,800);panel.SetActive(true);Layout(panel,800);

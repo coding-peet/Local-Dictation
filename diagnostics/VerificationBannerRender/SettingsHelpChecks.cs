@@ -102,7 +102,7 @@ static class SettingsHelpChecks
         var ui=assembly.GetType("LocalDictation.App.Views.Ui")!;
         var switchRow=ui.GetMethod("SwitchRow",Static)!;
         var toggle=new ToggleButton{IsChecked=false};
-        var row=(Grid)switchRow.Invoke(null,["Verify after recording",toggle,hint])!;
+        var row=(Grid)switchRow.Invoke(null,["Verify after recording",toggle,hint,null])!;
         Layout(row,420);
         var rowInfo=Find<Button>(row).Single();
         Require(AutomationProperties.GetHelpText(toggle)==hint,"The switch itself lost its accessible explanation.");

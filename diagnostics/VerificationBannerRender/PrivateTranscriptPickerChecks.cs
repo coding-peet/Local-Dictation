@@ -63,7 +63,7 @@ public static class PrivateTranscriptPickerChecks
     public static void Run(string output,List<string> checks)
     {
         ChoicesProperty();
-        var fixture=Path.Combine(output,"private-selector-fixture-"+Guid.NewGuid().ToString("N"));
+        var fixture=TestStores.Create(output,"private-selector-fixture");
         var date=new DateTimeOffset(2026,11,17,8,0,0,TimeSpan.Zero);
         var saved=Document("10000000000000000000000000000000",date,"Saved ordinary transcript",false);
         var owner=ReviewWorkflowChecks.Controller(output,saved);Set(owner,"noHotkey",true);
