@@ -15,7 +15,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 
 def required_scopes(path):
     path = path.rstrip("/")
-    if path == "/v1/audio/speech":
+    if path in ("/v1/audio/speech", "/v1/audio/speech/stream", "/v1/audio/speech/language"):
         return {"speech"}
     if path == "/v1/models/test":
         return {"transcription", "models"}

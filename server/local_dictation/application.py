@@ -37,21 +37,25 @@ class LoopbackGuard:
             return
         await self.app(scope,receive,send)
 
-def create_app(config, engine, catalog=None, *, application_keys=None, speech=None):
-    if speech is not None and application_keys is None:
+def create_app(config, engine, catalog=None, *, application_keys=None, speech=None, speech_models=None):
+    if (speech is not None or speech_models is not None) and application_keys is None:
         raise ValueError("Speech synthesis requires an application key registry.")
     if catalog is None:
         from .catalog import Catalog
         catalog = Catalog(config)
     admission = Admission()
     admission.unavailable = False
+    from .speech import speech_auto_available
 
     async def health(request):
         runtime=engine.status() if hasattr(engine,"status") else {}
         return JSONResponse({"service":"local-dictation","protocol_version":1,"process_id":os.getpid(),
                              "ready":not admission.unavailable and runtime.get("ready",True),"busy":admission.lock.locked(),
                              "phase":admission.kind,"max_seconds":config.max_seconds,"capabilities":{"audio_normalization":True,"vocabulary_prompt":True,
-                             "application_keys":application_keys is not None,"speech":speech is not None},"runtime":runtime})
+                             "application_keys":application_keys is not None,"speech":speech is not None or speech_models is not None,
+                             "speech_models":speech_models is not None,
+                             "speech_stream":speech_models is not None,
+                             "speech_auto_language":speech_models is not None and speech_auto_available()},"runtime":runtime})
 
     def ready():
         return not admission.unavailable and (not hasattr(engine,"status") or engine.status().get("ready",True))
@@ -196,9 +200,17 @@ def create_app(config, engine, catalog=None, *, application_keys=None, speech=No
     from .imports import Imports
     imports=Imports(config,catalog,admission,ready,engine)
     routes.extend(imports.routes())
-    if speech is not None:
-        from .speech import make_speech_endpoint
-        routes.append(Route("/v1/audio/speech", make_speech_endpoint(speech, error), methods=["POST"]))
+    if speech is not None or speech_models is not None:
+        from .speech import make_speech_endpoint, make_speech_language_endpoint, model_routes
+        speech_admission = asyncio.Lock()
+        routes.append(Route("/v1/audio/speech", make_speech_endpoint(speech, error, speech_models, speech_admission), methods=["POST"]))
+        if speech_models is not None:
+            routes.append(Route("/v1/audio/speech/stream",
+                                make_speech_endpoint(speech, error, speech_models, speech_admission, streaming=True),
+                                methods=["POST"]))
+            routes.append(Route("/v1/audio/speech/language", make_speech_language_endpoint(speech_models, error),
+                                methods=["POST"]))
+            routes.extend(model_routes(speech_models, error))
     if hasattr(engine,"catalog"):
         engine.catalog=catalog
     app=Starlette(routes=routes)

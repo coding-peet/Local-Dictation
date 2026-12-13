@@ -3,3 +3,4 @@ starlette==1.10.0
 uvicorn==0.54.0
 websockets==17.4
 httpx==0.28.1
+py3langid==0.4.0

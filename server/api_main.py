@@ -37,9 +37,9 @@ def main():
     engine=PreparingEngine(load)
     speech = None
     if args.piper_profile:
-        from local_dictation.speech import PiperCpuSpeech
-        speech = PiperCpuSpeech(args.piper_profile)
-    app=create_app(config,engine,application_keys=args.application_key_registry,speech=speech)
+        from local_dictation.speech_models import SpeechModels
+        speech = SpeechModels(args.piper_profile, config.data_root / "speech-models")
+    app=create_app(config,engine,application_keys=args.application_key_registry,speech_models=speech)
     engine.start()
     import uvicorn
     server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=args.port,
