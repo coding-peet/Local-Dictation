@@ -14,13 +14,70 @@ punctuation, whitespace, and Unicode must be preserved.
 
 ## Read aloud
 
-- Use Ctrl+Left Alt+R to read selected text through UI Automation in the
-  focused Windows app. The next invocation cancels synthesis or stops the
-  current playback. Starting dictation stops playback before opening the mic.
-- Provide a separate **Read from clipboard** action in the system tray.
-  Read only the explicit selection or clipboard text supplied by the user.
-  Use the scoped local speech API with Slovak Piper Lili on CPU, up to 500
-  characters per request.
+- Show **Read aloud** immediately below **Dictation** in the main window.
+  Save the local speech model, language, voice and speed. **Play sample**,
+  the selection shortcut and **Read from clipboard** use the saved choices.
+- Read aloud offers **Auto** and **Preferred Auto languages** with the same
+  removable tags as Dictation. The local service chooses one language for
+  the text, limited to languages the selected model supports. Clear the tags
+  to allow every language that model supports. Short or ambiguous text can
+  use the first supported preference. The banner and saved reading show the
+  language used.
+- Configure the optional global selection shortcut alongside the recording
+  shortcut in **General**, each in its own card. Both show individual keycaps,
+  a pencil to edit, a live preview, release to save and Escape to cancel. Its default is Ctrl+Left Alt+R. Invoke the same
+  shortcut again to cancel synthesis or stop playback. Starting dictation
+  stops playback before opening the mic.
+- Read the current selection from the focused control. If the control has
+  no selected range, check its nearest enclosing document in the same
+  foreground window. A change in focus invalidates the captured text.
+- In **Models**, show the speech synthesis catalog. Download, test and
+  remove managed speech models there. Piper Lili remains available through
+  the shared runtime. Supertonic 3 supplies ten additional preset voices.
+  For synthesis, an explicit Test voice action must produce a complete playable
+  sample before it marks that model Tested. The result belongs to the current
+  app session and local service address, and clears on install or removal.
+- The scoped local speech API reads explicit text up to 500 characters per
+  request. Model downloads use public files. Synthesis runs locally on CPU.
+  When audio is ready, log the language used, model and voice once per
+  synthesis request. Keep the source text and audio out of the log.
+- Keep Supertonic 3 loaded between reads. Play the first available segment while
+  the remainder is synthesized. Show a non-activating read-aloud banner with
+  preparation and playback state, Stop, and Save audio. Enable saving a WAV
+  copy only after receiving the complete audio. Include a compact player with
+  play, pause, elapsed time, and seeking once the complete WAV is available.
+  Group Play/Pause and Stop together. Next to Play/Pause, let users choose
+  0.75× to 2× for the current audio without seeking, regenerating, changing
+  voice pitch or changing exported audio. Show audio energy behind the seek
+  track using the same waveform as the History player. Update it as speech
+  is generated and highlight its played portion.
+  Use the same draggable, soft-edged surface as the transcription banner.
+  Identify reading with a speaker icon and the purple accent.
+  Dismissal clears the in-memory copy. Starting dictation cancels playback.
+- In the banner, **Save to History** keeps the complete synthesized audio
+  as a protected local WAV in **History → Read aloud**. Synthesis and play
+  alone do not create history entries. Repeated saves of the same reading
+  create one entry with the text read, voice settings and the audio. Open a
+  saved entry to see its text and play or export its WAV without running
+  synthesis again. Use the same row delete control and confirmation as
+  Dictation History to remove a saved reading's text and audio. From a
+  reading with source text, choose another installed model that supports
+  its language and play it with a selected voice. Saving that rendition
+  creates its own entry. Earlier audio-only entries remain playable.
+- Give Read aloud History its own search and compact Filters popover.
+  Search the complete saved text and model, language, voice and date
+  metadata without writing an index. Allow inclusive local saved dates,
+  model, language and voice as combinable filters. Show and clear applied
+  filters without clearing the search. Keep both History categories' search
+  and filters independent.
+- **Connections → Note Configuration → Note speech synthesis model** selects
+  the model for spoken answers sent through Bridge. Existing setups default
+  to their Bridge voice profile. Explicit Piper Lili and Supertonic 3 choices
+  use the local speech API with the Bridge speech permission, Slovak and the
+  model's default Note voice (Lili or F1). The desktop Read aloud selection
+  is independent.
+- The installed Models table identifies transcription, synthesis, or both
+  capabilities for each installed model.
 
 ## User-first interaction priorities
 
@@ -138,6 +195,46 @@ window serves an explicit editing/comparison task.
 - Start/stop with the shortcut, or record in the banner from Settings. Escape
   cancels recording or verification. Stop normally at the 10-minute limit.
 
+## Windows Task Manager performance shortcut
+
+Planned for the Local Dictation desktop work after Kubo Note Stage 3.
+On **Models**, place a secondary **Open Task Manager** button at the right
+of the **Installed models** heading, above the model list. Its tooltip reads
+**Open Task Manager on the Performance page**. On a narrow window the button
+may wrap below the heading, above the list.
+
+The button opens a system-wide view of CPU, memory and GPU activity. Keep it
+available with no model selected and during a model test, dictation or speech
+synthesis. Test and Remove remain actions on the selected model below the list.
+
+- Bring the Windows Task Manager window to the foreground on **Performance**.
+  Reuse an existing window in the current user session, or launch the system
+  `Taskmgr.exe` and wait for its navigation to be ready. A second click
+  should return to the same window. Preserve the user's default start page.
+- In a standalone, non-elevated probe on Windows 11 build 26300.9974
+  (26 November 2026), the UI Automation raw tree for `TaskManagerWindow`
+  exposed `NavigationMenu` and the `PerformanceItem` navigation item.
+  Calling `SelectionItemPattern.Select()` switched from Processes to
+  Performance. Reading `Current.IsSelected` confirmed both the switch and
+  a repeat selection. Use a bounded wait outside the dictation UI thread.
+  If selection is unavailable, open Task Manager and give the short hint
+  **Select Performance**. [Microsoft UI Automation selection API](https://learn.microsoft.com/en-us/dotnet/api/system.windows.automation.selectionitempattern.select)
+- Cold-start check on the same build, with Task Manager closed and Processes
+  as the user's start page: an ordinary launch first showed Processes. In a
+  standalone button simulation, UI Automation read Processes on the visible
+  window at 0.93 s and confirmed Performance at 4.81 s from launch. This
+  was one timing sample. A single button action can reach Performance, but
+  Processes can be visible during startup. A subsequent ordinary launch
+  still opened on Processes.
+- Launching with `/7` also opened Processes. With a hidden or minimized
+  launch, the probe could not read a selected navigation item within 10 s.
+  Use the normal launch and select Performance when navigation is ready.
+- Remaining desktop acceptance: click the actual button with Task Manager
+  closed, open on another page, and already on Performance. Verify foreground
+  activation, the selected page and window reuse while transcription or
+  read-aloud continues. The standalone cold-start probe confirmed a visible
+  Performance page, but its window did not own foreground focus.
+
 ## Input language and correction
 
 - Show a discreet language indicator in the banner: `Auto Â· SK` / `Auto Â· EN`
@@ -228,7 +325,9 @@ window serves an explicit editing/comparison task.
   focus. Do not show a transcript editor, microphone metadata or clipboard-recovery
   button in the normal banner. Review uses a separate compact window.
 - Close the banner promptly after successful automatic insertion. A protected
-  pending result may expose a small, low-emphasis Insert action.
+  pending result may expose a small, low-emphasis Insert action. Clicking the
+  completed status opens compact Review with Copy text and access to Input
+  language when the original recording is available.
 - The banner must be movable by its status area or waveform.
   Initial placement should avoid the native caret when available. Fade its
   decorative window edge to fully transparent pixels, keeping text and controls
@@ -256,9 +355,16 @@ window serves an explicit editing/comparison task.
   must preserve that external focus; ordinary editing and wording choices may
   activate Review normally. Capture and validate the selected field after the
   click, with an insertion reservation before asynchronous work. Refuse input
-  or foreground changes during capture, unsupported fields, and active dispatch
-  or clipboard restoration. An older unconfirmed attempt alone does not block
-  a new user-requested Insert.
+  or foreground changes during capture, fields that reject safe validation, and
+  active dispatch or clipboard restoration. The explicit Insert button on the
+  banner or Review and History's Insert at cursor action can send one Ctrl+V
+  when the focused external field exposes no UIA TextPattern. Require the
+  selected window, native keyboard focus, privilege checks and the command's
+  input guard to hold through dispatch. The banner and Review report an
+  unconfirmed paste and ask the user to check the destination before retrying.
+  History shows a warning only when it detects an insertion problem. Keep this
+  fallback out of automatic delivery and shortcut placement. An older
+  unconfirmed attempt alone does not block a new user-requested Insert.
   Do not reuse a permanently rejected original lease for explicit retries.
 - When a fresh capture proves the exact original field, complete document and
   owned draft ending at the selected caret, replace that owned draft. Otherwise
@@ -441,6 +547,13 @@ window serves an explicit editing/comparison task.
 
 ## History and recovery
 
+- After an audio write failure, show whether the current text was saved in
+  Review or must be copied before exiting. If protected Review saving fails,
+  keep the app open on Exit and open the unsaved item.
+- Explain the effects of Exit on active dictation, imports, Read aloud and
+  private text. Already saved import results remain available. Warn before
+  stopping Read aloud or discarding an unsaved reading.
+
 - Present protected unfinished Review items in History with Needs review or Not
   saved status, including Text only items whose audio has expired. Deduplicate
   IDs and preserve current pending edits and durable insertion receipts. Remove
@@ -587,7 +700,7 @@ especially when every write fails, is not claimed to have transactional recovery
 
 ## Shortcut heading refinement (14 November 2026)
 
-- Enable uses the same 18-DIP bold text and vertical center as Keyboard shortcut.
+- Enable uses the same 18-DIP bold text and vertical center as its shortcut card title.
   Recording-mode labels use the semantic theme foreground in Light and Dark.
 
 
@@ -694,7 +807,7 @@ superpowers/specs/2026-11-14-history-import-and-personal-tools-design.md.
   Dictation, History. General replaces the former Settings destination.
   Fresh manual launch opens Dictation. Record/Stop and Help remain available
   across all sections; History commands open the same persistent History panel.
-- General contains Startup, Appearance, Keyboard shortcut, History audio
+- General contains Startup, Appearance, Dictation shortcut, Read aloud shortcut, History audio
   retention, and collapsed Advanced local-service controls. Retention remains
   in General as named in the explicit approval; preserve all existing warnings.
 - Models manages installed/downloadable resources; active dictation and
@@ -746,11 +859,12 @@ superpowers/specs/2026-11-14-history-import-and-personal-tools-design.md.
 
 ## Build and packaging safety (2026-11-17)
 
-- Keep project executables and generated build output beside the checkout
-  under C:\Git\Local-Dictation on the configured PC. Build.ps1 defaults to
-  build\windows for build files and BuildRoot\client-candidate for the
-  published candidate. Build and deployment are separate. Publish into the
-  installed app is refused.
+- On this PC, keep the installed client at D:\Git\Local-Dictation\app.
+  Use separate run directories under D:\AI\build\Local-Dictation and
+  D:\AI\build\Kubo-Note (2026-12-12). Build.ps1 publishes to
+  BuildRoot\client-candidate. Deployment is separate. Refuse publication
+  into the installed app. Apply the workspace storage limits only to
+  optional development output. Never block dictation or user data writes.
 - Keep build/publish output outside the checkout, configured-PC data/backend
   locations, and running clients' directories. Reject reparse aliases and stop
   if client identity cannot be checked. Never terminate a client to build.
@@ -802,9 +916,13 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 
 - History shows Insert at cursor as the first primary button beneath the
   transcript, before Open Review, Copy text and More. Do not hide or duplicate
-  it inside More. The user explicitly rejected an intermediate placement window.
-  The action inserts highlighted transcript text, or the whole selected transcript
-  when there is no highlight.
+  it inside More. The action directly inserts highlighted transcript text, or
+  the whole selected transcript when there is no highlight. After returning to
+  the chosen window, a missing UIA text range allows a single guarded Ctrl+V.
+  History shows an inline warning for a detected problem. A dispatched paste
+  may finish without text readback and without a warning or insertion receipt.
+  The History action requires one click after the user chooses the destination
+  field.
 - Return to the last external application and freshly validate its current
   editable field/caret before delivery. Observe only native window/process/class
   metadata in the background. Own windows and taskbar/desktop navigation do not
@@ -827,7 +945,8 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 ## Connections section
 
 - Keep existing app, model, dictation and history destinations. Connections
-  hosts local transcription service controls. Reconnect and Start local API
+  hosts the shared on-device speech service for transcription and synthesis.
+  Reconnect and Start local API
   are visible on that page. The endpoint field is under Advanced and search
   can open it without applying settings.
 - Put network Bridge status or approved HTTPS listeners at the right of the
@@ -1048,6 +1167,9 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   be used to turn either radio back on.
   Give USB priority in both modes and preserve Wi-Fi for operations that
   require the paired Bridge's HTTPS API.
+- Use the Companion idle timeout while Note Settings has an authorized session.
+  Renew the timeout when the user opens, edits, or scrolls the active Settings
+  page. Allow the same paired Bridge to reconnect over BLE during that timeout.
 - In Note settings, place **Wireless connections** first, then
   **Sync connection priority** and **Wi-Fi networks**.
 - In Local Dictation, place the Kubo processing model and reasoning effort
@@ -1086,8 +1208,11 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   its radio is off.
 - Use the same theme for the Note sign-in screen and the rest of the Note
   settings and Web Companion pages.
-- While the paired BLE connection is locked, show the password form with
-  sign-in status. Show Note and Bridge settings after successful sign-in.
+- When the user submits a password in Bluetooth Settings or the Wi-Fi Web
+  Companion, replace the sign-in form with a Material progress indicator
+  labeled **Signing in…** until the request completes. Use the Note theme
+  and respect reduced-motion preferences. Restore the form with the error
+  on failure. Open the authenticated view on success.
 - Show the Kubo Note logo as the browser tab icon on the Note pages,
   including sign-in.
 - At an estimated battery level of 10% or less, show an exclamation mark
@@ -1125,6 +1250,8 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   any completed transcript without resending acknowledged audio. Resume
   pending work across Note or Bridge restarts. Keep the archive audio on the
   Note and commit one full transcript for the recording.
+- On Stage 3 Home, count only recordings still awaiting complete audio acceptance
+  in the header. Hide the header count when it reaches zero.
 - Count a recording as Waiting (Čaká sa) from durable acceptance of its
   complete audio through confirmed filing. Keep this state across sleep,
   interrupted transfers and restarts. Show the last delivery time once the
@@ -1167,8 +1294,11 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   the complete start and end of each proposed interval. Group a shared date
   above the options and show both dates when an interval crosses midnight.
 - Keep WAV and local transcripts in monthly folders on the Note's SD.
-  Paired USB sync sets the hardware clock from Bridge UTC and checks its
-  readback. After deep sleep, new recordings use the retained time.
+  Synchronize the hardware clock from paired Bridge UTC over USB, BLE or
+  Wi-Fi and check the RTC readback. After deep sleep, new recordings use the retained time.
+  Use the same recording queue, delivery receipts, retry rules and Workspace
+  refresh over all three transports. Three upper-button taps from Home must
+  fetch current Saved items and Agenda, including with an empty recording queue.
   Use a durable audio queue and a separate pending-delivery state.
   Another paired Bridge can use a confirmed transcript and its original
   destination. Keep Bridge audio transient.
@@ -1182,7 +1312,12 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   about transfer speed on Bluetooth. Keep password protection active through
   the archive page, media requests and reconnects.
 - Put the Note card first in Settings. Use Note and Bridge as the default
-  hardware and service labels. Keep delivery controls in Bridge settings.
+  hardware and service labels. Configure the Bridge display name, forecast
+  location, holiday country and delivery in Local Dictation Connections.
+  Keep the Note's pairing, Bridge preference order and fallback address in
+  Note settings. Show the Bridge display name throughout USB and Bluetooth
+  pairing. While the Note connection is busy, show a waiting status and
+  retry the read automatically. Reveal the device settings on success.
   Recorder transcript delivery routes saved text to configured Tasks lists.
 - On the development recorder, a paired USB maintenance command can hand
   the SD card to the PC as a mass-storage disk. Finish outstanding recordings
@@ -1201,6 +1336,10 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   offline snapshot for up to 24 hours. Workspace MCP read access requests
   only Tasks read access and Calendar events read access. Ask Kubo can search
   the web and read tasks on request. Account writes use dictation and sync.
+- In Windows Connections, allow enrollment and repair of the dedicated read-only
+  Workspace grant. Verify online access to the paired Note's selected list and
+  primary calendar before replacing the grant. Show its status separately from
+  Tasks and Calendar delivery sign-in, even when transcript delivery is off.
 - Open the enabled monthly overviews with the upper button on Home, then
   advance to Calendar and Saved items. The lower button opens Saved items
   directly from Home.
@@ -1227,9 +1366,26 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
 - Keep purchase items free of internal delivery codes. Merge known forms of
   the same spoken product, including “šunka” and “šunku”. An uncertain
   provider write cannot be retried as a second insert.
+- Persist the last paired Workspace agenda and Saved items snapshot on the
+  Note SD card. Restore it after wake and retain the paired identity and
+  update time. Refresh on the upper triple tap or recording synchronization.
+  Opening either screen uses the cached snapshot. A failed fetch keeps the
+  prior snapshot and displays its offline state. Cached data expires after
+  24 hours and is usable only while its Bridge remains paired.
 - Start a fresh archive after Peter completes sync on the old device.
 
 The [recorder-first design](superpowers/specs/2026-11-25-pala-note-recorder-design.md)
 supersedes the earlier full local archive and agenda-index requirements for
 this branch. The [implementation plan](superpowers/plans/2026-11-25-pala-note-recorder-rework.md)
 tracks work and qualification.
+
+### Recorder Calendar date choice, 2026-12-03
+
+For an overnight relative date requiring clarification, show the valid concrete
+dates on the Note through the existing upper/lower button choice screen. If
+only one candidate remains valid, require explicit confirmation of that date.
+Carry the question over paired Wi-Fi, USB and Bluetooth. Save the selected
+Calendar plan with its original recording before claiming a provider write.
+Timeout, interrupted input, transport failure, and an already elapsed date
+keep the recording pending. Retry a saved choice without regenerating it.
+Record date_choice_required in the Note diagnostic journal.
