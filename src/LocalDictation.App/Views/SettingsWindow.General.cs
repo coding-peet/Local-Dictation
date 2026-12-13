@@ -38,7 +38,9 @@ public sealed partial class SettingsWindow
         var appearance=new StackPanel();appearance.Children.Add(Ui.Text("Appearance",18,true));
         Ui.Label(appearance,"Color theme",theme,"System follows Windows. Light and Dark override it.");
         page.Children.Add(Section(appearance));
-        page.Children.Add(Section(ShortcutSection()));page.Children.Add(Section(HistorySection()));
+        page.Children.Add(Section(ShortcutSection(reading: false)));
+        page.Children.Add(Section(ShortcutSection(reading: true)));
+        page.Children.Add(Section(HistorySection()));
         return new ScrollViewer{Content=page,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,MaxWidth=880,HorizontalAlignment=HorizontalAlignment.Stretch};
     }
 
@@ -88,8 +90,9 @@ public sealed partial class SettingsWindow
 
     void MainSectionSelected(int index)
     {
-        historyPanel?.SetActive(index==(int)MainSection.History);
+        UpdateActiveHistory(index);
         if(index==(int)MainSection.General)RefreshStartup();
+        if(index is (int)MainSection.ReadAloud or (int)MainSection.Models or (int)MainSection.Connections) _ = RefreshSpeechCatalog();
         if(index==(int)MainSection.Connections)
         {
             RefreshPalaBridgeStatus();

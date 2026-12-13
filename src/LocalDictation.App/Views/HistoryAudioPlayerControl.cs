@@ -22,18 +22,21 @@ public sealed class HistoryAudioPlayerControl : UserControl,IDisposable
     readonly HistoryAudioPlayback playback;
     readonly Slider timeline=new RecordingTimeline(){Minimum=0,Maximum=1,MinHeight=48,SmallChange=1,LargeChange=5,IsMoveToPointEnabled=true,VerticalAlignment=VerticalAlignment.Center};
     readonly TextBlock time=Ui.Text("00:00 / 00:00",12);
-    readonly AudioWaveformView waveform=new(){Height=40,Margin=new(28,0,28,0),Opacity=.28,VerticalAlignment=VerticalAlignment.Center};
+    readonly AudioWaveformView waveform=new();
     readonly Button play,pause,stop;
     readonly DispatcherTimer timer;
+    public bool HasAudio => playback.HasAudio;
     bool updating,dragging,disposed,failed;
 
-    public HistoryAudioPlayerControl():this(new HistoryAudioPlayback(wave=>new HistoryAudioOutput(wave))){}
+    public HistoryAudioPlayerControl():this("Original recording"){}
+    internal HistoryAudioPlayerControl(string audioLabel):this(
+        new HistoryAudioPlayback(wave=>new HistoryAudioOutput(wave)),audioLabel){}
 
-    public HistoryAudioPlayerControl(HistoryAudioPlayback playback)
+    public HistoryAudioPlayerControl(HistoryAudioPlayback playback, string audioLabel = "Original recording")
     {
         this.playback=playback??throw new ArgumentNullException(nameof(playback));
         var row=new Grid();row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});row.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-        play=Ui.IconButton(PackIconKind.Play,"Play original recording",()=>Run(playback.Play));
+        play=Ui.IconButton(PackIconKind.Play,$"Play {audioLabel.ToLowerInvariant()}",()=>Run(playback.Play));
         pause=Ui.IconButton(PackIconKind.Pause,"Pause playback",()=>Run(playback.Pause));
         stop=Ui.IconButton(PackIconKind.Stop,"Stop playback and return to start",()=>Run(playback.Stop));
         foreach(var button in new[]{play,pause,stop}){button.Margin=new(0);button.Width=button.Height=48;}
@@ -44,7 +47,7 @@ public sealed class HistoryAudioPlayerControl : UserControl,IDisposable
         timeline.SetResourceReference(FrameworkElement.StyleProperty,"MaterialDesign3.MaterialDesignSlider");
         timeline.SetResourceReference(Control.ForegroundProperty,"Accent");
         timeline.Background=Brushes.Transparent;timeline.Margin=new(4,0,4,0);
-        AutomationProperties.SetName(timeline,"Recording playback position");
+        AutomationProperties.SetName(timeline,$"{audioLabel} playback position");
         AutomationProperties.SetHelpText(timeline,"Drag the thumb to seek. Left and Right move one second; Page Up and Page Down move five seconds.");
         timeline.ValueChanged+=(_,_)=>
         {
@@ -56,22 +59,38 @@ public sealed class HistoryAudioPlayerControl : UserControl,IDisposable
         {
             dragging=false;if(playback.HasAudio)Run(()=>playback.Seek(TimeSpan.FromSeconds(timeline.Value)));
         }));
-        waveform.SetResourceReference(Control.ForegroundProperty,"Muted");waveform.SetResourceReference(AudioWaveformView.PlayedBrushProperty,"Accent");
-        AutomationProperties.SetName(waveform,"Original recording energy waveform");
-        var seekRow=new Grid{Height=48};seekRow.Children.Add(waveform);seekRow.Children.Add(timeline);Grid.SetColumn(seekRow,1);row.Children.Add(seekRow);
+        var seekRow=TimelineWithWaveform(timeline,waveform,$"{audioLabel} energy waveform");
+        Grid.SetColumn(seekRow,1);row.Children.Add(seekRow);
         var card=Ui.Card(row);card.Padding=new(12,6,12,6);card.Margin=new(0);Content=card;
-        AutomationProperties.SetName(this,"Original recording player");
+        AutomationProperties.SetName(this,$"{audioLabel} player");
         timer=new DispatcherTimer(TimeSpan.FromMilliseconds(100),DispatcherPriority.Background,(_,_)=>RefreshPlayback(),Dispatcher);
         timer.Stop();Loaded+=(_,_)=>{if(!disposed)timer.Start();};Unloaded+=(_,_)=>timer.Stop();
         Update();
     }
 
+    internal static Grid TimelineWithWaveform(Slider slider, AudioWaveformView waveform, string name)
+    {
+        waveform.Height=40;
+        waveform.Margin=new(slider.Margin.Left+24,0,slider.Margin.Right+24,0);
+        waveform.VerticalAlignment=VerticalAlignment.Center;
+        waveform.Opacity=.28;
+        waveform.SetResourceReference(Control.ForegroundProperty,"Muted");
+        waveform.SetResourceReference(AudioWaveformView.PlayedBrushProperty,"Accent");
+        AutomationProperties.SetName(waveform,name);
+        var row=new Grid{Height=48};
+        row.Children.Add(waveform);
+        row.Children.Add(slider);
+        return row;
+    }
+
     public event Action<string>? PlaybackError;
 
     /// <summary>Takes ownership of the decrypted original WAV and clears the previous selection.</summary>
-    public void LoadAudio(byte[] wave){playback.Load(wave);dragging=false;failed=false;Update();}
+    public void LoadAudio(byte[] wave, int sampleRate = 16000){playback.Load(wave,sampleRate);dragging=false;failed=false;Update();}
 
     public void Clear(){dragging=false;failed=false;playback.Clear();Update();}
+
+    internal void StopPlayback() => Run(playback.Stop);
 
     public void RefreshPlayback()
     {
@@ -103,7 +122,7 @@ public sealed class HistoryAudioPlayerControl : UserControl,IDisposable
             pause.IsEnabled=playback.State==HistoryPlaybackState.Playing;
             stop.IsEnabled=playback.HasAudio&&(playback.State is HistoryPlaybackState.Playing or HistoryPlaybackState.Paused||playback.Position>TimeSpan.Zero);
             var status=failed?"Playback unavailable":playback.State switch
-            {HistoryPlaybackState.Empty=>"Select a dictation",HistoryPlaybackState.Playing=>"Playing",HistoryPlaybackState.Paused=>"Paused",_=>"Ready"};
+            {HistoryPlaybackState.Empty=>"Select audio",HistoryPlaybackState.Playing=>"Playing",HistoryPlaybackState.Paused=>"Paused",_=>"Ready"};
             ToolTip=status;AutomationProperties.SetHelpText(this,status);
             waveform.Peaks=playback.Peaks;UpdatePosition();
         }
@@ -124,7 +143,7 @@ public sealed class HistoryAudioPlayerControl : UserControl,IDisposable
 
     // Keep native Slider/Track seeking and automation. The thin track and circular
     // thumb share the center of a transparent 48-DIP interaction area.
-    sealed class RecordingTimeline : Slider
+    internal sealed class RecordingTimeline : Slider
     {
         public RecordingTimeline()
         {

@@ -22,6 +22,20 @@ public sealed class CapsuleCornerConverter : IMultiValueConverter
 
 static class Ui
 {
+    public static Border BannerCloud()
+    {
+        var surface = new Border {
+            Margin = new(12), IsHitTestVisible = false,
+            Effect = new System.Windows.Media.Effects.BlurEffect {
+                Radius = 10, KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
+            }
+        };
+        surface.SetResourceReference(Border.BackgroundProperty, "SurfaceContainerHigh");
+        surface.SetResourceReference(Border.CornerRadiusProperty, "ShapeLarge");
+        return surface;
+    }
+
     public static void BindCapsule(Border layer)
     {
         var radius=new MultiBinding{Converter=(IMultiValueConverter)System.Windows.Application.Current.FindResource("CapsuleCornerConverter")};

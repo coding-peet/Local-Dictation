@@ -5,6 +5,8 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1"><PrivateAssets>all</PrivateAssets></PackageReference>
     <ProjectReference Include="../../src/LocalDictation.Core/LocalDictation.Core.csproj" />
+    <Compile Include="../../src/LocalDictation.App/Services/PalaBridgePreferences.cs" Link="Production/PalaBridgePreferences.cs" />
+    <Compile Include="../../src/LocalDictation.App/Services/PalaBridgeInstallation.cs" Link="Production/PalaBridgeInstallation.cs" />
     <!-- Actual windowless worker/policy source; tests never create App or call native UIA. -->
     <Compile Include="../../src/LocalDictation.App/Services/HistoryDestinationMemory.cs" Link="Production/HistoryDestinationMemory.cs" />
     <Compile Include="../../src/LocalDictation.App/Services/HistoryInsertionDestination.cs" Link="Production/HistoryInsertionDestination.cs" />

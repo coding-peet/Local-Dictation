@@ -18,14 +18,17 @@ public sealed class DeleteDictationDialog : Window
     internal bool Confirmed {get;private set;}
 
     public DeleteDictationDialog(DictationItem item)
+        : this("dictation", item.Document.Created,
+            "The recording, transcript and saved review choices will be permanently deleted. This cannot be undone.") { }
+
+    DeleteDictationDialog(string itemName, DateTimeOffset savedAt, string consequences)
     {
-        ArgumentNullException.ThrowIfNull(item);
-        Title="Delete dictation";Width=440;MinWidth=320;SizeToContent=SizeToContent.Height;
+        Title="Delete " + itemName;Width=440;MinWidth=320;SizeToContent=SizeToContent.Height;
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         AllowsTransparency=true;Background=Brushes.Transparent;BorderThickness=new(0);
         SetResourceReference(FontFamilyProperty,"MaterialDesignFont");FontSize=14;UseLayoutRounding=true;
-        AutomationProperties.SetName(this,"Delete dictation confirmation");
+        AutomationProperties.SetName(this,Title + " confirmation");
 
         // Keep rounded transparent corners and an adorner layer for keyboard focus.
         var decorator=new FrameworkElementFactory(typeof(AdornerDecorator));
@@ -34,11 +37,11 @@ public sealed class DeleteDictationDialog : Window
         Template=new ControlTemplate(typeof(Window)){VisualTree=decorator};
 
         var content=new StackPanel();
-        content.Children.Add(Ui.Text("Delete dictation?",24));
-        var identity=Ui.Text(item.Document.Created.LocalDateTime.ToString("g",CultureInfo.CurrentCulture),12);
+        content.Children.Add(Ui.Text(Title + "?",24));
+        var identity=Ui.Text(savedAt.LocalDateTime.ToString("g",CultureInfo.CurrentCulture),12);
         identity.SetResourceReference(TextBlock.ForegroundProperty,"Muted");identity.Margin=new(0,0,0,16);
         content.Children.Add(identity);
-        var explanation=Ui.Text("The recording, transcript and saved review choices will be permanently deleted. This cannot be undone.");
+        var explanation=Ui.Text(consequences);
         explanation.Margin=new(0,0,0,24);content.Children.Add(explanation);
 
         cancel=Ui.Button("Cancel",()=>Finish(false));cancel.IsDefault=true;cancel.IsCancel=true;
@@ -54,9 +57,14 @@ public sealed class DeleteDictationDialog : Window
         Loaded+=(_,_)=>{if(IsVisible)cancel.Focus();};
     }
 
-    public static bool Confirm(Window? owner,DictationItem item)
+    public static bool Confirm(Window? owner,DictationItem item) => ConfirmDialog(owner,new DeleteDictationDialog(item));
+
+    internal static bool ConfirmReading(Window? owner,ReadAloudHistoryEntry entry) =>
+        ConfirmDialog(owner,new DeleteDictationDialog("saved reading",entry.SavedAt,
+            "The saved text and generated audio will be permanently deleted. This cannot be undone."));
+
+    static bool ConfirmDialog(Window? owner,DeleteDictationDialog dialog)
     {
-        var dialog=new DeleteDictationDialog(item);
         if(owner!=null)dialog.Owner=owner;
         else dialog.WindowStartupLocation=WindowStartupLocation.CenterScreen;
         dialog.showingModal=true;

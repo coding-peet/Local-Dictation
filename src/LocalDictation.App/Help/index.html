@@ -179,7 +179,7 @@
 
       <section id="quick-start" aria-labelledby="quick-start-title">
         <h2 id="quick-start-title">Start dictating</h2>
-        <p>Open Local Dictation from the Windows notification area. Wait for <strong>Ready · Local transcription</strong>, then choose your microphone and model. Valid settings changes are saved automatically; check the saving status before starting.</p>
+        <p>Open Local Dictation from the Windows notification area. Wait for <strong>Ready · Local speech service</strong>, then choose your microphone and model. Valid settings changes are saved automatically; check the saving status before starting.</p>
         <div class="cards">
           <div class="card">
             <h3>Write directly at your cursor</h3>
@@ -244,6 +244,8 @@
           <li>After each choice, the next unresolved phrase opens automatically.</li>
           <li>In an ordinary <strong>Insert directly</strong> Review, the final choice returns the finished text to the remembered cursor. <strong>Preview first</strong> and further transcripts keep Review open after resolving choices; use <strong>Insert</strong> when ready. Saving edited text always keeps insertion separate.</li>
         </ol>
+        <p>Click <strong>Text ready</strong> in the floating banner to open Review. Use <strong>Copy text</strong> to copy the ready transcript, or <strong>Input language</strong> to change the language for a saved recording with audio.</p>
+        <p>If Windows provides no text range for the focused field, clicking <strong>Insert</strong> on the banner or in Review can send one <kbd>Ctrl</kbd>+<kbd>V</kbd> to the selected window. <strong>Paste sent</strong> means the text is still in Review and you should check the destination before retrying. Automatic insertion requires a validated cursor.</p>
         <p>The destination is checked again before insertion. If it changed or cannot be validated, the draft may remain in place and Review keeps your text with an explanation. Use <strong>Choose destination</strong> when needed. Cancelled or failed sessions do not automatically insert on completion.</p>
 
         <h3>Choose the words you heard</h3>
@@ -312,9 +314,16 @@
         <h3>Manage installed models</h3>
         <p>Open <strong>Models → Installed models</strong>. The table shows your local models, their test status and live mode. Actions below the table use the row you select.</p>
         <ol>
-          <li>Select a row, then <strong>Test selected model with audio…</strong> to try a local recording.</li>
+          <li>For transcription, select <strong>Test selected model with audio…</strong> to try a local recording. For synthesis, follow <a href="#test-voice">Test an installed voice</a> below.</li>
           <li>To uninstall an app-managed model, choose <strong>Remove selected model</strong> and confirm its name. Shared model files are kept; the reason appears below the table.</li>
         </ol>
+        <h3 id="test-voice">Test an installed voice</h3>
+        <ol>
+          <li>Open <strong>Models → Installed models</strong> and select <strong>Piper Lili</strong> or <strong>Supertonic 3</strong>.</li>
+          <li>Choose <strong>Test voice</strong> below the table. The Read aloud player opens and plays a short sample.</li>
+          <li>Check the selected model’s <strong>Test</strong> column. It changes from <strong>Not tested</strong> to <strong>Tested</strong> when the complete sample is generated. Playback can still be running when the status changes.</li>
+        </ol>
+        <p>Test each model separately. The result applies to the selected model and local service address during the current app session. Restarting Local Dictation resets the synthesis test status. A fresh test that is stopped before generation completes or returns an error leaves the model <strong>Not tested</strong>. <strong>Play sample</strong> in Read aloud previews your voice settings without setting the table status.</p>
         <h3>Add a model</h3>
         <ol>
           <li>In <strong>Add model</strong>, choose an available model or paste a public Hugging Face URL.</li>
@@ -334,7 +343,7 @@
         <h2 id="history-title">History and original audio</h2>
         <p>Move the pointer into the gap between the recording list and transcript, then drag to resize them. The divider line is hidden until you hover or focus it with the keyboard. With the divider focused, use the arrow keys for small adjustments. Narrow windows stack the panes and hide the divider; widening restores your preferred width. The thin scrollbars keep more space for the content.</p>
         <p>The record count appears in the selected detail header. Empty History explains how to create the first dictation.</p>
-        <p>Select <strong>History</strong> in the main window. <strong>History</strong> in the notification-area menu opens this same section. The list includes recordings and text marked Needs review. Text-only items remain available even when their original audio is gone.</p>
+        <p>Select <strong>History</strong> in the main window. <strong>History</strong> in the notification-area menu opens this same section. Use the buttons at the top to switch between <strong>Dictation</strong> and <a href="#read-aloud-history">Read aloud</a>. The Dictation list includes recordings and text marked Needs review. Text-only items remain available even when their original audio is gone.</p>
         <p><strong>Search dictations</strong> searches complete original and edited text, including older manual versions, dates and model IDs. Matching ignores case and accents without changing stored text. Searching never plays, inserts or deletes text.</p>
         <p>Use the small <strong>Filters</strong> button beside search to open a floating panel for inclusive local From/To dates, either model used in a recording, Needs review, Text only and Inserted. Choose <strong>Apply</strong> to use the conditions; Cancel, Escape or clicking outside keeps the applied filters. If a date is rejected, re-enter it or choose a valid date from the calendar; the earlier filters remain applied.</p>
         <p>Applied filters combine and appear as removable chips. The Filters button shows their count; no empty filter block remains when none are applied. Remove one chip to clear that condition, or use <strong>Clear filters</strong> to clear all conditions while keeping your search text. The counter shows matching/total items; clearing restrictions restores the selected dictation when it matches the search again.</p>
@@ -342,14 +351,14 @@
           <li>The <strong>Play</strong>, <strong>Pause</strong> and <strong>Stop</strong> icons control the selected original recording. Pause keeps your position; Stop returns to the beginning. The compact player keeps the buttons, timeline and elapsed/total time on one line. Hover for playback state; playback failures remain visible.</li>
           <li>Drag the round timeline thumb to seek. Elapsed/total time show your position. The faint waveform behind the slider shows RMS energy on a fixed scale; loud isolated peaks do not shrink the rest of the recording. With the slider focused, Left/Right move one second; Page Up/Page Down move five seconds. Selecting a recording does not play it.</li>
           <li><strong>Copy text</strong> copies the current transcript.</li>
-          <li><strong>Insert at cursor</strong> inserts highlighted transcript text, or the whole transcript when nothing is highlighted. First click the cursor in your destination application, return to History, select the text and choose Insert at cursor. The app returns directly to that application and checks its editable field. It keeps the saved transcript unchanged and also works with previously inserted items. If the destination is unavailable or you change the cursor/type during the check, the result appears in History and your saved text is preserved. The existing single-paragraph insertion limit applies; use Copy text for multi-paragraph content.</li>
+          <li><strong>Insert at cursor</strong> inserts highlighted transcript text, or the whole transcript when nothing is highlighted. First click the cursor in your destination application, return to History, select the text and choose Insert at cursor. The app returns directly to that application and checks its editable field. It keeps the saved transcript unchanged and also works with previously inserted items. If Windows supplies no text range, <strong>Insert at cursor</strong> may send a single <kbd>Ctrl</kbd>+<kbd>V</kbd> to the chosen field. Check the destination before retrying. History shows an inline warning if it detects an insertion problem, such as an unavailable destination or a cursor change during insertion. Your saved text is preserved. The existing single-paragraph insertion limit applies; use Copy text for multi-paragraph content.</li>
           <li><strong>Open Review</strong> opens the item's current text in the separate compact Review window. Select <strong>Details</strong> for its original wordings and recording information. Reopening an item does not insert it.</li>
           <li><strong>More actions (⋯) → Save audio…</strong> exports an ordinary WAV to a location you choose.</li>
           <li>The small <strong>×</strong> appears over the bottom-right corner of a row when you hover over it or focus it with the keyboard. It deletes that dictation after confirmation. The prompt identifies its date and time and starts with Cancel selected. Select Delete to confirm. Confirming removes its recording, transcript and saved Review choices. <strong>More actions (⋯) → Delete…</strong> uses the same confirmation for the selected item.</li>
         </ul>
         <div class="callout">
-          <strong>Recordings are kept for 7 days by default; transcripts stay until you delete them.</strong>
-          <p>Change this in <strong>General → History → Keep recordings for</strong>, or search settings for retention. Choose 1 day, 7 days, 30 days, 90 days, 1 year or Forever. Cleanup removes expired audio and keeps its transcript as a Text only item. Shortening the period can remove older recordings immediately. Cleanup runs while the app is open or next time you open it; busy dictation waits. A longer period cannot restore audio already removed. A recording with captured audio can be retained even when no words were recognized; use Change language… to try that audio again.</p>
+          <strong>Audio from dictation and imports is kept for 7 days by default.</strong>
+          <p>Change this in <strong>General → History → Keep recordings for</strong>, or search settings for retention. Choose 1 day, 7 days, 30 days, 90 days, 1 year or Forever. Cleanup removes expired dictation audio and keeps the transcript and edits until you delete the entry. Saved Read aloud entries have their own history and stay until you delete them. Shortening the period can remove older dictation audio immediately. Cleanup runs while the app is open or the next time you open it, after any active dictation finishes. A longer period cannot restore expired audio. If the original audio is still available for a dictation with no recognized text, use Change language… to try it again.</p>
         </div>
         <h3>Insert a saved pending result</h3>
         <ol>
@@ -397,10 +406,19 @@
 
       <section id="settings" aria-labelledby="settings-title">
         <h2 id="settings-title">General and shortcuts</h2>
-        <p>The main sections are <strong>General → Models → Dictation → History → Connections</strong>. General controls the app, Models manages installed resources, Dictation prepares your next recording, and History works with saved or imported results. <a href="#connections">Connections</a> manages the local transcription service and the Note. Manual launch opens Dictation; Record/Stop and Help remain available from every section.</p>
+        <p>The main sections are <strong>General → Models → Dictation → Read aloud → History → Connections</strong>. General controls the app, Models manages installed resources, Dictation prepares your next recording, and History works with saved or imported results. <a href="#connections">Connections</a> manages the local speech service and the Note. Manual launch opens Dictation; Record/Stop and Help remain available from every section.</p>
+        <h3>Speech on Pala Note</h3>
+        <p>In <strong>Connections → Kubo Note → Advanced</strong>, choose <strong>Note speech synthesis model</strong> for answers spoken through Bridge. Choose Use Bridge voice profile to use your existing setup. Piper Lili and Supertonic 3 (voice F1) use the local speech service in Slovak. Install Supertonic 3 in Models and enable the speech permission for the Bridge application key before using a service model.</p>
         <h3>Read aloud</h3>
-        <p>Select text in a supported Windows app and press <kbd>Ctrl</kbd> + <kbd>Left Alt</kbd> + <kbd>R</kbd>. Press the same shortcut again to stop playback or cancel a pending request. Starting dictation also stops read-aloud.</p>
-        <p>For clipboard text, right-click the Local Dictation tray icon and choose <strong>Read from clipboard</strong>. While reading, the tray offers <strong>Stop reading</strong>. The connected speech-enabled local API reads short Slovak selections of up to 500 characters using Piper Lili.</p>
+        <p>Set <strong>Language</strong> to <strong>Auto</strong> and use the <strong>Preferred Auto languages</strong> tags to choose your usual languages. Auto chooses among those supported by the current speech model. Clear the tags to allow all of its languages. Very short or ambiguous text can use the first supported preference. The banner shows the language used. Fixed languages use the choice you made in Language.</p>
+        <p>In the main window, open <strong>Read aloud</strong> below Dictation. Choose a model, language, voice and speed, then select <strong>Play sample</strong>. Open <strong>Models → Speech synthesis</strong> to download Supertonic 3. See <a href="#test-voice">Test an installed voice</a> to mark it Tested in the table. Switch to another model before removing one currently selected for reading.</p>
+        <p>In <strong>General</strong>, open the <strong>Read aloud shortcut</strong> card. Select the pencil, press the new combination and release to save it. Esc cancels. The default is <kbd>Ctrl</kbd> + <kbd>Left Alt</kbd> + <kbd>R</kbd>. Select text in a supported Windows app and press the shortcut. Press it again to stop. Starting dictation stops reading.</p>
+        <p>For clipboard text, use <strong>Read from clipboard</strong> in the Local Dictation tray menu. Selection and clipboard reading use the same saved voice and speed. The local speech service reads up to 500 characters at a time.</p>
+        <p>The Read aloud banner shows when audio is being prepared or played. Supertonic 3 begins playing as soon as the first segment is ready. The waveform behind the seek track shows the audio level across the reading. Click <strong>1×</strong> beside Play/Pause to change playback speed without regenerating audio or changing the pitch. The speed applies to the current player session. Exported audio keeps the tempo at which it was generated. When synthesis finishes, the timeline supports seeking and the disk button exports a WAV copy.</p>
+        <h3 id="read-aloud-history">Read aloud history</h3>
+        <p>Choose <strong>Save to History</strong> in the banner to store the complete audio, source text and voice settings under your Windows account. Open <strong>History → Read aloud</strong> to play or export the saved audio and copy the source text when available. Older entries can contain audio only.</p>
+        <p>Use <strong>Read with another model…</strong> to play saved text with a different installed model and voice. You can then save that reading as a separate entry. Saved readings stay in History until you delete them using the row’s <strong>×</strong>. A WAV you exported stays at its chosen location.</p>
+        <p>In <strong>History → Read aloud</strong>, use <strong>Search saved readings</strong> to find words in the full saved text or match a model, language, voice or date. Search ignores case and accents. Use <strong>Filters</strong> to narrow by saved date, model, language or voice, then choose <strong>Apply</strong>. Use the × on an active filter to remove it, or choose <strong>Clear filters</strong> to remove all filters while keeping your search text. Dictation and Read aloud each keep their own search and filters.</p>
         <h3>Start with Windows</h3>
         <p>In <strong>General → Startup</strong>, enable <strong>Start with Windows</strong> to open Local Dictation in the system tray when you sign in. It is off until you choose it. Automatic startup does not open the main window or start a recording. Double-click the tray icon or choose <strong>Open Local Dictation</strong> to open the window.</p>
         <p>This choice applies to your Windows account. Turning it off does not close the app or stop local APIs. Windows Startup apps settings or organization restrictions can override automatic startup. If the change cannot be confirmed, the app shows an inline explanation and retains the verified state.</p>
@@ -414,7 +432,7 @@
           <dd><strong>System</strong> follows Windows at app startup. <strong>Light</strong> / <strong>Dark</strong> override it. Preview is immediate and saves automatically. Windows high contrast takes priority.</dd>
           <dt>Recording shortcut</dt>
           <dd>
-            <p>Use <strong>Enable</strong> in the Keyboard shortcut header. Choose
+            <p>Use <strong>Enable</strong> in the Dictation shortcut header. Choose
               <strong>Press to start/stop</strong> to toggle recording with each press,
               or <strong>Hold to record</strong> to record while the complete shortcut
               is held and finish when one of its keys is released. The default is Press.</p>
@@ -430,7 +448,7 @@
               combination with a dedicated key reduces that overlap. Changes made
               during a held recording apply after its release or cancellation.</p>          </dd>
           <dt>History</dt>
-          <dd><strong>Keep recordings for</strong> controls audio lifetime, with a 7-day default. Transcripts stay until explicit deletion. Expired audio cannot be played, exported or transcribed again. Choose Forever to retain recordings until deletion.</dd>
+          <dd><strong>Keep recordings for</strong> controls how long History keeps microphone and imported audio, with a 7-day default. Dictation transcripts and saved Read aloud entries stay until you delete them. Choose Forever to keep dictation audio until deletion.</dd>
           <dt>Saving</dt>
           <dd>Valid model, microphone, language, appearance, and toggle changes save automatically. Text settings save after a short pause or focus change. Invalid text shows an error and leaves the previous valid configuration active. During a session, changes apply to the next recording.</dd>
           <dt>Help</dt>
@@ -438,30 +456,41 @@
         </dl>
         <h3>Close the main window or exit the app</h3>
         <p>The title-bar <strong>×</strong> closes the main window; the app stays available in the Windows notification area. Choose <strong>Exit</strong> from its notification-area menu to quit.</p>
-        <p>If a session is active, Exit asks to stop it, then waits while it saves the received text and original recording before closing. Stopping this way keeps the text for Review and does not complete automatic insertion. Captured audio can appear in History even if recognition returned no text. If protected Review saving fails, the app stays open so you can copy or explicitly dismiss the unsaved text.</p>
+        <p>When you choose Exit during dictation, Local Dictation stops recording and attempts to save the received text and captured audio without finishing automatic insertion. If the audio save fails, check the message for the text's actual save status. The app stays open if Review text needs to be copied or dismissed.</p>
+        <p>During an import, Exit cancels the queue. Saved results stay in History and pending files are skipped. During Read aloud, Exit stops the reading and discards any audio that is available only in the player. Save to History or export the WAV before exiting to keep it. Exit asks before discarding private dictation text.</p>
       </section>
 
       <section id="connections" aria-labelledby="connections-title">
         <h2 id="connections-title">Connections and Note</h2>
 
-        <h3>Local transcription service</h3>
-        <p>Local Dictation starts its local transcription service automatically when it opens.
-          In <strong>Connections → Local transcription service</strong>, use <strong>Reconnect</strong>
+        <h3>Local speech service</h3>
+        <p>Local Dictation starts its local speech service automatically when it opens. The same service runs transcription and speech synthesis.
+          In <strong>Connections → Local speech service</strong>, use <strong>Reconnect</strong>
           to check the connection again or <strong>Start local API</strong> to retry startup.
-          Wait for <strong>Ready · Local transcription</strong> before recording.</p>
+          Wait for <strong>Ready · Local speech service</strong> before recording.</p>
         <p>To edit the address, open <strong>Advanced → Local service address</strong>.
           The default is <code>http://127.0.0.1:48125</code>. Bridge uses this same service.
           TypeWhisper uses its separate service on port <code>8123</code>.
-          The local transcription service keeps running after the app exits.</p>
+          The local speech service keeps running after the app exits.</p>
 
         <h3>Sync a paired Note</h3>
-        <p>Open <strong>Note Configuration</strong> and turn on <strong>Enable Note sync</strong>.
-          Some versions call this switch <strong>Enable Pala integration</strong>.
+        <p>Open <strong>Connections → Kubo Note → Advanced</strong> and turn on <strong>Enable Kubo Note</strong>.
+          Older versions call this switch <strong>Enable Note sync</strong> or <strong>Enable Pala integration</strong>.
           Keep Local Dictation running and wake the Note with the lower button.</p>
-        <p>Open <strong>Note settings</strong> from Local Dictation and go to <strong>Bridge</strong>.
-          On Recorder firmware, <strong>Deliver transcripts</strong> sends saved transcripts to configured Google Tasks lists. Local transcription and the Note archive work with delivery off.</p>
-        <p>On older firmware, <strong>Process transcripts</strong> can also route notes to Google Calendar.
-          In <strong>Connections</strong>, choose the <strong>Processing model</strong> and its
+        <p>In Local Dictation, go to <strong>Connections → Open Bridge settings</strong>. Choose
+          <strong>Sign in to Google Tasks</strong> or <strong>Sign in to Google Calendar</strong> and
+          grant access in your browser. Use the same buttons to reconnect the account.
+          These two sign-ins allow transcript delivery.</p>
+        <p>For a paired Note's Saved items and Agenda, choose <strong>Sign in for Saved items and Agenda</strong>.
+          Select the Google account that owns the configured Saved items list and approve read access to Tasks and
+          Calendar events. Bridge checks the selected list and primary calendar before it saves the sign-in.
+          Use the same button to reconnect an expired grant.</p>
+        <p><strong>Check Google sign-in</strong> checks the two delivery sign-ins and the Note's separate
+          read access. <strong>Configured</strong> means a sign-in is saved. <strong>Verified</strong> means
+          the current check read successfully from Google.</p>
+        <p>Turn on <strong>Deliver transcripts</strong> to send saved transcripts to the configured destination.
+          Local transcription and the Note archive are available with delivery off.</p>
+        <p>Under <strong>Kubo Note → Advanced</strong>, choose the <strong>Processing model</strong> and its
           <strong>Reasoning effort</strong>. The default effort is High. Use <strong>Refresh Codex models</strong>
           to update the models available to the signed-in account.</p>
         <p>Choose <strong>Note transcripts</strong> to read an original Note transcript and see Bridge decisions about
@@ -471,10 +500,10 @@
           Password protection is on by default for Web Companion and Bluetooth settings.
           To change the policy over paired USB, turn <strong>Require password</strong> on or off
           and choose <strong>Save protection</strong>. The Note keeps your saved password when protection is off.</p>
-        <p>Choose <strong>Open Note settings</strong> to open the shared settings page in
-          your local browser. Edit the Note, saved Wi-Fi networks, Bridge name and
-          forecast town on that page. Open-Meteo uses the weather town and optional
-          country code to find the forecast location. Leave the town blank to turn
+        <p>Choose <strong>Open Note settings</strong> to manage the device in your browser.
+          Use this page for the Note's Wi-Fi networks, pairing, connection preferences and device settings.</p>
+        <p>In Local Dictation, go to <strong>Connections → Bridge → Weather location</strong> to
+          choose the forecast city and optional country code. Leave the city blank to turn
           off the forecast. <a href="#note-weather">See the weather icons</a>.</p>
 
         <p>A paired USB sync sets the Note clock from the computer. The hardware clock keeps time during deep sleep and determines the archive month for new recordings.</p>
@@ -484,13 +513,13 @@
           White shows the illuminated part.</p>
         <!-- Icon pixels rendered from drawWeatherGlyph in the Note firmware. -->
         <ul class="weather-icons" aria-label="Weather icon legend">
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAAQ0lEQVR4nGP4jwIY8PBwSSILM2CIYWGhmcOAwsfgYDMewUYSwcLEsJyBAUUSajUxOgnaid+1ePyJL4Twhy02W/BJAgAw6bZY3MC1vwAAAABJRU5ErkJggg==" width="56" height="34" alt=""><span>Clear</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAAUklEQVR4nI2QAQoAIAgD9/9PG1akmxUKIezIscEM5gOsnQfyCjxLKatCYe4VIlnLz2l9MB3S620IdY770gIFvzXwSLhTduCF/iAXV1iWPEyMKwP5FZ1xv5AbFgAAAABJRU5ErkJggg==" width="56" height="34" alt=""><span>Partly cloudy</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAARklEQVR4nJXPWwoAIAgEwL3/pYsEaX2i/qRNZeI0gTkCpuZChDlJsUXK9Gld0q+gmEg2zBGvA0y0Q+oZ1HV7w/yomoX7BV4us6xi6IIHvAAAAABJRU5ErkJggg==" width="56" height="34" alt=""><span>Overcast</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAAIklEQVR4nGP4jwcwUCrJgA6oYywlkgyY7hlAB2EPIFrZCQCpx6pk3V5maQAAAABJRU5ErkJggg==" width="56" height="34" alt=""><span>Fog</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAASUlEQVR4nI3PWxYAIAQE0Nn/pnV8OIxR8dHrioLVAEBbohgUIUdLLKsoHdP4FM5pSild8cdBX1h6irZu/pmMWzO5z12y2goHswNH8aNrP8ySegAAAABJRU5ErkJggg==" width="56" height="34" alt=""><span>Rain</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAATklEQVR4nJWQ2w4AIAhC+f+frrUuoDFXvaSeCCYaD+aRwV3iF0q1v95X8Bo9YQBUPUBDKwifX9ozXOsJWzJRsj4nz0rIuxyETs6zVDrPDipmk3uxr6hSAAAAAElFTkSuQmCC" width="56" height="34" alt=""><span>Snow</span></li>
-          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAARCAAAAADr+JOWAAAAUElEQVR4nI3QWQrAIAxF0bv/TVsKDX2Dgn5o9IQYZekAbGs0UyN1dIkSTelZtq14TqilaLM08kdVVi4uDLPHvS1/XreBTLs3nD8+zTEs0G09Ho6ZdTw4wu4AAAAASUVORK5CYII=" width="56" height="34" alt=""><span>Thunderstorm</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAcElEQVR42pVSWw7AMAgSs/tfmX2sL6hNM3+aGhREwdCAJzJuMRH4HspPEETN5bQYXXo8u04ryn0QoTNEq1ZIVvIE0hGAOwdT6k7OxMoymss0orRBdFydlthNvHuaoasjqYtbd8tKtOy2OoKfF3Sy7gWh3iEnLxrYOwAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span>Clear</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAfUlEQVR42o2RQRLDMAgDV4z//2X1gJuCQ6bhYowFSLKMDIAgkyMCLADZmQwIDDlohEQee9MEiQoYIQs1gkZ0yqsL2IJqV+zOa4Y5ZkTbOfEJ/oX8cLksXqXSwl++q5ZuIPnHQ+OvWW+YvkfMP9+0jFbgylA3Nfl2mHRaAnwA0IMrISJFvrMAAAAASUVORK5CYII=" width="66" height="40" alt=""><span>Partly cloudy</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAZUlEQVR42p2RSxLAIAhDE8f7XzldOFY+rdKyUvKEIBQO0U4AergTgN4JDpWO8V0kpBqW4JTET06pp+N0ZJwyPNTy21cqQaNoSw0Mw5rTKiHW9+J2IOuRaZpbkd1q+JLNnH9m2cUFDAUbJDra6nEAAAAASUVORK5CYII=" width="66" height="40" alt=""><span>Overcast</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAKklEQVR42mP8z0AAMDFQroIFQjFikYLaz0gXd1DRL9i8M0T9gidaBo1fAOi/Bydb7eUaAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Fog</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbElEQVR42pWRSw4AIQhDW+P9r9xZGEY+apQFMfCsBSmEIIBY6qktAAxMC7yEouEJWkvcaqyCWh3NkXPKdFHTb5+lAg3RVh5wDO+c3hLinuiHRQz75pFlmr8j/6tpJYc5N7Ow5ERQOb/t4yCBDyTMISUlr8Z+AAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Rain</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAbUlEQVR42p1R0RKAIAyCzv//ZXpIG9pmXXviJhswKURxAG82eGlhAsDhK8aoWDDyojIIhmRLlPsrLw61jq8C7z6+MsSa0TYxMXkkVNwhUmSBNzl/ZOkiTHAwxOlvzZ/cqJ7YdkB307H5UFzWMU5ehSYfE/70XAAAAABJRU5ErkJggg==" width="66" height="40" alt=""><span>Snow</span></li>
+          <li><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAUCAAAAAAmOAutAAAAdUlEQVR42oWRSQ7AIAwDbcT/v+weSpS1lBMiQ+IBCmkRQD7apSwATMxKvITWIxK0kvjZY1rUtLVEISnLRXne7UcNepuuNgBkCtyT8mI7AofwB2hAfvXsdGDLyFcweFnFbenTGP2plvTPBbPLRbYSHSi27N+DB+67JSqqZ6hSAAAAAElFTkSuQmCC" width="66" height="40" alt=""><span>Thunderstorm</span></li>
         </ul>
         <p>Drizzle, freezing rain and rain showers use Rain. Snow showers use Snow.
           Thunderstorms with hail use Thunderstorm. Without a forecast for today,
@@ -500,7 +529,7 @@
           prompted. In <strong>Settings → Note</strong>, expand <strong>Weather icons</strong>.
           From Windows the same settings help is available via
           <strong>Connections → Open Note settings</strong>.</p>
-        <p>Set <strong>Holiday country</strong> to Slovakia or Czechia. After syncing
+        <p>In Local Dictation, set <strong>Connections → Bridge → Holiday country</strong> to Slovakia or Czechia. After syncing
           a compatible Note with Bridge, days off for public holidays appear in bold
           in the monthly calendars and the weekly strip on Home, including offline.
           Today's date still has a black background on Note.</p>
@@ -542,12 +571,16 @@
           or <strong>Manual only</strong>. Before sleep allows up to two extra minutes
           for queued recordings after the idle timeout. On supported firmware, three
           quick upper-button taps from <strong>Home</strong> request a manual sync.
-          Stage 3 also requests a refresh of Calendar and Saved items. If the triple
-          tap does not respond on the Stage 3 trial build, use one of the automatic
-          recording sync timings above.</p>
+          On Stage 3 RC13 with the matching Bridge, the same gesture refreshes Calendar
+          and Saved items over the active USB, Bluetooth or Wi-Fi connection, even when
+          there are no recordings to upload. If the source is unavailable, you can still
+          read the last saved view.</p>
         <p>In <strong>Sleep timeout</strong>, set 1 to 99 idle minutes for Home and
           Web Companion. <strong>Default</strong> restores 1 minute on Home, up to
           3 minutes with queued work, and 5 minutes in Web Companion.</p>
+        <p>On compatible firmware, opening, editing or scrolling connected Note settings
+          renews the Web Companion idle timeout. The Note can sleep after the page
+          has been idle for that time.</p>
         <p>Use the paired USB connection or open the Note’s Bluetooth settings window
           for desktop settings. To pair a new Bridge, start pairing on the Note,
           choose USB or Bluetooth on the page, and confirm on the Note. For Bluetooth,
@@ -575,6 +608,11 @@
           (<strong>Doručené</strong>) with the time of the most recent
           confirmed delivery. An explicit calendar dictation can include
           an appointment time and a reminder.</p>
+        <p>On updated RC12 firmware, an overnight “tomorrow” that needs a date
+          choice shows both dates on the Note. Press the upper or lower button
+          for the displayed date. The Note saves that choice with the original
+          recording before delivery. If the question times out, the recording
+          stays pending and can be synchronized again.</p>
         <p>On RC11, tap the upper button three times to check the open-task
           count and Codex allowance. Every valid Bridge response shows
           <strong>Obnovené</strong> with the check time, even if both
@@ -610,18 +648,27 @@
         </ul>
         <p>If the USB cable is removed during a transfer, the Note checks the remaining
           queue again and can continue on a paired connection.</p>
-        <p><strong>Start with Local Dictation</strong> starts the network Bridge on the next app launch.
+        <p><strong>Auto-start Wi-Fi Bridge</strong> starts the Bridge when you next open Local Dictation.
+          Turn on <strong>Enable Kubo Note</strong> first. To run the Wi-Fi Bridge immediately, select
+          <strong>Start</strong> under <strong>Bridge</strong>.
           A Bridge started from Local Dictation keeps running when Settings closes. Choose
           <strong>Exit</strong> in the Windows tray to stop it along with the app.</p>
 
         <h3>Name, model and activity</h3>
+        <p>Under <strong>Connections → Bridge</strong>, set a distinct <strong>Bridge name</strong>
+          for each computer, such as Workshop or Home.
+          The pairing dialog uses the saved name for USB and Bluetooth. For Bluetooth,
+          confirm that the displayed codes match.</p>
         <p><strong>Note display name</strong> sets the label shown on the device after synchronization
           with compatible firmware. <strong>Note transcription model</strong> lets you keep the paired
           profile's model, follow the main Local Dictation model, or select another installed model
           that supports Slovak. Model changes apply to the next Note transcription.</p>
-        <p>To change password protection, connect a paired Note by USB and open <strong>Note password</strong> in Note settings. Protection defaults to on for Web Companion and Bluetooth settings.</p>
-        <p>Turn on <strong>Enable Note sync</strong> to use <strong>Open Note settings</strong>
-          in the same row. The transcription model is directly below. The <strong>Bridge</strong>
+        <p>To change password protection, connect a paired Note by USB and open <strong>Note password</strong> in Note settings. Protection defaults to on for Web Companion and Bluetooth settings.
+          After you submit the password, the form closes while signing in. If the
+          password is rejected, the form opens again with an error.</p>
+        <p>Turn on <strong>Enable Kubo Note</strong> to use <strong>Open Note settings</strong>.
+          Use the adjacent <strong>Open Bridge settings</strong> button to expand <strong>Advanced</strong> and go to the Bridge settings.
+          The <strong>Bridge</strong>
           heading shows the network status or HTTPS address on the right. <strong>Standalone</strong>
           means the Bridge started separately and its controls are unavailable here. Hover over the
           status to see the last authenticated HTTPS contact when available.</p>
@@ -638,7 +685,7 @@
         <details open>
           <summary>No models appear, or the service is offline</summary>
           <ol>
-            <li>The app starts its service automatically. If it remains offline, open <strong>Connections → Local transcription service</strong> and select <strong>Start local API</strong> to retry.</li>
+            <li>The app starts its service automatically. If it remains offline, open <strong>Connections → Local speech service → Advanced</strong> and select <strong>Start local API</strong> to retry.</li>
             <li>Wait for preparation, then select <strong>Reconnect</strong>. Confirm the address points to the session service.</li>
             <li>Check that the required model is installed on the <strong>Models</strong> section.</li>
           </ol>
@@ -646,7 +693,7 @@
         <details>
           <summary>The shortcut does nothing</summary>
           <ol>
-            <li>Check the connection status first. If the local transcription service is offline, open <strong>Connections → Local transcription service</strong> and select <strong>Start local API</strong>. Wait for the service to prepare and reconnect. Starting dictation while offline opens the main window without a recording banner.</li>
+            <li>Check the connection status first. If the local speech service is offline, open <strong>Connections → Local speech service → Advanced</strong> and select <strong>Start local API</strong>. Wait for the service to prepare and reconnect. Starting dictation while offline opens the main window without a recording banner.</li>
             <li>Check <strong>Enable keyboard shortcut</strong> and read the saving and shortcut status.</li>
             <li>If TypeWhisper is running, the shared default <kbd>Ctrl</kbd> + <kbd>Shift</kbd> is disabled here. Quit TypeWhisper and use <strong>Recheck shortcut</strong>, or choose a different shortcut.</li>
             <li>A test launch with <code>--no-hotkey</code> disables shortcuts. Relaunch normally. Also check whether another app uses the same key combination.</li>
@@ -710,21 +757,21 @@
         </details>
         <details>
           <summary>A recording is missing from History or will not play</summary>
-          <p>History keeps transcripts until you delete them. Recordings expire after the period chosen in General → History, including recordings where no words were recognized. A missing recording is shown as Text only; earlier versions could also remove items under the old count limit. Check your playback device if a saved item will not play. A pending Review can outlive its history audio; it is not an unlimited recording archive. If audio saving fails, the transcript remains as a Text only item in History.</p>
+          <p>History keeps dictation transcripts until you delete them. Audio from dictation and imports expires after the period chosen in General → History, including recordings where no words were recognized. Saved Read aloud audio and its source text stay until you delete the reading. A missing recording is shown as Text only; earlier versions could also remove items under the old count limit. Check your playback device if a saved item will not play. A pending Review can outlive its history audio; it is not an unlimited recording archive. If audio saving fails, check whether the transcript was saved in Review. If the text is still in memory, copy it before exiting.</p>
         </details>
       </section>
 
       <section id="privacy" aria-labelledby="privacy-title">
         <h2 id="privacy-title">Local files and privacy</h2>
-        <p>Recording and speech transcription run locally. The client sends audio to its loopback session service, not to a cloud transcription provider. Installing a model can contact Hugging Face to download its files. This Help page has no network dependencies or tracking.</p>
+        <p>Transcription and speech synthesis run on this PC. Local Dictation sends microphone or imported audio to its local speech service for transcription. Read aloud sends the text you select or choose to read from the clipboard to the same on-device service to generate audio. The app keeps a protected Read aloud history entry only when you choose Save to History. Installing a model can contact Hugging Face to download its files.</p>
         <div class="table-scroll" role="region" aria-label="Current installation paths" tabindex="0">
           <table>
             <caption>Current Windows installation</caption>
             <thead><tr><th scope="col">What</th><th scope="col">Typical location</th></tr></thead>
             <tbody>
-              <tr><td>Application</td><td><code>C:\Git\Local-Dictation\app\LocalDictation.exe</code></td></tr>
-              <tr><td>Settings, protected history, and unfinished text</td><td><code>C:\AI\LocalDictation\data</code></td></tr>
-              <tr><td>Diagnostic logs</td><td><code>C:\AI\LocalDictation\logs</code></td></tr>
+              <tr><td>Application</td><td><code>D:\Git\Local-Dictation\app\LocalDictation.exe</code></td></tr>
+              <tr><td>Settings, protected history, and unfinished text</td><td><code>D:\AI\LocalDictation\data</code></td></tr>
+              <tr><td>Diagnostic logs</td><td><code>D:\AI\LocalDictation\logs</code></td></tr>
               <tr><td>Existing original model storage</td><td><code>C:\AI\PalaNote-ASR\models</code></td></tr>
             </tbody>
           </table>

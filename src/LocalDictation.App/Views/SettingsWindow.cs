@@ -18,7 +18,13 @@ public sealed partial class SettingsWindow : Window
     readonly MainWindowShell shell;
     readonly ListBox navigation=new(){VerticalAlignment=VerticalAlignment.Stretch};
     HistoryPanel? historyPanel;
-    public void SelectHistory()=>navigation.SelectedIndex=(int)MainSection.History;
+    ReadAloudHistoryPanel? readAloudHistory;
+    TabControl? historyTabs;
+    public void SelectHistory()
+    {
+        if(historyTabs!=null)historyTabs.SelectedIndex=0;
+        navigation.SelectedIndex=(int)MainSection.History;
+    }
     readonly TextBlock connection=Ui.Text(""), shortcut=Ui.Text(""), message=Ui.Text(""), importStatus=Ui.Text(""), modelStatus=Ui.Text(""), verificationStatus=Ui.Text(""), saveStatus=Ui.Text("");
     readonly TextBox endpoint=new(), repository=new();
     readonly Button shortcutValue;
@@ -60,14 +66,16 @@ public sealed partial class SettingsWindow : Window
     internal SettingsWindow(AppController controller,bool enumerateMicrophones)
     {
         this.controller=controller;
-        shortcutValue=Ui.Button("",ToggleShortcutCapture);
+        shortcutValue=Ui.Button("",()=>ToggleShortcutCapture());
         focusShortcutRecorder=()=>shortcutValue.Focus()&&shortcutValue.IsKeyboardFocusWithin;
+        readShortcutEdit=Ui.Button("",()=>ToggleShortcutCapture(true));
+        focusReadShortcutRecorder=()=>readShortcutEdit.Focus()&&readShortcutEdit.IsKeyboardFocusWithin;
         this.enumerateMicrophones=enumerateMicrophones;
         PreviewKeyDown+=OnSettingsKey;
         Title="Local Dictation";Width=1040;Height=820;MinWidth=640;MinHeight=620;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         record=Ui.Button("Record",RecordInBanner,true);
-        var pages=new[]{GeneralPage(),ModelsPage(),DictationPage(),HistoryPage(),ConnectionsPage()};
+        var pages=new[]{GeneralPage(),ModelsPage(),DictationPage(),ReadAloudPage(),HistoryPage(),ConnectionsPage()};
         shell=new MainWindowShell(navigation,pages,record,Ui.Button("Help",OpenHelp),
             connection,saveStatus,message,MainSectionSelected);
         Content=shell;
@@ -75,7 +83,13 @@ public sealed partial class SettingsWindow : Window
         ConfigureShortcutCapture();
         controller.Changed+=Refresh;
         Closing+=(_,_)=>CommitTextEdits();
-        Closed+=(_,_)=>{closed=true;controller.Changed-=Refresh;shell.Dispose();poll.Stop();saveDelay.Stop();palaBridgePoll.Stop();palaActivityPoll.Stop();historyPanel?.Dispose();};
+        Closed+=(_,_)=>{closed=true;controller.Changed-=Refresh;shell.Dispose();poll.Stop();saveDelay.Stop();palaBridgePoll.Stop();palaActivityPoll.Stop();historyPanel?.Dispose();
+            if(readAloudHistory!=null)
+            {
+                controller.SpeechHistoryChanged-=readAloudHistory.Refresh;
+                readAloudHistory.Dispose();
+            }
+        };
         poll.Tick+=(_,_)=>_ = PollDownload();
         foreach(var box in new[]{microphone,primary,verifier,language,theme,afterRecording,historyRetention})box.SelectionChanged+=(_,_)=>SelectionChanged(box);
         foreach(var check in new[]{live,verify,insert,shortcutEnabled})
@@ -129,14 +143,11 @@ public sealed partial class SettingsWindow : Window
         var modelRow=new Grid();modelRow.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});modelRow.ColumnDefinitions.Add(new(){Width=new GridLength(160)});
         var dictationChoice=new StackPanel{Margin=new(0,0,16,0)};Ui.Label(dictationChoice,"Dictation model",primary);modelRow.Children.Add(dictationChoice);
         var languageChoice=new StackPanel();Ui.Label(languageChoice,"Language",language);Grid.SetColumn(languageChoice,1);modelRow.Children.Add(languageChoice);recording.Children.Add(modelRow);
-        var preferredHelp=SettingsHelp.Create("Preferred Auto languages","Choose the languages you use. In Auto, recognition chooses among your preferred languages supported by the active model. Changes apply to the next recording. Live preview may arrive several seconds after speech, depending on the model and hardware; Finish completes the final transcript.");
-        var preferredCaption=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
-        var preferredTitle=Ui.Text("Preferred Auto languages",13,true);preferredTitle.FontSize=13;preferredTitle.Margin=new(0);preferredTitle.VerticalAlignment=VerticalAlignment.Center;preferredCaption.Children.Add(preferredTitle);
-        var preferredQualifier=Ui.Text("(supported by installed models)",11);preferredQualifier.FontSize=11;preferredQualifier.Margin=new(8,0,0,0);preferredQualifier.VerticalAlignment=VerticalAlignment.Center;preferredQualifier.SetResourceReference(TextBlock.ForegroundProperty,"Muted");preferredCaption.Children.Add(preferredQualifier);
-        var preferredHeading=Ui.SettingRow(preferredCaption,preferredHelp);preferredHeading.Margin=new(0,4,0,0);
-        recording.Children.Add(preferredHeading);recording.Children.Add(preferredLanguages);
+        const string preferredDescription="Choose the languages you use. In Auto, recognition chooses among your preferred languages supported by the active model. Changes apply to the next recording. Live preview may arrive several seconds after speech, depending on the model and hardware; Finish completes the final transcript.";
+        recording.Children.Add(PreferredLanguagesPanel.Heading(preferredDescription));
+        recording.Children.Add(preferredLanguages);
         System.Windows.Automation.AutomationProperties.SetName(preferredLanguages,"Preferred Auto languages");
-        System.Windows.Automation.AutomationProperties.SetHelpText(preferredLanguages,System.Windows.Automation.AutomationProperties.GetHelpText(preferredHelp));
+        System.Windows.Automation.AutomationProperties.SetHelpText(preferredLanguages,preferredDescription);
         modelStatus.FontSize=12;modelStatus.Margin=new(0,0,0,10);modelStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");recording.Children.Add(modelStatus);
         Ui.Label(recording,"After recording",afterRecording,"Insert directly places completed text at the validated original cursor. Preview first opens Review and leaves the destination unchanged until you use Insert. Verification can be combined with either choice.");
         recording.Children.Add(Ui.SwitchRow("Live transcription",live,"Recognize speech while you record. Live recognition can stay on in Preview first."));
@@ -158,17 +169,26 @@ public sealed partial class SettingsWindow : Window
     {
         var page=new StackPanel{Margin=new(0,8,8,0)};
         var installed=new StackPanel();installed.Children.Add(Ui.Text("Installed models",18,true));
-        installedModels.Columns.Add(new DataGridTextColumn{Header="Model",Binding=new Binding(nameof(InstalledModelRow.Name)),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=140});
-        installedModels.Columns.Add(new DataGridTextColumn{Header="Test",Binding=new Binding(nameof(InstalledModelRow.Test)),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=110});
-        var liveStyle=new Style(typeof(TextBlock),DataGridTextColumn.DefaultElementStyle);
-        liveStyle.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));
-        liveStyle.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center));
-        installedModels.Columns.Add(new DataGridTextColumn{Header="Live",Binding=new Binding(nameof(InstalledModelRow.Live)),Width=new DataGridLength(120),MinWidth=100,ElementStyle=liveStyle});
+
+        var cellStyle = new Style(typeof(DataGridCell), System.Windows.Application.Current.TryFindResource(typeof(DataGridCell)) as Style);
+        cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6, 4, 6, 4)));
+        installedModels.CellStyle = cellStyle;
+        var wrapped=new Style(typeof(TextBlock),DataGridTextColumn.DefaultElementStyle);
+        wrapped.Setters.Add(new Setter(TextBlock.TextWrappingProperty,TextWrapping.Wrap));
+        wrapped.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center));
+        installedModels.Columns.Add(new DataGridTextColumn{Header="Model",Binding=new Binding(nameof(InstalledModelRow.Name)),Width=new DataGridLength(1.5,DataGridLengthUnitType.Star),MinWidth=100,ElementStyle=wrapped});
+        var capabilityStyle = new Style(typeof(TextBlock), wrapped);
+        capabilityStyle.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(InstalledModelRow.CapabilityDescription))));
+        capabilityStyle.Setters.Add(new Setter(System.Windows.Automation.AutomationProperties.NameProperty,
+            new Binding(nameof(InstalledModelRow.CapabilityDescription))));
+        installedModels.Columns.Add(new DataGridTextColumn{Header="Capability",Binding=new Binding(nameof(InstalledModelRow.Capabilities)),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=107,ElementStyle=capabilityStyle});
+        installedModels.Columns.Add(new DataGridTextColumn{Header="Test",Binding=new Binding(nameof(InstalledModelRow.Test)),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=65,ElementStyle=wrapped});
+        installedModels.Columns.Add(new DataGridTextColumn{Header="Live",Binding=new Binding(nameof(InstalledModelRow.Live)),Width=new DataGridLength(80),MinWidth=80,ElementStyle=wrapped});
         System.Windows.Automation.AutomationProperties.SetName(installedModels,"Installed models");
         installedModels.SelectionChanged+=(_,_)=>UpdateModelActions();
         installed.Children.Add(installedModels);installed.Children.Add(installedEmpty);
-        testModel=Ui.Button("Test selected model with audio…",()=>_ = TestModel());
-        removeModel=Ui.Button("Remove selected model",()=>_ = RemoveModel());
+        testModel=Ui.Button("Test selected model with audio…",()=>_ = TestInstalledModel());
+        removeModel=Ui.Button("Remove selected model",()=>_ = RemoveInstalledModel());
         var installedActions=new WrapPanel();installedActions.Children.Add(testModel);installedActions.Children.Add(removeModel);installed.Children.Add(installedActions);
         removalReason.SetResourceReference(TextBlock.ForegroundProperty,"Muted");installed.Children.Add(removalReason);
         System.Windows.Automation.AutomationProperties.SetLiveSetting(modelActionStatus,System.Windows.Automation.AutomationLiveSetting.Polite);
@@ -189,23 +209,70 @@ public sealed partial class SettingsWindow : Window
         var cancel=Ui.Button("Cancel download",()=>_ = CancelDownload());cancel.IsEnabled=false;cancelDownload=cancel;
         var addActions=new WrapPanel();addActions.Children.Add(checkModel);addActions.Children.Add(start);addActions.Children.Add(cancel);
         add.Children.Add(addActions);add.Children.Add(progress);add.Children.Add(importStatus);page.Children.Add(Ui.Card(add));
+        page.Children.Add(SpeechModelsSection());
         return new ScrollViewer{Content=page,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,MaxWidth=880,HorizontalAlignment=HorizontalAlignment.Stretch};
     }
 
-    sealed record InstalledModelRow(ModelInfo Model)
+    sealed record InstalledModelRow(ModelInfo? Model, SpeechModelInfo? Speech)
     {
-        public string Id=>Model.Id;
-        public string Name=>string.IsNullOrWhiteSpace(Model.Name)?Model.Id:Model.Name;
-        public string Test=>Model.RuntimeTested?"Tested":"Not tested";
-        public string Live=>Model.LiveReady?"Ready":Model.LiveSupported?"Available":"After recording";
+        public InstalledModelRow(ModelInfo model) : this(model, null) { }
+        public string Id => Model?.Id ?? Speech!.Id;
+        public string Name => Model is { Name.Length: > 0 } model ? model.Name : Speech?.Name ?? Id;
+        public string Capabilities => Model is null ? "Synthesis" : Speech is null ? "Transcription" : "Both";
+        public string CapabilityDescription => Capabilities == "Both" ? "Transcription and synthesis" : Capabilities;
+        public bool SpeechTested { get; init; }
+        public string Test => (Model?.RuntimeTested ?? SpeechTested) ? "Tested" : "Not tested";
+        public string Live => Model is null ? "—" : Model.LiveReady ? "Ready" : Model.LiveSupported ? "Available" : "After recording";
     }
 
-    ModelInfo? SelectedInstalledModel()=>(installedModels.SelectedItem as InstalledModelRow)?.Model;
+    InstalledModelRow? SelectedInstalledRow => installedModels.SelectedItem as InstalledModelRow;
+    ModelInfo? SelectedInstalledModel() => SelectedInstalledRow?.Model;
+
+    void RefreshInstalledModels()
+    {
+        var selected = SelectedInstalledRow?.Id;
+        var rows = controller.Models.Where(model => model.Installed)
+            .ToDictionary(model => model.Id, model => new InstalledModelRow(model), StringComparer.OrdinalIgnoreCase);
+        if (speechCatalogEndpoint == controller.Settings.Endpoint)
+        {
+            foreach (var speech in speechCatalog.Where(model => model.Installed))
+            {
+                var tested = controller.IsSpeechModelTested(speechCatalogEndpoint, speech.Id);
+                rows[speech.Id] = rows.TryGetValue(speech.Id, out var row)
+                    ? row with { Speech = speech, SpeechTested = tested }
+                    : new(null, speech) { SpeechTested = tested };
+            }
+        }
+        var installed = rows.Values.ToArray();
+        installedModels.ItemsSource = installed;
+        installedModels.SelectedItem = installed.FirstOrDefault(row => row.Id == selected)
+            ?? installed.FirstOrDefault(row => row.Id == controller.Settings.PrimaryModel) ?? installed.FirstOrDefault();
+        installedEmpty.Text = controller.Connected ? "No models installed." : "Reconnect to view installed models.";
+        installedEmpty.Visibility = installed.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateModelActions();
+    }
+
+    Task TestInstalledModel() => SelectedInstalledRow is { Model: null, Speech: { } speech }
+        ? TestSpeechModel(speech) : TestModel();
+
+    Task RemoveInstalledModel() => SelectedInstalledRow is { Model: null, Speech: { } speech }
+        ? ChangeSpeechModel(false, speech) : RemoveModel();
 
     void UpdateModelActions()
     {
         var model=SelectedInstalledModel();
         progress.Visibility=job==null?Visibility.Collapsed:Visibility.Visible;
+        if (SelectedInstalledRow is { Model: null, Speech: { } speech })
+        {
+            SetSpeechAction(testModel, controller.IsReadingAloud ? "Stop reading" : "Test voice");
+            testModel.IsEnabled = !changingSpeechModel && (controller.IsReadingAloud || !controller.IsBusy);
+            removeModel.IsEnabled = CanChangeSpeechModel(speech, false);
+            removalReason.Text = !speech.CanRemove ? "This voice is shared with the local speech service." :
+                speech.Id == controller.Settings.Speech.Model ? "Choose another Read aloud model before removing this one." : "";
+            removalReason.Visibility = removalReason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            return;
+        }
+        SetSpeechAction(testModel, "Test selected model with audio…");
         testModel.IsEnabled=model!=null&&controller.Connected&&!controller.IsBusy&&!modelActionBusy;
         removeModel.IsEnabled=model?.CanRemove==true&&controller.Connected&&!controller.IsBusy&&!modelActionBusy&&job==null;
         removalReason.Text=model==null?"Select an installed model.":
@@ -216,7 +283,31 @@ public sealed partial class SettingsWindow : Window
         removalReason.Visibility=removalReason.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
     }
 
-    UIElement HistoryPage()=>historyPanel=new HistoryPanel(controller){Margin=new(0,8,8,0)};
+    UIElement HistoryPage()
+    {
+        historyPanel=new HistoryPanel(controller){Margin=new(0,0,8,0)};
+        readAloudHistory=new ReadAloudHistoryPanel(controller, LoadHistorySpeechModels){Margin=new(0,0,8,0)};
+        controller.SpeechHistoryChanged+=readAloudHistory.Refresh;
+        historyTabs=new TabControl();
+        historyTabs.SetResourceReference(StyleProperty,"HistoryCategoryTabs");
+        System.Windows.Automation.AutomationProperties.SetName(historyTabs,"History category");
+        historyTabs.Items.Add(new TabItem{Header="Dictation",Content=historyPanel});
+        historyTabs.Items.Add(new TabItem{Header="Read aloud",Content=readAloudHistory});
+        foreach(TabItem tab in historyTabs.Items)tab.SetResourceReference(StyleProperty,"HistoryCategoryTab");
+        historyTabs.SelectedIndex=0;
+        historyTabs.SelectionChanged+=(_,e)=>
+        {
+            if(e.Source==historyTabs)UpdateActiveHistory(navigation.SelectedIndex);
+        };
+        return historyTabs;
+    }
+
+    void UpdateActiveHistory(int section)
+    {
+        var active=section==(int)MainSection.History;
+        historyPanel?.SetActive(active&&historyTabs?.SelectedIndex==0);
+        readAloudHistory?.SetActive(active&&historyTabs?.SelectedIndex==1);
+    }
 
     static FrameworkElement Section(FrameworkElement content)
     {return Ui.SettingsCard(content);}
@@ -287,14 +378,9 @@ public sealed partial class SettingsWindow : Window
             RefreshPalaBridgeSettings();
             UpdateModelChoices(false);
             UpdateOutputDependencies();UpdateShortcutOptions();RefreshHistoryOptions(initial);RefreshPrivate();RefreshAdvancedStatus();
+            RefreshSpeechControls();
             UpdateSaveStatus();
-            var selectedInstalled=SelectedInstalledModel()?.Id;
-            var installed=controller.Models.Where(m=>m.Installed).Select(m=>new InstalledModelRow(m)).ToList();
-            installedModels.ItemsSource=installed;
-            installedModels.SelectedItem=installed.FirstOrDefault(m=>m.Id==selectedInstalled)??installed.FirstOrDefault(m=>m.Id==controller.Settings.PrimaryModel)??installed.FirstOrDefault();
-            installedEmpty.Text=controller.Connected?"No models installed.":"Reconnect to view installed models.";
-            installedEmpty.Visibility=installed.Count==0?Visibility.Visible:Visibility.Collapsed;
-            UpdateModelActions();
+            RefreshInstalledModels();
             var selectedCatalog=catalogModels.SelectedValue as string;
             var available=controller.Models.Where(m=>!m.Installed&&m.CanInstall).ToList();
             catalogModels.ItemsSource=available;

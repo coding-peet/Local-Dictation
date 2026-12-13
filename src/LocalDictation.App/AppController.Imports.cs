@@ -121,9 +121,14 @@ public sealed partial class AppController
     Task SaveImportedAudio(PreparedAudioImport audio,ReviewDocument document)
     {
         try{historyStore.Add(document,audio.Pcm);History=historyStore.Load();}
-        catch(Exception){SaveReview(document);ConnectionMessage="Imported text is in Review; its recording could not be saved.";throw;}
+        catch(Exception error)
+        {
+            Diagnostics.Error("import history",error);
+            SaveReviewAfterAudioFailure(document,"The imported audio copy could not be saved.");
+            throw new AudioImportException(ConnectionMessage);
+        }
         SaveReview(document);Changed?.Invoke();
-        if(pending.UnsavedIds.Contains(document.Id))throw new IOException("Protected saving failed; text remains in memory.");
+        if(IsReviewUnsaved(document.Id))throw new AudioImportException(UnsavedReviewMessage(document.Id));
         return Task.CompletedTask;
     }
 }

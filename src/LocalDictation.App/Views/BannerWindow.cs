@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using LocalDictation.App.Services;
 using LocalDictation.Core;
@@ -24,23 +23,22 @@ public sealed class BannerWindow : Window
     const double WavePeak = 15, QuietWaveHeight = 16, LoudWaveHeight = 32, StaticWaveHeight = 20;
     readonly Rectangle[] bars = new Rectangle[WaveHeights.Length];
     bool waveRecording;
-    bool positioning,dragging,showingPreview;
-    PixelBounds? manualPosition;
-    PixelBounds dragBounds;
-    BannerMonitor.Point dragStart;
+    bool showingPreview;
+    readonly BannerDrag drag;
 
     public BannerWindow(AppController controller)
     {
         this.controller=controller;Title="Local Dictation recording";
+        drag=new BannerDrag(this,()=>controller.BannerAnchorWindow);
         Width=392;Height=88;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
         var exposeTestBanner=Environment.GetEnvironmentVariable("LOCAL_DICTATION_TEST_BANNER_WINDOW")=="1";
         ShowInTaskbar=exposeTestBanner;ShowActivated=false;Topmost=true;
         AllowsTransparency=true;Background=Brushes.Transparent;
         SetResourceReference(FrameworkElement.StyleProperty,"CloudBannerWindow");
         // Blur only the decorative surface; the content and interaction targets stay sharp.
-        cloud=new Border{Margin=new(12),Height=64,IsHitTestVisible=false};
+        cloud=Ui.BannerCloud();
+        cloud.Height=64;
         Ui.BindCapsule(cloud);
-        cloud.SetResourceReference(Border.BackgroundProperty,"SurfaceContainerHigh");
         outer=new Border{Margin=new(12),Height=64,Padding=new(16,8,8,8),Background=Brushes.Transparent};
         var main=new Grid{Height=48};
         foreach(var width in new[]{new GridLength(40),new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto})main.ColumnDefinitions.Add(new(){Width=width});
@@ -68,11 +66,13 @@ public sealed class BannerWindow : Window
         headline.Children.Add(state);Grid.SetColumn(model,1);headline.Children.Add(model);
         System.Windows.Automation.AutomationProperties.SetName(timer,"Elapsed time and input language");
         copy.Children.Add(headline);copy.Children.Add(timer);
-        language=Ui.Button("Change input language",()=>controller.ShowInputLanguage());
+        language=Ui.Button("Change input language",CenterAction);
         language.Content=copy;language.Focusable=false;language.Height=48;language.MinWidth=0;language.Padding=new(0);language.Margin=new(0);
         language.HorizontalAlignment=HorizontalAlignment.Stretch;language.HorizontalContentAlignment=HorizontalAlignment.Stretch;language.ToolTip="Change language and reprocess this recording";
         Grid.SetColumn(language,1);main.Children.Add(language);
-        MakeDraggable(wave);MakeDraggable(state);MakeDraggable(model);
+        drag.Attach(wave,"Drag to move the recording banner");
+        drag.Attach(state,"Drag to move the recording banner",CenterAction);
+        drag.Attach(model,"Drag to move the recording banner",CenterAction);
         action=Ui.IconButton(PackIconKind.Stop,"Finish recording",MainAction);action.Focusable=false;
         Grid.SetColumn(action,2);main.Children.Add(action);
         cancel=Ui.IconButton(PackIconKind.Close,"Cancel dictation or hide result",controller.Cancel);cancel.Focusable=false;
@@ -95,11 +95,18 @@ public sealed class BannerWindow : Window
             HwndSource.FromHwnd(helper.Handle).AddHook((nint hwnd,int msg,nint wp,nint lp,ref bool handled)=>
             {if(msg==0x21){handled=true;return 3;}if(msg==0x2E0)Dispatcher.InvokeAsync(Position);return 0;});
         };
-        Loaded+=(_,_)=>Position();controller.Changed+=Refresh;ThemeManager.Changed+=Appearance;
-        Closed+=(_,_)=>{controller.Changed-=Refresh;ThemeManager.Changed-=Appearance;};
-        Appearance();
+        Loaded+=(_,_)=>Position();controller.Changed+=Refresh;
+        Closed+=(_,_)=>controller.Changed-=Refresh;
     }
-    void Appearance()=>cloud.Effect=new BlurEffect{Radius=10,KernelType=KernelType.Gaussian,RenderingBias=RenderingBias.Quality};
+    void CenterAction()
+    {
+        if (!controller.IsBusy && controller.BannerReview is {} review)
+        {
+            if (!controller.IsApplyingReview) controller.OpenReview(review);
+        }
+        else if (controller.CanChangeInputLanguage) controller.ShowInputLanguage();
+    }
+
     void MainAction()
     {
         if(controller.IsRecording){controller.Stop();return;}
@@ -107,44 +114,7 @@ public sealed class BannerWindow : Window
         if(controller.BannerReview is {CanInsert:true})_=controller.ApplyBannerReviewAtSelectedCursor();
         else if(controller.BannerReview is {} review)controller.OpenReview(review);
     }
-    void MakeDraggable(FrameworkElement grip)
-    {
-        grip.Cursor=Cursors.SizeAll;grip.ToolTip="Drag to move the recording banner";
-        if(grip is Panel panel)panel.Background=Brushes.Transparent;
-        grip.MouseLeftButtonDown+=(_,e)=>
-        {
-            var bounds=BannerMonitor.Bounds(new WindowInteropHelper(this).Handle);
-            if(bounds==null||!BannerMonitor.GetCursorPos(out dragStart))return;
-            dragBounds=bounds.Value;dragging=true;
-            if(!grip.CaptureMouse()){dragging=false;return;}
-            e.Handled=true;
-        };
-        grip.MouseMove+=(_,e)=>
-        {
-            if(!dragging||e.LeftButton!=MouseButtonState.Pressed||!BannerMonitor.GetCursorPos(out var pointer))return;
-            var dx=pointer.X-dragStart.X;var dy=pointer.Y-dragStart.Y;
-            if(Math.Abs(dx)+Math.Abs(dy)<4)return;
-            var handle=new WindowInteropHelper(this).Handle;
-            BannerMonitor.Move(handle,dragBounds.Left+dx,dragBounds.Top+dy);
-            manualPosition=BannerMonitor.Bounds(handle);
-            e.Handled=true;
-        };
-        grip.MouseLeftButtonUp+=(_,e)=>
-        {
-            if(!dragging)return;dragging=false;grip.ReleaseMouseCapture();Position();e.Handled=true;
-        };
-        grip.LostMouseCapture+=(_,_)=>{if(dragging){dragging=false;Position();}};
-    }
-    void Position()
-    {
-        if(positioning||dragging)return;positioning=true;
-        try
-        {
-            var result=BannerMonitor.Position(new WindowInteropHelper(this).Handle,controller.BannerAnchorWindow,Width,Height,manualPosition);
-            if(manualPosition!=null&&result!=null)manualPosition=result;
-        }
-        finally{positioning=false;}
-    }
+    void Position()=>drag.Position();
 
     public void Refresh()
     {
@@ -167,12 +137,15 @@ public sealed class BannerWindow : Window
             else Ui.BindCapsule(cloud);
         }
         preview.Text=previewText;previewScroll.Visibility=showPreview?Visibility.Visible:Visibility.Collapsed;
-        state.Text=controller.IsRecording?"Recording":controller.IsVerifying?"Verifying…":controller.IsBusy?"Finishing…":review is {CanInsert:true}?"Text ready":review!=null?"Review needed":controller.StateLabel=="Unavailable"?"Interrupted":controller.StateLabel;
+        state.Text=controller.IsRecording?"Recording":controller.IsVerifying?"Verifying…":controller.IsBusy?"Finishing…":review is {CanInsert:true}?(controller.BannerPasteUnconfirmed?"Paste sent":"Text ready"):review!=null?"Review needed":controller.StateLabel=="Unavailable"?"Interrupted":controller.StateLabel;
         model.Text=(controller.IsPrivateSession?"Private · ":"")+controller.BannerModelLabel;model.ToolTip=controller.BannerModelDetails;
         System.Windows.Automation.AutomationProperties.SetHelpText(model,controller.BannerModelDetails);
-        timer.Text=showPreview?controller.ElapsedLabel:controller.IsRecording||controller.IsBusy?controller.ElapsedLabel:review is {CanInsert:true}?"Insert when ready":review!=null?"Open Review":"";
+        var opensReview = !controller.IsBusy && review != null;
+        timer.Text=showPreview||controller.IsRecording||controller.IsBusy?controller.ElapsedLabel:opensReview?(controller.BannerPasteUnconfirmed?"Check destination":"Open Review"):"";
         if(controller.CanChangeInputLanguage)timer.Text+=" · "+controller.InputLanguageLabel;
-        language.IsEnabled=controller.CanChangeInputLanguage;
+        language.IsEnabled=opensReview?!controller.IsApplyingReview:controller.CanChangeInputLanguage;
+        language.ToolTip=opensReview?"Open Review":"Change language and reprocess this recording";
+        System.Windows.Automation.AutomationProperties.SetName(language,opensReview?"Open Review":"Change input language");
         var insert=!controller.IsBusy&&review is {CanInsert:true}&&!controller.IsApplyingReview;
         var pending=!controller.IsBusy&&review!=null&&!controller.IsApplyingReview;
         if(pending)

@@ -80,7 +80,7 @@ public sealed partial class AppController
             });
             cancelled.Token.ThrowIfCancellationRequested();
             if(!HistoryCopyCanDispatch(copy))return new(false,"The destination changed. Your saved transcript is unchanged.");
-            var result=await InsertReviewAtSelectedCursor(copy);
+            var result=await InsertReviewAtSelectedCursor(copy,allowUnconfirmedPaste:true);
             if(result.Success)historyInsertionRetry=null;
             return result;
         }

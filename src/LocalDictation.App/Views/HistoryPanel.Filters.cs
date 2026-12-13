@@ -14,7 +14,7 @@ namespace LocalDictation.App.Views;
 
 public sealed partial class HistoryPanel
 {
-    static DatePicker FilterDatePicker()=>new(){MinWidth=120,Language=XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag is {Length:>0} tag?tag:"en-US")};
+    internal static DatePicker FilterDatePicker()=>new(){MinWidth=120,Language=XmlLanguage.GetLanguage(CultureInfo.CurrentCulture.IetfLanguageTag is {Length:>0} tag?tag:"en-US")};
     readonly DatePicker fromDate=FilterDatePicker(),toDate=FilterDatePicker();
     readonly HashSet<DatePicker> invalidFilterDates=[];
     readonly ComboBox historyModel=new(){DisplayMemberPath="Value",SelectedValuePath="Key"};
@@ -106,7 +106,7 @@ public sealed partial class HistoryPanel
         }
         finally{updatingSearch=false;}
     }
-    static bool ReadFilterDate(DatePicker control,out DateOnly? value)
+    internal static bool ReadFilterDate(DatePicker control,out DateOnly? value)
     {
         // Enter can reach Apply before DatePicker commits its inner textbox.
         var text=control.Template?.FindName("PART_TextBox",control) is TextBox box?box.Text:control.Text;
@@ -148,20 +148,31 @@ public sealed partial class HistoryPanel
         RefreshAppliedFilters();Refresh();PrepareFilterDraft();
         if(active&&PresentationSource.FromVisual(filterButton)!=null)filterButton.Focus();
     }
+    internal static Button FilterChip(string label, Action remove)
+    {
+        var chip=Ui.Button(label,remove);
+        chip.SetResourceReference(StyleProperty,"Md3OutlinedButton");
+        chip.Margin=new(0,0,4,0);
+        chip.MaxWidth=240;
+        chip.ToolTip=label;
+        var content=new Grid();
+        content.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
+        content.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        content.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
+        var close=new PackIcon{Kind=PackIconKind.Close,Width=14,Height=14,Margin=new(6,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        Grid.SetColumn(close,1);
+        content.Children.Add(close);
+        chip.Content=content;
+        AutomationProperties.SetName(chip,"Remove filter: "+label);
+        return chip;
+    }
     void RefreshAppliedFilters()
     {
         var restrictions=query with{Text=""};
         var modelName=string.IsNullOrEmpty(query.Model)?null:controller.Models?.FirstOrDefault(model=>model.Id==query.Model)?.Name??query.Model;
         if(restrictions==renderedFilters&&modelName==renderedFilterModel)return;
         renderedFilters=restrictions;renderedFilterModel=modelName;activeFilterChips.Children.Clear();
-        void Add(string id,string label)
-        {
-            var chip=Ui.Button(label,()=>RemoveFilter(id));chip.SetResourceReference(StyleProperty,"Md3OutlinedButton");chip.Margin=new(0,0,4,0);chip.MaxWidth=240;chip.ToolTip=label;
-            var content=new Grid();content.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});content.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-            content.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center});
-            var close=new PackIcon{Kind=PackIconKind.Close,Width=14,Height=14,Margin=new(6,0,0,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(close,1);content.Children.Add(close);chip.Content=content;
-            AutomationProperties.SetName(chip,"Remove filter: "+label);activeFilterChips.Children.Add(chip);
-        }
+        void Add(string id,string label)=>activeFilterChips.Children.Add(FilterChip(label,()=>RemoveFilter(id)));
         if(query.From!=null||query.To!=null)Add("dates",query.From!=null&&query.To!=null?$"Dates: {query.From:d} – {query.To:d}":query.From!=null?$"From: {query.From:d}":$"To: {query.To:d}");
         if(modelName!=null)Add("model","Model: "+modelName);
         if(query.NeedsReview)Add("review","Needs review");if(query.TextOnly)Add("text","Text only");if(query.Inserted)Add("inserted","Inserted");

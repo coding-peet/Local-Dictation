@@ -30,6 +30,7 @@ public sealed class GlobalInput : IDisposable
     public event Action<DestinationInput>? UserEdited;
     public bool ShortcutEnabled { get; set; }
     public bool ReadAloudEnabled {get=>commands.ReadAloudEnabled;set=>commands.ReadAloudEnabled=value;}
+    public ShortcutSpec ReadAloudBinding { set => commands.ReadAloudBinding = value; }
     public ShortcutMode Mode {get=>commands.Mode;set=>commands.Mode=value;}
     public bool IsHoldingShortcut=>commands.IsHoldingShortcut;
     public bool CapturingShortcut {get=>commands.CapturingShortcut;set=>commands.CapturingShortcut=value;}

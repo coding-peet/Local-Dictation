@@ -22,6 +22,21 @@ public static class BannerMonitor
     [DllImport("user32.dll")] static extern bool ClientToScreen(nint window,ref Point point);
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint window,nint after,int x,int y,int width,int height,uint flags);
 
+    internal readonly record struct KeyboardTarget(nint Window, uint WindowThread, uint WindowProcess,
+        nint Focus, uint FocusThread, uint FocusProcess);
+
+    internal static KeyboardTarget? KeyboardFocus(nint window)
+    {
+        var thread = GetWindowThreadProcessId(window, out var process);
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        const uint menuOrMove = 0x02 | 0x04 | 0x08 | 0x10;
+        if (thread == 0 || !GetGUIThreadInfo(thread, ref info) || info.Focus == 0 ||
+            (info.Flags & menuOrMove) != 0 || !AutomationWindowScope.IsCurrent(info.Focus, window))
+            return null;
+        var focusThread = GetWindowThreadProcessId(info.Focus, out var focusProcess);
+        return focusThread == 0 ? null : new(window, thread, process, info.Focus, focusThread, focusProcess);
+    }
+
     public static PixelBounds? Bounds(nint window)=>GetWindowRect(window,out var bounds)
         ?new(bounds.Left,bounds.Top,bounds.Right-bounds.Left,bounds.Bottom-bounds.Top):null;
 

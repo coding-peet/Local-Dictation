@@ -41,6 +41,11 @@ public sealed partial class WindowsTextDelivery : ITextDelivery
     public string InsertedText => guard.OwnedText;
     public DeliveryDiagnostic? LastDiagnostic {get;private set;}
 
+    internal sealed class TextRangeUnavailableException() : InvalidOperationException(UserMessage)
+    {
+        internal const string UserMessage = "Windows did not expose a text cursor for the selected field. Use Copy text in Review.";
+    }
+
     WindowsTextDelivery(nint window,TargetGuard guard,AutomationElement original,TextPatternRange? beforeOriginalCaret)
         :this(window,guard,original,beforeOriginalCaret,AutomationWindowScope.Resolve(original,window,CancellationToken.None).NativeHost){}
     WindowsTextDelivery(nint window,TargetGuard guard,AutomationElement original,TextPatternRange? beforeOriginalCaret,nint nativeHost)
@@ -241,7 +246,7 @@ public sealed partial class WindowsTextDelivery : ITextDelivery
             throw new InvalidOperationException("The selected field is disabled or protected.");
         observeStage?.Invoke("text-pattern");
         if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var value))
-            throw new InvalidOperationException("This field does not expose a safe text range. Continue in Review.");
+            throw new TextRangeUnavailableException();
         var pattern = (TextPattern)value;
         observeStage?.Invoke("read-only");
         var readOnly = pattern.DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
@@ -687,7 +692,7 @@ public sealed partial class WindowsTextDelivery : ITextDelivery
                 clipboard.Dispatch(()=>
                 {
                     CheckLease(token,version);phase="queue input";
-                    QueueInput([Key(0x11,0,false),Key(0x56,0,false),Key(0x56,2,false),Key(0x11,2,false)],ref queued);
+                    QueuePaste(ref queued);
                 });
                 fullyDispatchedPaste=queued==4;pendingAllowed=fullyDispatchedPaste;dispatchedAt=Stopwatch.GetTimestamp();
                 // This assignment is unreachable after partial or rejected dispatch.
@@ -951,6 +956,57 @@ public sealed partial class WindowsTextDelivery : ITextDelivery
             ElementNotAvailableException or COMException or Win32Exception){return Stop(message);}
         Interlocked.Exchange(ref transportFailure,1);return Stop(message);
     }
+    // Explicit Insert only. The caller owns the click and its input epoch. This
+    // path neither restores focus nor claims an acknowledged destination range.
+    internal static void PasteWithoutTextRange(nint window, string text, Func<bool> current, CancellationToken token)
+    {
+        void CheckEpoch()
+        {
+            token.ThrowIfCancellationRequested();
+            if (GetForegroundWindow() != window || !current())
+                throw new OperationCanceledException("The selected window changed before paste.", token);
+        }
+
+        CheckEpoch();
+        if (text.Length == 0 || text.Any(char.IsControl))
+            throw new InvalidOperationException("The payload is not a single line of text.");
+        var target = BannerMonitor.KeyboardFocus(window);
+        if (target is not { } focus ||
+            focus.WindowProcess == Environment.ProcessId || focus.FocusProcess == Environment.ProcessId)
+            throw new InvalidOperationException("Select a text field in another application.");
+        var clientIntegrity = Integrity(Environment.ProcessId);
+        if (!TargetPrivileges.CanInsert(Integrity(checked((int)focus.WindowProcess)), clientIntegrity) ||
+            !TargetPrivileges.CanInsert(Integrity(checked((int)focus.FocusProcess)), clientIntegrity))
+            throw new InvalidOperationException("The destination is elevated.");
+
+        void CheckTarget()
+        {
+            CheckEpoch();
+            if (BannerMonitor.KeyboardFocus(window) != focus)
+                throw new OperationCanceledException("The keyboard focus changed before paste.", token);
+        }
+
+        static bool KeysDown() => DeliveryKeysDown() || GetAsyncKeyState(0x56) < 0;
+        void CheckReady()
+        {
+            CheckTarget();
+            if (KeysDown()) throw new InvalidOperationException("Release the keys before inserting.");
+        }
+
+        if (!WaitForKeyRelease(KeysDown, CheckTarget, () => Thread.Sleep(10)))
+            throw new InvalidOperationException("Release the keys before inserting.");
+        using var clipboard = ClipboardTransaction.Begin(text, CheckReady);
+        var queued = 0;
+        clipboard.Dispatch(() =>
+        {
+            CheckReady();
+            QueuePaste(ref queued);
+        });
+        // Without UIA readback, leave the existing one-second deadline in
+        // charge of the clipboard. Restoring immediately could race the paste.
+        Thread.Sleep(TimeSpan.FromSeconds(1));
+    }
+
     static bool DeliveryKeysDown()=>new[]{0x10,0x11,0x12,0x5B,0x5C,0x0D,0x20}.Any(k=>GetAsyncKeyState(k)<0);
     internal static bool WaitForKeyRelease(Func<bool> keysDown,Action validate,Action wait)
     {
@@ -989,6 +1045,9 @@ public sealed partial class WindowsTextDelivery : ITextDelivery
         token.ThrowIfCancellationRequested();
         QueueInput([Key(key,0,false),Key(key,2,false)],ref queued);
     }
+    static void QueuePaste(ref int queued) =>
+        QueueInput([Key(0x11,0,false),Key(0x56,0,false),Key(0x56,2,false),Key(0x11,2,false)],ref queued);
+
     static void QueueInput(Input[] inputs,ref int queued)
     {
         var accepted=SendInput((uint)inputs.Length,inputs,Marshal.SizeOf<Input>());

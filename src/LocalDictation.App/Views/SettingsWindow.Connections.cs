@@ -12,25 +12,29 @@ namespace LocalDictation.App.Views;
 
 public sealed partial class SettingsWindow
 {
+    const string NoteIntegrationLabel = "Enable Kubo Note";
+    const string BridgeAutoStartLabel = "Auto-start Wi-Fi Bridge";
+    const string NoteIntegrationHelp = "Enable Note settings and sync over USB or Bluetooth. Start the Wi-Fi Bridge to sync over Wi-Fi.";
+    const string BridgeAutoStartHelp = "Start the Wi-Fi Bridge when you next open Local Dictation. Select Start above to run it now.";
+
     sealed record BridgeModelChoice(string? Id, string Label);
 
+    readonly ComboBox palaSpeechModel = new() { DisplayMemberPath = nameof(BridgeModelChoice.Label) };
+    bool updatingNoteSpeech;
     readonly TextBlock palaSettingsError = Ui.Text("", 12);
-    Button palaOpenSettings = null!;
+    readonly Expander palaAdvanced = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    ScrollViewer connectionsScroll = null!;
+    Button startLocalService = null!;
+    Button palaOpenSettings = null!, palaOpenBridgeSettings = null!;
     readonly ComboBox palaBridgeModel = new() { DisplayMemberPath = nameof(BridgeModelChoice.Label) };
-    readonly System.Windows.Controls.Primitives.ToggleButton palaBridgeAutoStart = Ui.Switch("Start with Local Dictation");
-    readonly System.Windows.Controls.Primitives.ToggleButton palaIntegration = Ui.Switch("Enable Note sync");
+    readonly System.Windows.Controls.Primitives.ToggleButton palaBridgeAutoStart = Ui.Switch(BridgeAutoStartLabel);
+    readonly System.Windows.Controls.Primitives.ToggleButton palaIntegration = Ui.Switch(NoteIntegrationLabel);
     readonly TextBlock palaBridgeStatus = Ui.Text("", 12);
     readonly TextBlock palaBridgeError = Ui.Text("", 12);
-    const double PalaActivityBarHeight = 10;
-    readonly TextBlock palaActivityText = Ui.Text("No sync in progress");
-    readonly TextBox palaBridgeName = new() { Margin = new(0, 0, 8, 0) };
-    readonly TextBlock palaBridgeNameStatus = Ui.Text("", 12);
     readonly TextBox palaBridgeAddress = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock palaBridgeContact = Ui.Text("", 12);
-    Button palaSaveBridgeName = null!;
-    string? loadedBridgeName;
-    bool savingBridgeName;
-
+    const double PalaActivityBarHeight = 10;
+    readonly TextBlock palaActivityText = Ui.Text("No sync in progress");
     readonly Grid palaActivityIndicator = new() { Height = PalaActivityBarHeight, Margin = new(0, 6, 0, 5) };
     readonly Border palaActivityTrack = new() { CornerRadius = new(PalaActivityBarHeight / 2), BorderThickness = new(1) };
     readonly ProgressBar palaActivityProgress = new()
@@ -48,19 +52,19 @@ public sealed partial class SettingsWindow
         ConfigureAdvanced(serviceAdvanced);
         var page = new StackPanel { Margin = new(0, 8, 8, 0) };
         var service = new StackPanel();
-        service.Children.Add(Ui.Text("Local transcription service", 18, true));
-        service.Children.Add(Ui.Row(
-            Ui.Button("Reconnect", () => _ = Reconnect()),
-            Ui.Button("Start local API", () => _ = controller.StartLocalApi())));
+        service.Children.Add(Ui.Text("Local speech service", 18, true));
+        service.Children.Add(Ui.Row(Ui.Button("Reconnect", () => _ = Reconnect())));
 
         var advanced = new StackPanel();
-        Ui.Label(advanced, "Local service address", endpoint, "The session service supplies your installed models and transcriptions.");
+        startLocalService = Ui.Button("Start local API", () => _ = controller.StartLocalApi());
+        advanced.Children.Add(Ui.Row(startLocalService));
+        Ui.Label(advanced, "Local service address", endpoint, "This on-device service runs transcription and speech synthesis and supplies the installed models.");
         serviceAdvanced.Content = Ui.SettingsGroup(advanced);
         service.Children.Add(serviceAdvanced);
 
         page.Children.Add(Section(service));
         page.Children.Add(PalaBridgeCard());
-        return new ScrollViewer
+        connectionsScroll = new ScrollViewer
         {
             Content = page,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -68,12 +72,15 @@ public sealed partial class SettingsWindow
             MaxWidth = 880,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
+        return connectionsScroll;
     }
 
     FrameworkElement PalaBridgeCard()
     {
         var group = new StackPanel();
-        group.Children.Add(Ui.Text("Note Configuration", 18, true));
+        group.Children.Add(Ui.Text("Kubo Note", 18, true));
+        ConfigureAdvanced(palaAdvanced);
+        var advanced = new StackPanel();
         palaOpenSettings = Ui.Button("Open Note settings", () =>
         {
             palaSettingsError.Text = controller.OpenPalaNoteSettings() ? "" :
@@ -81,19 +88,35 @@ public sealed partial class SettingsWindow
             palaSettingsError.Visibility = palaSettingsError.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         });
         palaOpenSettings.SetResourceReference(FrameworkElement.StyleProperty, "Md3OutlinedButton");
-        palaOpenSettings.Margin = new(12, 0, 0, 0);
-        palaOpenSettings.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetShowOnDisabled(palaOpenSettings, true);
         AutomationProperties.SetHelpText(palaOpenSettings,
-            "Enable Note sync to open the local browser page for Note settings, Bridge settings, weather and pairing.");
-        group.Children.Add(Ui.SwitchRow("Enable Note sync", palaIntegration,
-            "Enable access to Note settings and sync the paired Note over USB or Bluetooth. For Wi-Fi sync, also start Bridge on an approved network.",
-            palaOpenSettings));
+            $"Turn on {NoteIntegrationLabel} to open Note settings and pairing in your browser.");
+        palaOpenBridgeSettings = Ui.Button("Open Bridge settings", OpenBridgePreferences);
+        palaOpenBridgeSettings.SetResourceReference(FrameworkElement.StyleProperty, "Md3OutlinedButton");
+        AutomationProperties.SetHelpText(palaOpenBridgeSettings,
+            "Go to this computer's Bridge settings in Local Dictation.");
+        var settingsActions = new WrapPanel();
+        settingsActions.Children.Add(palaOpenSettings);
+        settingsActions.Children.Add(palaOpenBridgeSettings);
+        palaTranscriptButton = Ui.Button("Note transcripts", ShowNoteTranscripts);
+        settingsActions.Children.Add(palaTranscriptButton);
+        group.Children.Add(settingsActions);
+        advanced.Children.Add(Ui.SwitchRow(NoteIntegrationLabel, palaIntegration, NoteIntegrationHelp));
         palaSettingsError.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         palaSettingsError.Visibility = Visibility.Collapsed;
         group.Children.Add(palaSettingsError);
-        Ui.Label(group, "Note transcription model", palaBridgeModel, "Choose the Dictation model or one of the installed models that supports Slovak.");
-        AddKuboControls(group);
+        Ui.Label(advanced, "Note transcription model", palaBridgeModel, "Choose the Dictation model or one of the installed models that supports Slovak.");
+        Ui.Label(advanced, "Note speech synthesis model", palaSpeechModel,
+            "Used by Bridge for spoken answers in Slovak. Install voice models in Models.");
+        palaSpeechModel.SelectionChanged += (_, _) =>
+        {
+            if (loading || updatingNoteSpeech || palaSpeechModel.SelectedItem is not BridgeModelChoice choice) return;
+            var settings = Snapshot();
+            settings.PalaSpeechModel = choice.Id;
+            if (!Persist(settings)) RefreshNoteSpeechModel();
+            RefreshSpeechModelActions();
+        };
+        AddKuboControls(advanced);
 
         var bridgeHeader = new Grid { Margin = new(0, 16, 0, 0) };
         bridgeHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -109,6 +132,11 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(palaBridgeStatus, 1);
         bridgeHeader.Children.Add(palaBridgeStatus);
         group.Children.Add(bridgeHeader);
+        Ui.Label(advanced, "Bridge address", palaBridgeAddress,
+            "The stable address of this paired Bridge. HTTPS addresses above follow the approved network.");
+        palaBridgeContact.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        palaBridgeContact.ToolTip = "Time of the latest authenticated HTTPS request received by this Bridge.";
+        advanced.Children.Add(palaBridgeContact);
         palaStart = Ui.Button("Start", () =>
         {
             controller.PalaBridge.Start();
@@ -121,34 +149,10 @@ public sealed partial class SettingsWindow
         AutomationProperties.SetName(palaStop, "Stop Bridge");
         var actions = new WrapPanel();
         actions.Children.Add(palaStart);
-        var nameRow = new Grid();
-        nameRow.ColumnDefinitions.Add(new());
-        nameRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        nameRow.Children.Add(palaBridgeName);
-        palaSaveBridgeName = Ui.Button("Save name", () => _ = SaveBridgeName());
-        palaSaveBridgeName.SetResourceReference(FrameworkElement.StyleProperty, "Md3OutlinedButton");
-        AutomationProperties.SetName(palaSaveBridgeName, "Save Bridge name");
-        Grid.SetColumn(palaSaveBridgeName, 1);
-        nameRow.Children.Add(palaSaveBridgeName);
-        Ui.Label(group, "Bridge name", nameRow,
-            "The computer name shown to paired Notes. Saved in the shared Bridge settings.");
-        group.Children.Add(palaBridgeNameStatus);
-        palaBridgeName.KeyDown += (_, args) =>
-        {
-            if (args.Key != System.Windows.Input.Key.Enter) return;
-            args.Handled = true;
-            _ = SaveBridgeName();
-        };
-        Ui.Label(group, "Bridge address", palaBridgeAddress,
-            "The stable address of this paired Bridge. HTTPS addresses above follow the approved network.");
-        palaBridgeContact.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        palaBridgeContact.ToolTip = "Time of the latest authenticated HTTPS request received by this Bridge.";
-        group.Children.Add(palaBridgeContact);
         actions.Children.Add(palaRestart);
         actions.Children.Add(palaStop);
         group.Children.Add(actions);
-        group.Children.Add(Ui.SwitchRow("Start with Local Dictation", palaBridgeAutoStart,
-            "Applies the next time Local Dictation starts. Use Exit in the tray to stop a Bridge started here."));
+        advanced.Children.Add(Ui.SwitchRow(BridgeAutoStartLabel, palaBridgeAutoStart, BridgeAutoStartHelp));
 
         palaBridgeError.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         group.Children.Add(palaBridgeError);
@@ -157,6 +161,9 @@ public sealed partial class SettingsWindow
         palaActivityText.TextAlignment = TextAlignment.Right;
         AutomationProperties.SetLiveSetting(palaActivityText, AutomationLiveSetting.Polite);
         group.Children.Add(palaActivityText);
+        AddBridgePreferences(advanced);
+        palaAdvanced.Content = Ui.SettingsGroup(advanced);
+        group.Children.Add(palaAdvanced);
 
         palaIntegration.Checked += (_, _) => SavePalaBridgeSettings();
         palaIntegration.Unchecked += (_, _) => SavePalaBridgeSettings();
@@ -218,47 +225,9 @@ public sealed partial class SettingsWindow
         palaActivityProgress.Visibility = animate ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void RefreshBridgeName()
-    {
-        if (savingBridgeName || (loadedBridgeName != null && palaBridgeName.Text != loadedBridgeName)) return;
-        loadedBridgeName = PalaBridgePreferences.ReadName(controller.Settings.PalaBridgeName);
-        palaBridgeName.Text = loadedBridgeName;
-    }
-
-    async Task SaveBridgeName()
-    {
-        if (savingBridgeName) return;
-        savingBridgeName = true;
-        palaBridgeName.IsReadOnly = true;
-        palaSaveBridgeName.IsEnabled = false;
-        palaBridgeNameStatus.Text = "Saving Bridge name…";
-        try
-        {
-            var saved = await PalaBridgePreferences.SaveName(palaBridgeName.Text);
-            if (closed) return;
-            loadedBridgeName = saved;
-            palaBridgeName.Text = saved;
-            palaBridgeNameStatus.Text = "Bridge name saved.";
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-                                     System.ComponentModel.Win32Exception or System.Text.Json.JsonException or InvalidOperationException)
-        {
-            if (!closed) palaBridgeNameStatus.Text = error.Message;
-        }
-        finally
-        {
-            savingBridgeName = false;
-            if (!closed)
-            {
-                palaBridgeName.IsReadOnly = false;
-                palaSaveBridgeName.IsEnabled = true;
-            }
-        }
-    }
-
     void RefreshPalaBridgeStatus()
     {
-        RefreshBridgeName();
+        if (!bridgePreferencesRequested) _ = LoadBridgePreferences();
         ApplyPalaBridgeStatus(controller.PalaBridge.ReadStatus());
     }
 
@@ -284,12 +253,35 @@ public sealed partial class SettingsWindow
         palaRestart.IsEnabled = palaStop.IsEnabled = status.CanStop;
     }
 
+    void RefreshNoteSpeechModel()
+    {
+        var settings = controller.Settings;
+        var choices = new List<BridgeModelChoice> { new(null, "Use Bridge voice profile") };
+        var target = settings.PalaSpeechDevice;
+        AutomationProperties.SetHelpText(palaSpeechModel, target is null
+            ? "Select the model used for spoken Note answers."
+            : $"Applies only to Note {target.ToUpperInvariant()}.");
+        if (speechCatalogEndpoint == settings.Endpoint)
+            choices.AddRange(speechCatalog.Where(m => m.Installed && m.Id is ("piper-lili" or "supertonic-3"))
+                .Select(m => new BridgeModelChoice(m.Id, m.Name)));
+        if (settings.PalaSpeechModel is { } id && choices.All(choice => choice.Id != id))
+            choices.Add(new(id, $"{id} · unavailable"));
+        updatingNoteSpeech = true;
+        try
+        {
+            if (palaSpeechModel.ItemsSource is not IEnumerable<BridgeModelChoice> old || !old.SequenceEqual(choices))
+                palaSpeechModel.ItemsSource = choices;
+            palaSpeechModel.SelectedItem = choices.First(choice => choice.Id == settings.PalaSpeechModel);
+        }
+        finally { updatingNoteSpeech = false; }
+    }
+
     void RefreshPalaBridgeSettings()
     {
         var settings = controller.Settings;
         palaIntegration.IsChecked = settings.PalaIntegrationEnabled;
         palaOpenSettings.IsEnabled = settings.PalaIntegrationEnabled;
-        palaOpenSettings.ToolTip = settings.PalaIntegrationEnabled ? null : "Turn on Enable Note sync to open Note settings.";
+        palaOpenSettings.ToolTip = settings.PalaIntegrationEnabled ? null : $"Turn on {NoteIntegrationLabel} under Advanced to open Note settings.";
         if (!settings.PalaIntegrationEnabled) palaSettingsError.Visibility = Visibility.Collapsed;
 
         var legacy = controller.PalaBridge.ProfileModel;
@@ -308,6 +300,7 @@ public sealed partial class SettingsWindow
         palaBridgeModel.SelectedItem = models.First(model => model.Id == settings.PalaBridgeModel);
         palaBridgeAutoStart.IsChecked = settings.PalaBridgeAutoStart;
         palaBridgeAutoStart.IsEnabled = settings.PalaIntegrationEnabled;
+        RefreshNoteSpeechModel();
         RefreshKuboSelections();
         if (navigation.SelectedIndex == (int)MainSection.Connections) RefreshPalaBridgeStatus();
     }

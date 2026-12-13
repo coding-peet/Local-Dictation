@@ -125,6 +125,71 @@
   <Setter Property="MinHeight" Value="48"/><Setter Property="Padding" Value="16,8"/>
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
  </Style>
+ <Style x:Key="HistoryCategoryTabs" TargetType="TabControl">
+  <Setter Property="Background" Value="{DynamicResource Canvas}"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="TabControl">
+     <Grid Background="{TemplateBinding Background}" ClipToBounds="True" KeyboardNavigation.TabNavigation="Local">
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+      <Border Margin="0,0,8,12" Padding="4,0"
+              Background="{DynamicResource SurfaceContainer}">
+       <Border.CornerRadius>
+        <MultiBinding Converter="{StaticResource CapsuleCornerConverter}">
+         <Binding Path="ActualWidth" RelativeSource="{RelativeSource Self}"/>
+         <Binding Path="ActualHeight" RelativeSource="{RelativeSource Self}"/>
+        </MultiBinding>
+       </Border.CornerRadius>
+       <UniformGrid x:Name="HeaderPanel" Rows="1" IsItemsHost="True"
+                    KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained"/>
+      </Border>
+      <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1"
+                        ContentSource="SelectedContent" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="HistoryCategoryTab" TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+  <Setter Property="MinWidth" Value="116"/>
+  <Setter Property="Padding" Value="12,8"/>
+  <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource Md3FocusVisual}"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="TabItem">
+     <Grid Background="Transparent">
+      <Border x:Name="Segment" Margin="0,4" Padding="{TemplateBinding Padding}" Background="Transparent">
+       <Border.CornerRadius>
+        <MultiBinding Converter="{StaticResource CapsuleCornerConverter}">
+         <Binding Path="ActualWidth" RelativeSource="{RelativeSource Self}"/>
+         <Binding Path="ActualHeight" RelativeSource="{RelativeSource Self}"/>
+        </MultiBinding>
+       </Border.CornerRadius>
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <md:PackIcon x:Name="Check" Kind="Check" Width="16" Height="16" Margin="0,0,6,0"
+                     VerticalAlignment="Center" Visibility="Hidden"/>
+        <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+       <Setter TargetName="Segment" Property="Background" Value="{DynamicResource SurfaceContainerHigh}"/>
+      </Trigger>
+      <Trigger Property="IsSelected" Value="True">
+       <Setter TargetName="Segment" Property="Background" Value="{DynamicResource Selected}"/>
+       <Setter Property="Foreground" Value="{DynamicResource SelectedInk}"/>
+       <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
  <Style TargetType="ListBox" BasedOn="{StaticResource MaterialDesignListBox}">
   <Setter Property="Background" Value="{DynamicResource SurfaceContainer}"/>
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>

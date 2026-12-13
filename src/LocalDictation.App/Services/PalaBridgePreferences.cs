@@ -8,8 +8,27 @@ namespace LocalDictation.App.Services;
 
 internal static class PalaBridgePreferences
 {
-    public static string ReadName(string legacyName, string? profile = null) =>
-        ReadField(profile, "note-bridge-preferences.json", "name") ?? legacyName;
+    public sealed record Bridge(string Name, string WeatherLocation, string HolidayCountry);
+    public sealed record Processing(string Mode, string TaskList, string CalendarId,
+        bool TasksLoginConfigured, bool CalendarLoginConfigured, bool WorkspaceLoginConfigured);
+    public sealed record Snapshot(Bridge? Bridge, Processing? Processing, string? WorkspaceStatus);
+    public sealed record GoogleSignInCheck(string Status);
+
+    static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public static Task<Snapshot> Read() => Run<Snapshot>(new { op = "get" });
+    public static Task<Snapshot> SaveBridge(Dictionary<string, string> changes) => Run<Snapshot>(new { op = "bridge.save", changes });
+    public static Task<Snapshot> SaveProcessing(string mode, string taskList, string calendarId) =>
+        Run<Snapshot>(new { op = "bridge.processing.save", mode, taskList, calendarId });
+    public static Task CheckCodex() => Run<Snapshot>(new { op = "bridge.processing.check" });
+    public static Task<Snapshot> SignInToGoogle(string provider) =>
+        Run<Snapshot>(new { op = "bridge.processing.google.login", provider },
+            TimeSpan.FromMinutes(provider == "workspace" ? 6 : 5));
+    public static Task<GoogleSignInCheck> CheckGoogleSignIn(string provider) =>
+        Run<GoogleSignInCheck>(new { op = "bridge.processing.google.check", provider }, TimeSpan.FromSeconds(40));
+
+    public static Task<GoogleSignInCheck> CheckWorkspaceSignIn() =>
+        Run<GoogleSignInCheck>(new { op = "bridge.workspace.check" }, TimeSpan.FromSeconds(150));
 
     public static string? ReadAddress(string? profile = null)
     {
@@ -36,7 +55,7 @@ internal static class PalaBridgePreferences
         }
     }
 
-    public static async Task<string> SaveName(string name)
+    static async Task<T> Run<T>(object request, TimeSpan? wait = null)
     {
         var start = PalaBridgeInstallation.ManagedStart("bridge_preferences.py", false)
             ?? throw new IOException("The local Bridge runtime is unavailable.");
@@ -44,13 +63,13 @@ internal static class PalaBridgePreferences
         start.RedirectStandardError = true;
         start.StandardOutputEncoding = Encoding.UTF8;
         start.StandardInputEncoding = Encoding.UTF8;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var process = Process.Start(start) ?? throw new IOException("The Bridge name could not be saved.");
+        using var timeout = new CancellationTokenSource(wait ?? TimeSpan.FromSeconds(20));
+        using var process = Process.Start(start) ?? throw new IOException("The Bridge settings could not be accessed.");
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var errors = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new { name }).AsMemory(), timeout.Token);
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request, JsonOptions).AsMemory(), timeout.Token);
             process.StandardInput.Close();
             await process.WaitForExitAsync(timeout.Token);
             using var reply = JsonDocument.Parse(await output);
@@ -59,14 +78,14 @@ internal static class PalaBridgePreferences
             {
                 var message = reply.RootElement.TryGetProperty("error", out var failure) &&
                     failure.ValueKind == JsonValueKind.String ? failure.GetString() : null;
-                throw new IOException(message ?? "The Bridge name could not be saved.");
+                throw new IOException(message ?? "The Bridge settings could not be accessed.");
             }
-            return reply.RootElement.GetProperty("bridge").GetProperty("name").GetString()
-                ?? throw new IOException("Bridge returned no saved name.");
+            return reply.RootElement.Deserialize<T>(JsonOptions)
+                ?? throw new IOException("Bridge returned no settings response.");
         }
         catch (OperationCanceledException)
         {
-            throw new IOException("Saving the Bridge name timed out. Try again.");
+            throw new IOException("The Bridge settings request timed out. Try again.");
         }
         finally
         {

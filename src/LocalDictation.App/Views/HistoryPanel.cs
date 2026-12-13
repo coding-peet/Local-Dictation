@@ -144,10 +144,23 @@ public sealed partial class HistoryPanel : UserControl,IDisposable
         var duration=new FrameworkElementFactory(typeof(TextBlock));duration.SetBinding(TextBlock.TextProperty,new Binding(nameof(DictationItem.DurationLabel)));duration.SetValue(DockPanel.DockProperty,Dock.Right);duration.SetValue(MarginProperty,new Thickness(8,0,0,0));duration.SetValue(TextBlock.FontSizeProperty,12d);duration.SetValue(StyleProperty,SelectedTextStyle("Muted"));dateRow.AppendChild(duration);
         var date=new FrameworkElementFactory(typeof(TextBlock));date.SetBinding(TextBlock.TextProperty,new Binding("Document.Created"){StringFormat="{0:dd MMM · HH:mm}"});date.SetValue(TextBlock.FontSizeProperty,12d);date.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);date.SetValue(StyleProperty,SelectedTextStyle("Ink"));dateRow.AppendChild(date);text.AppendChild(dateRow);
         var summary=new FrameworkElementFactory(typeof(StackPanel));
+        var delete=CreateRowDeleteButton(this,"Delete dictation…","Document.Created","Delete dictation from {0:g}",
+            (sender,args)=>{args.Handled=true;if(sender is FrameworkElement{DataContext:DictationItem entry})Delete(entry);});
+        row.AppendChild(delete);
+        var copy=new FrameworkElementFactory(typeof(StackPanel));summary.AppendChild(copy);text.AppendChild(summary);
+        var status=new FrameworkElementFactory(typeof(TextBlock));status.SetBinding(TextBlock.TextProperty,new Binding(nameof(DictationItem.State)));status.SetValue(TextBlock.FontSizeProperty,11d);
+        var statusStyle=SelectedTextStyle("Accent");foreach(var quiet in new[]{"Saved","Inserted"})statusStyle.Triggers.Add(new DataTrigger{Binding=new Binding(nameof(DictationItem.State)),Value=quiet,Setters={new Setter(VisibilityProperty,Visibility.Collapsed)}});status.SetValue(StyleProperty,statusStyle);copy.AppendChild(status);
+        var preview=new FrameworkElementFactory(typeof(TextBlock));preview.SetBinding(TextBlock.TextProperty,new Binding(nameof(DictationItem.Preview)));preview.SetValue(TextBlock.FontSizeProperty,13d);preview.SetValue(TextBlock.LineHeightProperty,18d);preview.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);preview.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);preview.SetValue(MaxHeightProperty,36d);preview.SetValue(MarginProperty,new Thickness(0,4,0,0));preview.SetValue(StyleProperty,SelectedTextStyle("Muted"));copy.AppendChild(preview);
+        template.VisualTree=row;return template;
+    }
+
+    internal static FrameworkElementFactory CreateRowDeleteButton(FrameworkElement owner,string tooltip,
+        string datePath,string nameFormat,RoutedEventHandler clicked)
+    {
         var delete=new FrameworkElementFactory(typeof(Button));delete.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Right);
         delete.SetValue(WidthProperty,24d);delete.SetValue(HeightProperty,24d);delete.SetValue(MinWidthProperty,24d);delete.SetValue(MinHeightProperty,24d);
         delete.SetValue(Control.PaddingProperty,new Thickness(0));delete.SetValue(MarginProperty,new Thickness(0));delete.SetValue(VerticalAlignmentProperty,VerticalAlignment.Bottom);
-        var deleteStyle=new Style(typeof(Button),(Style)FindResource("Md3IconButton"));
+        var deleteStyle=new Style(typeof(Button),(Style)owner.FindResource("Md3IconButton"));
         deleteStyle.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Ink")));
         deleteStyle.Setters.Add(new Setter(Control.BackgroundProperty,new DynamicResourceExtension("Surface")));
         deleteStyle.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("InputBorder")));
@@ -155,8 +168,8 @@ public sealed partial class HistoryPanel : UserControl,IDisposable
         deleteStyle.Setters.Add(new Setter(OpacityProperty,0d));deleteStyle.Setters.Add(new Setter(IsHitTestVisibleProperty,false));
         foreach(var state in new[]{nameof(ListBoxItem.IsMouseOver),nameof(ListBoxItem.IsKeyboardFocusWithin)})
             deleteStyle.Triggers.Add(new DataTrigger{Binding=new Binding(state){RelativeSource=new(RelativeSourceMode.FindAncestor,typeof(ListBoxItem),1)},Value=true,Setters={new Setter(OpacityProperty,1d),new Setter(IsHitTestVisibleProperty,true)}});
-        delete.SetValue(StyleProperty,deleteStyle);delete.SetValue(ToolTipProperty,"Delete dictation…");
-        delete.SetBinding(AutomationProperties.NameProperty,new Binding("Document.Created"){StringFormat="Delete dictation from {0:g}"});
+        delete.SetValue(StyleProperty,deleteStyle);delete.SetValue(ToolTipProperty,tooltip);
+        delete.SetBinding(AutomationProperties.NameProperty,new Binding(datePath){StringFormat=nameFormat});
         var plateStyle=new Style(typeof(Border));plateStyle.Setters.Add(new Setter(OpacityProperty,.75));
         foreach(var state in new[]{nameof(Button.IsMouseOver),nameof(Button.IsKeyboardFocused),nameof(Button.IsPressed)})
             plateStyle.Triggers.Add(new DataTrigger{Binding=new Binding(state){RelativeSource=new(RelativeSourceMode.FindAncestor,typeof(Button),1)},Value=true,Setters={new Setter(OpacityProperty,1d)}});
@@ -170,16 +183,12 @@ public sealed partial class HistoryPanel : UserControl,IDisposable
                 body.SetResourceReference(Border.BackgroundProperty,"Surface");body.Style=plateStyle;Ui.BindCapsule(body);
             }
         }));
-        delete.AddHandler(Button.ClickEvent,new RoutedEventHandler((sender,args)=>{args.Handled=true;if(sender is FrameworkElement{DataContext:DictationItem entry})Delete(entry);}));
-        var glyph=new FrameworkElementFactory(typeof(PackIcon));glyph.SetValue(PackIcon.KindProperty,PackIconKind.Close);glyph.SetValue(WidthProperty,12d);glyph.SetValue(HeightProperty,12d);delete.AppendChild(glyph);row.AppendChild(delete);
-        var copy=new FrameworkElementFactory(typeof(StackPanel));summary.AppendChild(copy);text.AppendChild(summary);
-        var status=new FrameworkElementFactory(typeof(TextBlock));status.SetBinding(TextBlock.TextProperty,new Binding(nameof(DictationItem.State)));status.SetValue(TextBlock.FontSizeProperty,11d);
-        var statusStyle=SelectedTextStyle("Accent");foreach(var quiet in new[]{"Saved","Inserted"})statusStyle.Triggers.Add(new DataTrigger{Binding=new Binding(nameof(DictationItem.State)),Value=quiet,Setters={new Setter(VisibilityProperty,Visibility.Collapsed)}});status.SetValue(StyleProperty,statusStyle);copy.AppendChild(status);
-        var preview=new FrameworkElementFactory(typeof(TextBlock));preview.SetBinding(TextBlock.TextProperty,new Binding(nameof(DictationItem.Preview)));preview.SetValue(TextBlock.FontSizeProperty,13d);preview.SetValue(TextBlock.LineHeightProperty,18d);preview.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);preview.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);preview.SetValue(MaxHeightProperty,36d);preview.SetValue(MarginProperty,new Thickness(0,4,0,0));preview.SetValue(StyleProperty,SelectedTextStyle("Muted"));copy.AppendChild(preview);
-        template.VisualTree=row;return template;
+        delete.AddHandler(Button.ClickEvent,clicked);
+        var glyph=new FrameworkElementFactory(typeof(PackIcon));glyph.SetValue(PackIcon.KindProperty,PackIconKind.Close);glyph.SetValue(WidthProperty,12d);glyph.SetValue(HeightProperty,12d);delete.AppendChild(glyph);
+        return delete;
     }
 
-    static Style SelectedTextStyle(string normalBrush)
+    internal static Style SelectedTextStyle(string normalBrush)
     {
         var style=new Style(typeof(TextBlock));
         style.Setters.Add(new Setter(TextBlock.ForegroundProperty,new DynamicResourceExtension(normalBrush)));

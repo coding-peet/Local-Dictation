@@ -19,14 +19,14 @@ public sealed partial class HistoryPanel
         historyInsertRequested=true;UpdateHistoryInsertAction();moreMenu.IsOpen=false;
         try
         {
-            message.Text="Inserting…";
+            message.Text="";
             // Reserve the direct command before deferring destination activation.
             var result=await controller.InsertHistoryAtCursorAfterMenuClosed(sourceId,text,async()=>
             {
                 await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ContextIdle);
                 if(disposed)throw new OperationCanceledException();
             });
-            if(!disposed)message.Text=result.Message;
+            if(!disposed)message.Text=result.Success?"":result.Message;
         }
         catch(OperationCanceledException){if(!disposed)message.Text="Insertion cancelled. Your saved transcript is unchanged.";}
         finally{historyInsertRequested=false;if(!disposed)UpdateHistoryInsertAction();}

@@ -40,8 +40,7 @@ public sealed partial class SettingsWindow
         var help = SettingsHelp.Create("Transcript processing", modelHelp + " " + effortHelp);
         group.Children.Add(Ui.SettingRow(processing, help));
         palaCodexRefresh = Ui.Button("Refresh Codex models", () => _ = LoadKuboCatalog());
-        palaTranscriptButton = Ui.Button("Note transcripts", ShowNoteTranscripts);
-        group.Children.Add(Ui.Row(palaCodexRefresh, palaTranscriptButton));
+        group.Children.Add(Ui.Row(palaCodexRefresh));
         palaKuboStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         group.Children.Add(palaKuboStatus);
         palaKuboModel.SelectionChanged += (_, _) => SaveKuboChoice(modelChanged: true);

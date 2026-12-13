@@ -64,6 +64,4 @@ public sealed partial class AppController
         if(MessageBox.Show("Discard this private transcript? It exists only in memory and cannot be recovered.","Discard private text",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         DismissReview(id);
     }
-    bool ConfirmPrivateExit()=>MessageBox.Show("Private text exists only in memory. Stop any private recording, discard its transcript and exit? It cannot be recovered.",
-        "Exit with private text",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
 }

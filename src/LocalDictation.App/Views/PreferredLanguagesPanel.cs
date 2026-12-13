@@ -7,9 +7,30 @@ namespace LocalDictation.App.Views;
 
 public sealed class PreferredLanguagesPanel : WrapPanel
 {
-    public PreferredLanguagesPanel(IReadOnlyList<string> preferred,IEnumerable<ModelInfo> models,Action<string> remove,Action<string> add)
+    internal static Grid Heading(string help)
     {
-        var available=LanguagePolicy.Available(models).Where(l=>!preferred.Contains(l.Code)).ToArray();
+        var caption = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        var title = Ui.Text("Preferred Auto languages", 13, true);
+        title.Margin = new(0);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var qualifier = Ui.Text("(supported by installed models)", 11);
+        qualifier.Margin = new(8, 0, 0, 0);
+        qualifier.VerticalAlignment = VerticalAlignment.Center;
+        qualifier.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        caption.Children.Add(title);
+        caption.Children.Add(qualifier);
+        var heading = Ui.SettingRow(caption, SettingsHelp.Create("Preferred Auto languages", help));
+        heading.Margin = new(0, 4, 0, 0);
+        return heading;
+    }
+
+    public PreferredLanguagesPanel(IReadOnlyList<string> preferred,IEnumerable<ModelInfo> models,Action<string> remove,Action<string> add)
+        : this(preferred, LanguagePolicy.Available(models), remove, add) { }
+
+    public PreferredLanguagesPanel(IReadOnlyList<string> preferred,IEnumerable<SpeechLanguage> languages,
+        Action<string> remove,Action<string> add)
+    {
+        var available=languages.Where(l=>!preferred.Contains(l.Code)).ToArray();
         foreach(var code in preferred)
         {
             var chip=Ui.Button(code.ToUpperInvariant(),()=>remove(code));chip.Margin=new(0,0,4,0);

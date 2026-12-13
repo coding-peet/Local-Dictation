@@ -40,12 +40,15 @@ public sealed partial class AppController : IDisposable
         public Settings? RetrySettings;
         public ReviewDocument? ReviewFallback;
         public long ReplayBytes;
+        public bool AudioSaveFailed;
         public TaskCompletionSource? LanguageSelection;
     }
 
     readonly ReviewStore store=new(Path.Combine(AppPaths.Data,"review"));
     readonly PendingReviews pending;
     readonly HistoryStore historyStore=new(Path.Combine(AppPaths.Data,"history"));
+    internal ReadAloudHistoryStore SpeechHistory { get; } = new(Path.Combine(AppPaths.Data, "read-aloud-history"));
+    internal event Action? SpeechHistoryChanged;
     public IReadOnlyList<HistoryEntry> History {get;private set;}=[];
     readonly DispatcherTimer historyRetentionTimer=new(){Interval=TimeSpan.FromHours(1)};
     public string HistoryRetentionMessage {get;private set;}="";
@@ -65,7 +68,11 @@ public sealed partial class AppController : IDisposable
     Run? heldShortcutRun;
     CompactReviewProgress? bannerProgress;
     string? lastInsertionFailureId,lastInsertionFailure;
-    public string BannerInsertionError=>BannerReview?.Id==lastInsertionFailureId?lastInsertionFailure??"":"";
+    const string UnconfirmedPasteMessage = "Ctrl+V was sent. Check the destination before trying Insert again.";
+    public bool BannerPasteUnconfirmed => BannerReview?.Reason == UnconfirmedPasteMessage;
+    public string BannerInsertionError => BannerReview is not {} document ? "" :
+        document.Id==lastInsertionFailureId&&lastInsertionFailure!=null ? lastInsertionFailure :
+        document.Reason is WindowsTextDelivery.TextRangeUnavailableException.UserMessage or UnconfirmedPasteMessage ? document.Reason : "";
     string? applyingBannerId;
     public ReviewDocument? BannerReview=>bannerProgress?.Document;
     public bool IsReviewUnsaved(string id)=>pending.UnsavedIds.Contains(id);
@@ -77,9 +84,23 @@ public sealed partial class AppController : IDisposable
     readonly AutomationWorker automation=new();
     readonly Func<nint> insertionForegroundWindow=()=>WindowsTextDelivery.ForegroundWindow;
     readonly Func<CancellationToken,ITextDelivery> captureInsertionTarget=token=>WindowsTextDelivery.Capture(token);
+    readonly Action<nint,string,Func<bool>,CancellationToken> pasteWithoutTextRange=WindowsTextDelivery.PasteWithoutTextRange;
     readonly Func<nint,CancellationToken,ITextDelivery>? captureHistoryInsertionTarget;
     readonly GlobalInput input;
     readonly ReadAloudPlayback readAloud;
+    SpeechBannerWindow? speechBanner;
+    Guid speechHistoryId;
+    SpeechPreferences speechHistoryPreferences = SpeechPreferences.Default;
+    bool speechAutomaticLanguage;
+    bool speechSavedToHistory;
+    bool savingSpeechHistory;
+    bool speechAudioSaved;
+    bool savingSpeech;
+    HashSet<(string Endpoint, string Model)>? testedSpeechModels;
+    internal bool IsSpeechModelTested(string endpoint, string model) => testedSpeechModels?.Contains((endpoint, model)) == true;
+    internal void ForgetSpeechModelTest(string endpoint, string model) => testedSpeechModels?.Remove((endpoint, model));
+    public bool IsReadingAloud => readAloud?.IsActive == true;
+    public string SpeechMessage { get; private set; } = "";
     readonly Forms.NotifyIcon tray;
     readonly DispatcherTimer timer=new() {Interval=TimeSpan.FromMilliseconds(80)};
     readonly BannerWindow banner;
@@ -145,7 +166,7 @@ public sealed partial class AppController : IDisposable
     }
     public bool CanChangeInputLanguage=>active is {Closing:false}||BannerReview is {} doc&&History.Any(e=>e.Id==doc.Id&&e.HasAudio);
     LanguageWindow? languageWindow;
-    public void ShowInputLanguage(ReviewDocument? document=null)
+    public void ShowInputLanguage(ReviewDocument? document=null, Window? owner=null)
     {
         if(languageWindow!=null){languageWindow.Activate();return;}
         var run=document==null?active:null;
@@ -155,6 +176,7 @@ public sealed partial class AppController : IDisposable
         languageWindow=new LanguageWindow(this,source.PrimaryModel,run?.Recording==true,
             code=>ChangeInputLanguage(code,run,source),source.RequestedLanguage.Length>0?source.RequestedLanguage:Settings.Language,
             run?.Settings.PreferredLanguages??Settings.PreferredLanguages);
+        if(owner is {IsVisible:true})languageWindow.Owner=owner;
         languageWindow.Closed+=(_,_)=>{languageWindow=null;run?.LanguageSelection?.TrySetResult();};
         languageWindow.Show();
     }
@@ -309,7 +331,10 @@ public sealed partial class AppController : IDisposable
                 historyStore.Add(run.Review,pcm);History=historyStore.Load();SaveReview(run.Review);
             }
             catch(Exception error)
-            {Diagnostics.Error("saved verification history",error);SaveReview(run.Review);ConnectionMessage="The comparison is kept in Review; its audio copy could not be saved.";}
+            {
+                Diagnostics.Error("saved verification history",error);
+                SaveReviewAfterAudioFailure(run.Review,"The comparison's audio copy could not be saved.");
+            }
             try{await run.Stream.DisposeAsync();await run.Capture.DisposeAsync();}
             finally
             {
@@ -358,7 +383,8 @@ public sealed partial class AppController : IDisposable
         historyInsertionDestination=()=>historyWindowTracker.Current;
         captureHistoryInsertionTarget=(window,token)=>WindowsTextDelivery.CaptureAtWindow(token,window);
         input=new GlobalInput();
-        readAloud=new(SynthesizeReadAloud,wave=>new HistoryAudioOutput(wave));
+        readAloud=new(SynthesizeReadAloud,wave=>new HistoryAudioOutput(wave, adjustableSpeed: true),()=>new StreamingSpeechOutput());
+        readAloud.Changed += RefreshSpeechBanner;
         input.UserEdited+=DestinationChanged;
         input.Cancel+=()=>System.Windows.Application.Current.Dispatcher.InvokeAsync(Cancel);
         input.Toggle+=()=>System.Windows.Application.Current.Dispatcher.InvokeAsync(Toggle);
@@ -400,8 +426,16 @@ public sealed partial class AppController : IDisposable
         ClipboardRecovery.Changed+=ClipboardRecoveryChanged;
         timer.Tick+=(_,_) =>
         {
-            try{readAloud.Refresh();}
-            catch(Exception){NotifyReadAloud("The audio output stopped unexpectedly.");}
+            try
+            {
+                readAloud.Refresh();
+                UpdateSpeechTimeline();
+            }
+            catch (Exception)
+            {
+                try { readAloud.Dismiss(); } catch (Exception) { }
+                NotifyReadAloud("The audio output stopped unexpectedly.");
+            }
             // Neither showing nor hiding our UI may change focus before the
             // initial external element and cursor have been captured.
             if(active is {DestinationChecked:false})return;
@@ -460,7 +494,7 @@ public sealed partial class AppController : IDisposable
         if(!clipboardWasPending)return;
         clipboardWasPending=false;
         if(ConnectionMessage==lastClipboardRecoveryMessage)
-            ConnectionMessage=Connected?"Ready · Local transcription":"Local transcription service is offline.";
+            ConnectionMessage=Connected?"Ready · Local speech service":"Local speech service is offline.";
     }
 
     void DrainConfirmedPastes()
@@ -621,7 +655,7 @@ public sealed partial class AppController : IDisposable
         finally{deliveryBusy=false;deliveryGate.Release();}
     }
 
-    public async Task<ReviewInsertionResult> InsertReviewAtSelectedCursor(ReviewDocument document)
+    public async Task<ReviewInsertionResult> InsertReviewAtSelectedCursor(ReviewDocument document,bool allowUnconfirmedPaste=false)
     {
         DrainConfirmedPastes();document=CanonicalReview(document);
         if(document.InsertedAt!=null)return new(true,"This Review was already inserted.");
@@ -631,27 +665,60 @@ public sealed partial class AppController : IDisposable
         ITextDelivery? selected=null;var published=false;
         try
         {
+            var stamp=input.Epoch.Capture((long)insertionForegroundWindow());
+            bool CurrentSelection() => input.Epoch.CanAdopt(stamp,(long)insertionForegroundWindow());
             Changed?.Invoke();SaveReview(document);
             if(pending.UnsavedIds.Contains(document.Id))return new(false,"Protected saving failed. Your text is preserved; fix storage before inserting.");
             destinations.TryGetValue(document.Id,out var previous);
             // A new user-requested Insert is a fresh attempt, even when an older
             // attempt was unconfirmed. No automatic transport replay is enabled.
-            var stamp=input.Epoch.Capture((long)insertionForegroundWindow());
             var historyCopy=IsHistoryInsertCopy(document.Id);
             var historyToken=historyCopy?historyInsertionCancellation?.Token??new CancellationToken(true):CancellationToken.None;
             var expectedWindow=historyCopy?activeHistoryInsertion?.Destination.Window??0:0;
-            Func<bool>? historyDispatchGuard=historyCopy?()=>!historyToken.IsCancellationRequested&&insertionForegroundWindow()==expectedWindow:null;
-            selected=await automation.Run(token=>
+            Func<bool>? historyDispatchGuard=historyCopy?()=>!historyToken.IsCancellationRequested&&expectedWindow!=0&&insertionForegroundWindow()==expectedWindow:null;
+            bool CanPaste() => historyDispatchGuard?.Invoke() ?? CurrentSelection();
+            try
             {
-                if(!historyCopy)return captureInsertionTarget(token);
-                using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,historyToken);
-                linked.Token.ThrowIfCancellationRequested();
-                if(!historyDispatchGuard!())throw new OperationCanceledException("The History destination changed.",linked.Token);
-                return captureHistoryInsertionTarget?.Invoke(expectedWindow,linked.Token)??captureInsertionTarget(linked.Token);
-            });
+                selected=await automation.Run(token=>
+                {
+                    if(!historyCopy)return captureInsertionTarget(token);
+                    using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,historyToken);
+                    linked.Token.ThrowIfCancellationRequested();
+                    if(!historyDispatchGuard!())throw new OperationCanceledException("The History destination changed.",linked.Token);
+                    return captureHistoryInsertionTarget?.Invoke(expectedWindow,linked.Token)??captureInsertionTarget(linked.Token);
+                });
+            }
+            catch(WindowsTextDelivery.TextRangeUnavailableException) when(allowUnconfirmedPaste)
+            {
+                DrainConfirmedPastes();
+                if(document.InsertedAt!=null)return new(true,"The earlier insertion was confirmed.");
+                if(!CanPaste())return new(false,"The selected window or input changed. Select the destination field and try Insert again.");
+                if(previous?.InsertedText.Length>0)
+                    return new(false,"Review could not check the earlier live text. Check the field and use Copy text to place the final version.");
+                if(ClipboardRecovery.HasUnsettledTransaction||ClipboardRecovery.HasPending)
+                    return new(false,"Windows is still restoring the previous clipboard. Try Insert again shortly.");
+                if(document.OutputText.Any(char.IsControl))
+                    return new(false,"Use Copy text for text with line breaks when the cursor cannot be checked.");
+                previous?.Invalidate();
+                DrainConfirmedPastes();
+                if(document.InsertedAt!=null)return new(true,"The earlier insertion was confirmed.");
+                destinations.Remove(document.Id);
+                var payload=document.OutputText;
+                await automation.Run(token=>
+                {
+                    using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,historyToken);
+                    linked.Token.ThrowIfCancellationRequested();
+                    pasteWithoutTextRange(historyCopy?expectedWindow:(nint)stamp.Window,payload,CanPaste,linked.Token);
+                    return true;
+                });
+                if(historyCopy)return new(false,"");
+                document.Reason=UnconfirmedPasteMessage;
+                SaveReview(document);
+                return new(false,UnconfirmedPasteMessage);
+            }
             // History deliberately restores focus. Its command-time cancellation and
             // native destination guard distinguish human input from queued focus events.
-            if(!HistoryCopyCanDispatch(document)||!IsHistoryInsertCopy(document.Id)&&!input.Epoch.CanAdopt(stamp,(long)insertionForegroundWindow()))
+            if(!HistoryCopyCanDispatch(document)||!historyCopy&&!CurrentSelection())
                 return new(false,"The selected cursor changed. Select the destination field and try Insert again.");
             // Exact same-field/whole-text/owned-end proof permits replacement of a
             // live draft. Otherwise this explicit action inserts at the new caret;
@@ -666,6 +733,8 @@ public sealed partial class AppController : IDisposable
                 lastDeliveryMessage=DetailLabel="Inserted at the selected cursor. Earlier live text at another position was left untouched.";
             return result;
         }
+        catch(WindowsTextDelivery.TextRangeUnavailableException error)
+        {return new(false,error.Message);}
         catch(InvalidOperationException)
         {return new(false,"Click the editable destination field first, then click Insert. Your text is preserved.");}
         catch(System.ComponentModel.Win32Exception error)
@@ -752,13 +821,16 @@ public sealed partial class AppController : IDisposable
         {
             details.Rebind(document);details.SetTranscriptionBusy(false);ConfigureReviewWindow(details);
             bannerProgress=null;hideAt=DateTimeOffset.MinValue;
-            StateLabel=document.UnresolvedCount>0?"Review":"Ready to insert";DetailLabel=document.Reason;
+            StateLabel=document.UnresolvedCount>0?"Review":"Ready to insert";
+            DetailLabel=IsReviewUnsaved(document.Id)?UnsavedReviewMessage(document.Id):document.Reason;
             Changed?.Invoke();banner.Refresh();return;
         }
         reviewWindow?.Close();
         bannerProgress=new CompactReviewProgress(document);
         StateLabel=document.UnresolvedCount>0?"Review":"Ready to insert";
-        DetailLabel=document.IsPrivate?"Private text stays in memory until you discard it or exit.":document.UnresolvedCount>0?"Choose the wording in Review.":"Your text is saved. Use Insert when you are ready.";
+        DetailLabel=document.IsPrivate?"Private text stays in memory until you discard it or exit.":
+            IsReviewUnsaved(document.Id)?UnsavedReviewMessage(document.Id):
+            document.UnresolvedCount>0?"Choose the wording in Review.":"Your text is saved. Use Insert when you are ready.";
         hideAt=DateTimeOffset.MinValue;
         Changed?.Invoke();banner.Refresh();
         if(openEditor)
@@ -830,7 +902,7 @@ public sealed partial class AppController : IDisposable
         try
         {
             Changed?.Invoke();
-            var result=selectedCursor?await InsertReviewAtSelectedCursor(document):await AcceptReview(document);
+            var result=selectedCursor?await InsertReviewAtSelectedCursor(document,allowUnconfirmedPaste:true):await AcceptReview(document);
             if(!result.Success&&BannerReview?.Id==document.Id)
             {lastInsertionFailure=result.Message;document.Reason=result.Message;StateLabel="Review";SaveReview(document);}
         }
@@ -879,11 +951,15 @@ public sealed partial class AppController : IDisposable
         input.Shortcut=ShortcutSpec.Parse(Settings.Shortcut);input.Mode=Settings.ShortcutMode;
         var collision=GlobalInput.TypeWhisperRunning()&&Settings.Shortcut=="Ctrl+Shift";
         input.ShortcutEnabled=Settings.EnableShortcut&&!noHotkey&&!collision;
-        input.ReadAloudEnabled=!noHotkey;
+        var readShortcut = ShortcutSpec.Parse(Settings.ReadAloudShortcut);
+        input.ReadAloudBinding = readShortcut;
+        input.ReadAloudEnabled = Settings.EnableReadAloudShortcut && !noHotkey &&
+            !(input.ShortcutEnabled && Settings.ShortcutMode == ShortcutMode.Hold &&
+              input.Shortcut.Key == 0 && readShortcut.Ctrl && readShortcut.Shift && !readShortcut.Alt);
         ShortcutMessage=noHotkey?"Shortcut disabled for this test launch (--no-hotkey).":
             collision?"TypeWhisper is running. Quit it, then Recheck shortcut before using Ctrl+Shift here.":
             !Settings.EnableShortcut?"Shortcut disabled in Settings.":Settings.ShortcutMode==ShortcutMode.Hold?"Hold "+Settings.Shortcut+" to record; release to finish.":Settings.Shortcut+" starts and stops dictation.";
-        if(input.ShortcutEnabled&&input.Shortcut==InputCommands.ReadAloudShortcut)
+        if(Settings.EnableReadAloudShortcut&&input.ShortcutEnabled&&input.Shortcut==readShortcut)
             ShortcutMessage+=" Read from clipboard is available in the tray menu.";
         Changed?.Invoke();
     }
@@ -904,27 +980,212 @@ public sealed partial class AppController : IDisposable
         catch (Exception) when (!token.IsCancellationRequested) { return null; }
     },"Select accessible text in the focused app, or choose Read from clipboard.");
 
-    async Task ToggleReadAloud(Func<CancellationToken,Task<string?>> source,string emptyMessage)
+    public Task<bool> PlaySpeechSample(SpeechPreferences preferences, string? sampleLanguage = null, bool testModel = false)
     {
-        if(exiting||disposed)return;
-        if(IsBusy&&!readAloud.IsActive){NotifyReadAloud("Finish the current dictation before reading aloud.");return;}
+        return ToggleReadAloud(_ => Task.FromResult<string?>(SpeechSampleText(sampleLanguage ?? preferences.Language)), "",
+            preferences, testModel);
+    }
+
+    internal Task PlayHistorySpeech(string text, SpeechPreferences preferences)
+    {
+        if (exiting || disposed) return Task.CompletedTask;
+        if (IsBusy)
+        {
+            NotifyReadAloud("Finish the current dictation before reading aloud.");
+            return Task.CompletedTask;
+        }
+        if (IsReadingAloud) StopSpeech(false);
+        return ToggleReadAloud(_ => Task.FromResult<string?>(text), "", preferences);
+    }
+
+    public string? ReadAloudShortcutConflict(Settings settings)
+    {
+        if (!settings.EnableReadAloudShortcut || !settings.EnableShortcut) return null;
+        var record = ShortcutSpec.Parse(settings.Shortcut);
+        var read = ShortcutSpec.Parse(settings.ReadAloudShortcut);
+        if (record == read || (settings.ShortcutMode == ShortcutMode.Hold && record.Key == 0 &&
+                              read.Ctrl && read.Shift && !read.Alt))
+            return "Choose a Read aloud shortcut that does not overlap the recording shortcut.";
+        return null;
+    }
+
+    static string SpeechSampleText(string language) => SpeechSamples.For(language);
+
+    async Task<bool> ToggleReadAloud(Func<CancellationToken,Task<string?>> source,string emptyMessage,
+        SpeechPreferences? sample = null, bool testModel = false)
+    {
+        if(exiting||disposed)return false;
+        if(IsBusy&&!readAloud.IsActive){NotifyReadAloud("Finish the current dictation before reading aloud.");return false;}
         try
         {
-            await readAloud.ToggleAsync(async token=>
+            SpeechMessage = "";
+            var settings = Settings;
+            var preferences = sample ?? settings.Speech;
+            readAloud.Refresh();
+            var startedNewReading = !readAloud.IsActive;
+            if (startedNewReading)
             {
-                var text=await source(token);
-                if(string.IsNullOrWhiteSpace(text))throw new InvalidOperationException(emptyMessage);
+                speechHistoryId = Guid.NewGuid();
+                speechHistoryPreferences = preferences;
+                speechAutomaticLanguage = preferences.Language == SpeechPreferences.AutoLanguage;
+                speechSavedToHistory = false;
+                speechAudioSaved = false;
+            }
+            var readingId = speechHistoryId;
+            var pending = readAloud.ToggleAsync(async token =>
+            {
+                var text = await source(token);
+                if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(emptyMessage);
+                if (preferences.Language == SpeechPreferences.AutoLanguage)
+                {
+                    text = text.Trim();
+                    if (text.Length > ReadAloudPlayback.MaxTextLength)
+                        throw new InvalidOperationException($"Choose up to {ReadAloudPlayback.MaxTextLength} characters to read aloud.");
+                    using var api = new ApiClient(settings);
+                    var detected = await api.DetectSpeechLanguage(text, preferences.Model, settings.SpeechPreferredLanguages, token);
+                    token.ThrowIfCancellationRequested();
+                    preferences = preferences with { Language = detected };
+                    speechHistoryPreferences = preferences;
+                }
                 return text;
-            });
+            }, sample is null && preferences.Language != SpeechPreferences.AutoLanguage ? null : async (text, token) =>
+            {
+                using var api = new ApiClient(settings);
+                return await api.Synthesize(text, preferences, token);
+            }, preferences.Model == "supertonic-3" ? (text, token) => StreamReadAloud(settings, preferences, text, token) : null);
+            Changed?.Invoke();
+            await pending;
+            var completed = startedNewReading && !exiting && !disposed && readingId == speechHistoryId && readAloud.CanSave;
+            if (testModel && completed)
+                (testedSpeechModels ??= []).Add((settings.Endpoint, preferences.Model));
+            return completed;
         }
         catch(InvalidOperationException error){NotifyReadAloud(error.Message);}
         catch(System.Runtime.InteropServices.ExternalException){NotifyReadAloud("The clipboard or audio output is busy. Try again.");}
         catch(Exception){NotifyReadAloud("Could not read aloud. Check the local speech API and audio output.");}
+        finally { Changed?.Invoke(); }
+        return false;
+    }
+
+    static async IAsyncEnumerable<byte[]> StreamReadAloud(Settings settings, SpeechPreferences preferences, string text,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        using var api = new ApiClient(settings);
+        await foreach (var pcm in api.StreamSpeech(text, preferences, token)) yield return pcm;
+    }
+
+    void RefreshSpeechBanner()
+    {
+        if (disposed || exiting) return;
+        if (readAloud.State != ReadAloudState.Idle && speechBanner is null)
+        {
+            speechBanner = new SpeechBannerWindow(
+                () => StopSpeech(false), SaveSpeechAudio, () => _ = SaveSpeechToHistory(), () => StopSpeech(true),
+                () => UseSpeechPlayer(readAloud.TogglePlayback), position => UseSpeechPlayer(() => readAloud.Seek(position)),
+                speed => UseSpeechPlayer(() => readAloud.SetPlaybackSpeed(speed)));
+            speechBanner.Closed += (_, _) => speechBanner = null;
+        }
+        if (speechBanner is not null)
+            speechBanner.LanguageLabel = speechAutomaticLanguage
+                ? LanguagePolicy.Label("auto", speechHistoryPreferences.Language == "auto" ? null : speechHistoryPreferences.Language, "detected", null)
+                : null;
+        speechBanner?.ShowState(readAloud.State, readAloud.CanSave, speechAudioSaved,
+            speechSavedToHistory, savingSpeechHistory);
+        UpdateSpeechTimeline();
+        Changed?.Invoke();
+    }
+
+    void UpdateSpeechTimeline()
+    {
+        if (speechBanner?.IsVisible != true) return;
+        speechBanner.UpdatePlaybackSpeed(readAloud.PlaybackSpeed);
+        speechBanner.UpdateTimeline(readAloud.Position, readAloud.AvailableDuration, readAloud.CanSave, readAloud.Waveform);
+    }
+
+    void UseSpeechPlayer(Action action)
+    {
+        try { action(); UpdateSpeechTimeline(); }
+        catch (Exception)
+        {
+            StopSpeech(false);
+            NotifyReadAloud("Could not play the generated audio. Check the audio output and try again.");
+        }
+    }
+
+    internal void StopReadAloud()
+    {
+        StopSpeech(false);
+        Changed?.Invoke();
+    }
+
+    void StopSpeech(bool dismiss)
+    {
+        try
+        {
+            if (dismiss) readAloud.Dismiss();
+            else readAloud.Stop();
+        }
+        catch (Exception) { NotifyReadAloud("The audio output could not stop."); }
+    }
+
+    void SaveSpeechAudio()
+    {
+        if (!readAloud.CanSave || savingSpeech) return;
+        savingSpeech = true;
+        var wave = readAloud.CopyAudioToSave();
+        try
+        {
+            if (!SpeechWaveExport.Save(wave)) return;
+            speechAudioSaved = true;
+            RefreshSpeechBanner();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            NotifyReadAloud("Could not save the WAV file. Choose a writable location and try again.");
+        }
+        finally
+        {
+            savingSpeech = false;
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(wave);
+        }
+    }
+
+    async Task SaveSpeechToHistory()
+    {
+        if (!readAloud.CanSave || savingSpeechHistory || speechSavedToHistory) return;
+        var id = speechHistoryId;
+        var preferences = speechHistoryPreferences;
+        var text = readAloud.SourceText;
+        var wave = readAloud.CopyAudioToSave();
+        savingSpeechHistory = true;
+        try
+        {
+            RefreshSpeechBanner();
+            await Task.Run(() => SpeechHistory.Save(id, preferences, wave, text));
+            if (speechHistoryId == id) speechSavedToHistory = true;
+            SpeechHistoryChanged?.Invoke();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            NotifyReadAloud("Could not save the audio to History. Try again.");
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(wave);
+            savingSpeechHistory = false;
+            RefreshSpeechBanner();
+        }
     }
 
     void NotifyReadAloud(string message)
     {
-        if(!disposed&&!exiting)tray.ShowBalloonTip(3000,"Read aloud",message,Forms.ToolTipIcon.Info);
+        SpeechMessage = message;
+        if (!disposed && !exiting)
+        {
+            tray.ShowBalloonTip(3000, "Read aloud", message, Forms.ToolTipIcon.Info);
+            Changed?.Invoke();
+        }
     }
 
     internal bool OpenPalaNoteSettings()
@@ -1069,13 +1330,13 @@ public sealed partial class AppController : IDisposable
             Models=await api.Models();
             Connected=health.GetProperty("ready").GetBoolean();
             if(importCancel==null&&importCleanupPending&&Settings.Endpoint==importCleanupEndpoint&&Connected&&!health.GetProperty("busy").GetBoolean())importCleanupPending=false;
-            ConnectionMessage=Connected?(health.GetProperty("busy").GetBoolean()?"Another transcription is running":"Ready · Local transcription"):
+            ConnectionMessage=Connected?(health.GetProperty("busy").GetBoolean()?"Another transcription is running":"Ready · Local speech service"):
                 "API preparing or unavailable. Wait for runtime readiness, then Reconnect.";
         }
         catch(Exception ex) when(ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or ArgumentException)
         {
             Connected=false;
-            ConnectionMessage=ex is InvalidOperationException?ex.Message:"Local transcription service is offline. Start the local API; reconnection is automatic.";
+            ConnectionMessage=ex is InvalidOperationException?ex.Message:"Local speech service is offline. Start the local API; reconnection is automatic.";
         }
         finally {refreshing=false;}
         Changed?.Invoke();
@@ -1089,7 +1350,7 @@ public sealed partial class AppController : IDisposable
             var endpoint=Settings.ServerUri();
             var result=await apiStartup.EnsureStarted(endpoint,()=>LocalApiLauncher.IsListening(endpoint),async()=>
             {
-                ConnectionMessage="Starting the local transcription service…";Changed?.Invoke();
+                ConnectionMessage="Starting the local speech service…";Changed?.Invoke();
                 await LocalApiLauncher.Start(endpoint.Port);
             });
             if(result==LocalServiceStartResult.UnsupportedEndpoint)
@@ -1147,7 +1408,7 @@ public sealed partial class AppController : IDisposable
         catch(ArgumentException error){ConnectionMessage=error.Message;ShowSettings();Changed?.Invoke();return;}
         if(snapshot.VerifyAfterRecording&&!Models.Any(m=>m.Id==snapshot.VerificationModel&&ModelEligibility.CanVerify(m,snapshot.Language,model,snapshot.PreferredLanguages)&&m.Id!=model.Id))
         {ConnectionMessage="Choose an installed, runtime-tested verification model distinct from Dictation.";ShowSettings();Changed?.Invoke();return;}
-        try { readAloud.Stop(); }
+        try { readAloud.Dismiss(); }
         catch (Exception) { NotifyReadAloud("Wait for the audio output to stop before recording."); return; }
         languageWindow?.Close();
         if(active?.Verifying==true)active.Cancel.Cancel();
@@ -1281,15 +1542,16 @@ public sealed partial class AppController : IDisposable
                     History=historyStore.Load();
                 }
             }
-            catch(Exception)
+            catch(Exception error)
             {
+                Diagnostics.Error("recording history",error);
                 run.NeedsReview=true;
-                run.Review.Reason="History could not save this recording. The text is kept in History; audio recovery is unavailable.";
-                ConnectionMessage="History could not be saved. Check History before exiting.";
+                run.AudioSaveFailed=true;
             }
             try
             {
                 if(run.LanguageSelection is {} selection)await selection.Task;
+                if(run.AudioSaveFailed)SaveReviewAfterAudioFailure(run.Review,"The recording could not be saved.");
                 if(active==run&&run.RetrySettings!=null&&audio.Length>0&&!exiting)
                     await ReplayAtOriginalDestination(run,audio);
                 else await CompleteRun(run);
@@ -1304,12 +1566,13 @@ public sealed partial class AppController : IDisposable
 
     async Task CompleteRun(Run run)
     {
-        if(run.Text.Length>0)SaveReview(run.Review);
+        if(run.Text.Length>0&&!run.AudioSaveFailed)SaveReview(run.Review);
         if(active!=run)return;
         BeginFinish(run);
         await run.FinishDestinationCheck;
         run.AutoInsertBlocked|=!run.CompletionGate.CanInsertAutomatically;
-        if(run.AutoInsertBlocked&&run.NormalCompletion&&run.Settings.AfterRecording==AfterRecordingAction.InsertDirectly)
+        if(!run.AudioSaveFailed&&run.AutoInsertBlocked&&run.NormalCompletion&&run.Settings.AfterRecording==AfterRecordingAction.InsertDirectly&&
+            run.Review.Reason!=WindowsTextDelivery.TextRangeUnavailableException.UserMessage)
             run.Review.Reason="Your text is ready. Use Insert when you return to the original field.";
         if(run.Settings.VerifyAfterRecording&&run.Text.Length>0&&!run.Review.DraftWithdrawn&&!run.AutoInsertBlocked)
             await WithdrawForReview(run,false);
@@ -1472,19 +1735,42 @@ public sealed partial class AppController : IDisposable
         return document;
     }
 
+    string UnsavedReviewMessage(string id) => History.Any(entry=>entry.Id==id)
+        ? "Could not save the pending Review. Copy your current text before exiting."
+        : "The text is only in memory. Copy it before exiting.";
+
+    static bool HasReviewText(ReviewDocument document) =>
+        document.Primary.Length>0||document.Verification.Length>0||document.OutputText.Length>0;
+
+    void SaveReviewAfterAudioFailure(ReviewDocument document, string audioError)
+    {
+        document.Reason=audioError;
+        SaveReview(document);
+        ConnectionMessage=!HasReviewText(document)?audioError:
+            IsReviewUnsaved(document.Id)?$"{audioError} {UnsavedReviewMessage(document.Id)}":
+            $"{audioError} The text was saved in Review.";
+    }
+
     public void SaveReview(ReviewDocument document)
     {
         document=CanonicalReview(document);
         if(IsHistoryInsertCopy(document.Id))return;
         if(document.IsPrivate){KeepPrivateReview(document);return;}
-        if(document.Primary.Length==0&&document.Verification.Length==0&&document.OutputText.Length==0)return;
+        if(!HasReviewText(document))return;
+        var historyUpdateFailed=false;
         if(History.Any(e=>e.Id==document.Id))
         {
             try{historyStore.Update(document);History=historyStore.Load();}
-            catch(Exception){ConnectionMessage="History changes could not be saved. Your saved Review text is preserved.";}
+            catch(Exception error)
+            {
+                Diagnostics.Error("update Review in history",error);
+                historyUpdateFailed=true;
+            }
         }
         if(!pending.Save(document))
-            ConnectionMessage="Protected saving failed. Review is in memory only: copy it before exiting.";
+            ConnectionMessage=UnsavedReviewMessage(document.Id);
+        else if(historyUpdateFailed)
+            ConnectionMessage="Review was saved. History could not be updated.";
     }
     public void DismissReview(string id)
     {
@@ -1513,7 +1799,7 @@ public sealed partial class AppController : IDisposable
             if(open.ReviewId==document.Id){open.Show();open.ShowStatus(document.Reason);if(activate)open.Activate();return;}
             open.Close();
         }
-        var window=new ReviewWindow(document,SaveReview,DismissReview,doc=>InsertReviewAtSelectedCursor(doc),ChooseReviewDestination){ShowActivated=activate};
+        var window=new ReviewWindow(document,SaveReview,DismissReview,doc=>InsertReviewAtSelectedCursor(doc,allowUnconfirmedPaste:true),ChooseReviewDestination){ShowActivated=activate};
         ConfigureReviewWindow(window);
         reviewWindow=window;window.Closed+=(_,_)=>{if(reviewWindow==window)reviewWindow=null;};
         window.Show();if(activate)window.Activate();
@@ -1606,9 +1892,9 @@ public sealed partial class AppController : IDisposable
     async Task<bool> PrepareForExit()
     {
         languageWindow?.Close();
-        CancelAudioImport();
         if(ClipboardBlocksExit())return false;
         exiting=true;
+        CancelAudioImport();
         // Serialize invalidation with any final readback publication, then drain
         // facts that won that race before saving and closing the process.
         foreach(var target in destinations.Values.Distinct())target.Invalidate();
@@ -1626,9 +1912,13 @@ public sealed partial class AppController : IDisposable
         if(exiting)return;
         if(DictionaryEditorDraft!=null&&!ConfirmDictionaryDraftExit()){ShowSettings();return;}
         if(ClipboardBlocksExit())return;
-        if((PrivateReviewCount>0||active?.Review.IsPrivate==true)&&!ConfirmPrivateExit())return;
-        if(PrivateReviewCount==0&&active?.Review.IsPrivate!=true&&IsBusy&&MessageBox.Show("Stop this session and exit? Received text and its original recording will be saved before closing.",
-            "Exit Local Dictation",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        if (SpeechSaveBlocksExit()) return;
+        var exitPrompt = ExitConfirmation(IsImporting, active?.Review.IsPrivate == false,
+            PrivateReviewCount > 0 || active?.Review.IsPrivate == true, IsReadingAloud,
+            readAloud?.CanSave == true && !speechSavedToHistory && !speechAudioSaved);
+        if (exitPrompt != null && MessageBox.Show(exitPrompt, "Exit Local Dictation", MessageBoxButton.YesNo,
+            MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (SpeechSaveBlocksExit()) return;
         // The confirmation pumps the dispatcher; insertion may have started while it was open.
         if(IsApplyingReview||reviewWindow?.IsApplying==true||inserting.Count>0)
         {ConnectionMessage="Wait for the insertion check before exiting.";Changed?.Invoke();return;}
@@ -1638,17 +1928,37 @@ public sealed partial class AppController : IDisposable
         if(pending.UnsavedIds.Count>0)
         {
             exiting=false;
-            MessageBox.Show("Some Review text is only in memory because protected saving failed. Copy or explicitly dismiss it before exiting.","Unsaved Review");
-            OpenLatestReview();return;
+            MessageBox.Show("Some Review changes could not be saved. Copy or explicitly dismiss them before exiting.","Unsaved Review");
+            if(Pending.FirstOrDefault(document=>IsReviewUnsaved(document.Id)) is {} unsaved)OpenReview(unsaved);
+            return;
         }
         System.Windows.Application.Current.Shutdown();
     }
+    static string? ExitConfirmation(bool importing, bool recording, bool privateText, bool reading, bool unsavedReading)
+    {
+        var consequences = new List<string>();
+        if (importing) consequences.Add("The import will stop. Saved results stay in History. Files still waiting will be skipped.");
+        if (recording) consequences.Add("Dictation will stop. Local Dictation will try to save the received text and captured audio before closing.");
+        if (privateText) consequences.Add("Any private recording will stop, and private dictation text will be discarded.");
+        if (reading) consequences.Add("Read aloud will stop.");
+        if (unsavedReading) consequences.Add("The current reading will be discarded. Cancel and save it from the Read aloud player to keep it.");
+        return consequences.Count == 0 ? null : "Exit Local Dictation?\n\n" + string.Join("\n\n", consequences);
+    }
+
+    bool SpeechSaveBlocksExit()
+    {
+        if (!savingSpeechHistory && !savingSpeech) return false;
+        MessageBox.Show("Wait for Read aloud to finish saving, then try Exit again.","Read aloud is saving");
+        return true;
+    }
+
     public void Dispose()
     {
         if (!stoppingPalaWatcher) palaUsbWatcher?.Dispose();
         palaBridge?.Dispose();
         disposed=true;ClipboardRecovery.Changed-=ClipboardRecoveryChanged;
         try { readAloud.Dispose(); } catch (Exception) { /* The output completes its own retirement. */ }
+        speechBanner?.Close();
         timer.Stop();reconnectTimer.Stop();historyRetentionTimer.Stop();resumeTimer.Stop();historyWindowTracker?.Dispose();input.Dispose();tray.Visible=false;tray.Dispose();active?.Cancel.Cancel();automation.Dispose();
     }
 }
