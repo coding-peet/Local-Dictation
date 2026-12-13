@@ -45,7 +45,7 @@ tested packages. It is not a portable environment export.
 ~~~
 
 The default SDK path is explicit. Global PATH and Windows startup are unchanged.
-The default published client directory is C:\Git\Local-Dictation\app.
+The default published client directory is D:\Git\Local-Dictation\app.
 You can override -DotnetPath, -BuildRoot and -AppDirectory.
 
 The SDK's artifacts layout places bin/obj under the external build root.

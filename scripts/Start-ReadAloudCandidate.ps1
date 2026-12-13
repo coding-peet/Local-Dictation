@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$CandidateRoot = 'C:\Git\Local-Dictation\build\local-speech-read-aloud',
-    [string]$ApiKeyDirectory = 'C:\Git\Local-Dictation\build\local-speech-candidate-20261122\app-keys',
+    [string]$CandidateRoot = (Join-Path $PSScriptRoot '..\..\build\local-speech-read-aloud'),
+    [string]$ApiKeyDirectory = (Join-Path $PSScriptRoot '..\..\build\local-speech-candidate-20261122\app-keys'),
     [ValidateRange(1, 65535)] [int]$Port = 48126
 )
 $ErrorActionPreference = 'Stop'

@@ -4,7 +4,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseArtifactsOutput>true</UseArtifactsOutput>
-    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">C:\AI\build\Local-Dictation\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == '' and Exists('D:\AI\build')">D:\AI\build\Local-Dictation\manual\dotnet</ArtifactsPath>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\build\windows\dotnet</ArtifactsPath>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
 </Project>

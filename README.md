@@ -10,6 +10,7 @@ generated from this repository; model weights and personal data stay outside Git
 ## Start here
 
 - [Product requirements](docs/PRODUCT_REQUIREMENTS.md): current expected behavior.
+- [Windows app backlog](docs/LOCAL_DICTATION_TODO.md): proposals and verification work.
 - [Offline user Help](src/LocalDictation.App/Help/index.html): published as
   Help.html; open it with Help or F1 in the app's main window.
 - [Fresh checkout, build, and recovery](docs/development/rebuild-and-recovery.md):
@@ -69,7 +70,7 @@ Prerequisites: Windows x64, a .NET 10 SDK, and access to the NuGet packages.
 Running the resulting app requires the .NET 10 Windows Desktop runtime.
 Python, a GPU, and model weights are not required to compile the client.
 
-Work in C:\Git\Local-Dictation\repo with ordinary branches. Do not create
+Work in D:\Git\Local-Dictation\repo with ordinary branches. Do not create
 additional worktrees. From the checkout root:
 
 ~~~powershell
@@ -77,16 +78,13 @@ additional worktrees. From the checkout root:
 ~~~
 
 This restores packages as needed, runs Core tests, and publishes Release output
-into C:\AI\build\Local-Dictation\client-candidate. It does not launch the client,
+into D:\AI\build\Local-Dictation\<run>\client-candidate. It does not launch the client,
 start/restart an API, capture audio, change startup registration, or deploy files.
 
-To use another installed SDK or separate build/output folders:
+To select an installed SDK explicitly:
 
 ~~~powershell
-.\scripts\Build.ps1 `
-    -DotnetPath C:\AI\tools\dotnet-10.0.403\dotnet.exe `
-    -BuildRoot C:\AI\build\Local-Dictation-restore `
-    -AppDirectory C:\Git\Local-Dictation\candidate-restore
+.\scripts\Build.ps1 -DotnetPath D:\AI\tools\dotnet-10.0.403\dotnet.exe
 ~~~
 
 The default AppDirectory is always client-candidate beneath the selected
@@ -107,10 +105,11 @@ API processes. See the recovery guide for details.
 
 ## Run on the configured development PC
 
-Launch the published client normally:
+To launch a candidate, use the exact path printed by Build.ps1.
+To launch the installed client instead, run
 
 ~~~powershell
-& 'C:\AI\build\Local-Dictation\client-candidate\LocalDictation.exe'
+& 'D:\Git\Local-Dictation\app\LocalDictation.exe'
 ~~~
 
 Do not run a candidate alongside the installed client. The client preserves an
@@ -166,13 +165,13 @@ tests does not prove current payload completeness or successful installation.
 
 | Purpose | Location on this PC |
 | --- | --- |
-| Canonical source | C:\Git\Local-Dictation\repo |
+| Canonical source | D:\Git\Local-Dictation\repo |
 | Implementation branch before integration | feature/native-windows |
-| Installed app | C:\Git\Local-Dictation\app |
-| Settings, pending Review, transcripts and retained audio | C:\AI\LocalDictation\data |
-| Operational logs and diagnostics | C:\AI\LocalDictation\logs and diagnostics |
+| Installed app | D:\Git\Local-Dictation\app |
+| Settings, pending Review, transcripts and retained audio | D:\AI\LocalDictation\data |
+| Operational logs and diagnostics | D:\AI\LocalDictation\logs and diagnostics |
 | Build output and candidate environment | C:\AI\build\Local-Dictation |
-| Candidate registry/imported models | C:\AI\LocalDictation\server-data and models |
+| Candidate registry/imported models | D:\AI\LocalDictation\server-data and models |
 | Existing production backend/original models | C:\AI\PalaNote-ASR |
 
 History, retained audio and pending Review use current-user Windows DPAPI.

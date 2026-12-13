@@ -17,7 +17,7 @@ validation reports are historical where they conflict with current requirements.
 
 On this PC, perform all source edits, tests, builds, commits, and pushes from:
 
-    C:\Git\Local-Dictation\repo
+    D:\Git\Local-Dictation\repo
 
 Use ordinary Git branches in this one folder. Do not create additional
 worktrees, even when an agent workflow normally recommends worktree isolation.
@@ -27,7 +27,7 @@ branch and local changes before switching. Preserve unrelated work.
 The former .worktrees/native-windows folder is a detached preservation copy.
 Do not edit, build, test, commit, or push from it. Do not remove it incidentally:
 a candidate service may still import its source until a controlled handover.
-Keep published app files outside the checkout, and models/user data in C:\AI.
+Keep published app files outside the checkout, and use the data locations below.
 At handoff, report the working folder, active branch, and latest commit.
 
 ## Agent continuity
@@ -55,16 +55,23 @@ unless requested. Preserve models, private data, and runtime environments.
 
 ## Source and runtime separation
 
-Canonical checkout: C:\Git\Local-Dictation\repo.
+Canonical checkout: D:\Git\Local-Dictation\repo.
 
-Published client: C:\Git\Local-Dictation\app.
-Client data: C:\AI\LocalDictation\data.
-Client logs: C:\AI\LocalDictation\logs.
-Windows build output: C:\Git\Local-Dictation\build\windows.
-Keep generated project build, candidate, and verification files under
-C:\Git\Local-Dictation, alongside but outside the repo and installed app.
-Use distinct candidate folders for simultaneous builds. For folder roles and
-cleanup guidance, see docs/development/rebuild-and-recovery.md.
+Published client: D:\Git\Local-Dictation\app.
+Client data: D:\AI\LocalDictation\data.
+Client logs: D:\AI\LocalDictation\logs.
+For each new build or test run, use a unique subdirectory under
+D:\AI\build\Local-Dictation or D:\AI\build\Kubo-Note. Use scripts\Build.ps1,
+scripts\Build-Note.ps1 or devices\kubo-note\tests\Invoke-Stage3HostTests.ps1.
+For other tools, allocate a path with Get-BuildRunPath first.
+Follow docs/development/workspace-layout.md for budgets and retention.
+Protect server-env, the shared NuGet packages and historical evidence.
+The project build, backups and archive paths are compatibility junctions.
+Never use them as scratch space. Use D:\AI\Codex\Workspaces\Pala Note
+for local task files and D:\Optotune_Peter\AI\Codex\Projects\Pala Note
+for reviewed project notes. Keep credentials, raw logs and recovery data local.
+Before the first cleanup present the exact paths, savings, exclusions and
+recovery procedure to Peter and wait for approval of the deletion list.
 Existing backend runtime and models: C:\AI\PalaNote-ASR.
 
 Keep generated binaries and real user data outside the checkout. Never

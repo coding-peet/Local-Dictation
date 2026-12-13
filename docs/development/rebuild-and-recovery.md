@@ -39,7 +39,7 @@ An ordinary source cleanup must not stop that production API.
 
 ## 2. Recover the canonical checkout
 
-On this PC, continue all development in C:\Git\Local-Dictation\repo with
+On this PC, continue all development in D:\Git\Local-Dictation\repo with
 ordinary branches. Do not create additional worktrees. If that folder already
 exists, inspect its branch and changes and continue there; do not clone over it,
 delete it, or replace its work. The detached former worktree is a preservation
@@ -49,8 +49,8 @@ Only when the canonical source folder is absent, use these commands to restore
 it. They create source files; they do not alter the installed app or runtime data:
 
 ~~~powershell
-git clone --branch feature/native-windows --single-branch https://github.com/coding-peet/Local-Dictation.git C:\Git\Local-Dictation\repo
-Set-Location C:\Git\Local-Dictation\repo
+git clone --branch feature/native-windows --single-branch https://github.com/coding-peet/Local-Dictation.git D:\Git\Local-Dictation\repo
+Set-Location D:\Git\Local-Dictation\repo
 git status --short --branch
 git rev-parse HEAD
 ~~~
@@ -60,7 +60,7 @@ Do not paste credentials into project files, agent prompts, or command examples.
 
 ## Local project folders
 
-Use C:\Git\Local-Dictation as the project root on this PC. Keep source and
+Use D:\Git\Local-Dictation as the project root on this PC. Keep source and
 runnable output in sibling folders.
 
 | Folder | Contents |
@@ -68,9 +68,14 @@ runnable output in sibling folders.
 | repo | Source, tests and documentation |
 | app | Installed Local Dictation application |
 | candidate-* | Separate Windows or firmware candidates and their build records |
-| build\windows | .NET build intermediates and the default client-candidate |
-| build\verification | Verification evidence worth keeping |
-| archive | Older firmware images and build evidence that still support recovery |
+| bridge-dependencies | Runtime dependencies for the installed Bridge |
+| build | Junction to protected historical output in D:\AI\Codex\Backups\Pala Note\legacy-build |
+| backups | Junction to the recovery folder under the same protected root |
+| archive | Junction to the historical archive under that root |
+
+The [workspace layout](workspace-layout.md) lists the current cache, shared
+documents and local work locations. Keep historical links for old receipts.
+Use D:\AI\build for new runs.
 
 Before cleanup, check that a retained candidate or rollback copy is complete.
 Keep the installed client and verified rollback material. Project data,
@@ -83,10 +88,7 @@ Install/provide a .NET 10 SDK on Windows x64. An installed SDK path can be found
 with `Get-Command dotnet`. On the configured PC use the existing portable SDK:
 
 ~~~powershell
-.\scripts\Build.ps1 `
-    -DotnetPath C:\AI\tools\dotnet-10.0.403\dotnet.exe `
-    -BuildRoot C:\Git\Local-Dictation\build\restore `
-    -AppDirectory C:\Git\Local-Dictation\candidate-restore
+.\scripts\Build.ps1 -DotnetPath D:\AI\tools\dotnet-10.0.403\dotnet.exe
 ~~~
 
 The command restores NuGet packages as needed, runs Core tests, and publishes
@@ -94,10 +96,9 @@ Release output into the separate app folder. It can use already cached packages;
 otherwise configured package feeds must be reachable. It does not start the
 client/API, capture audio, or replace the existing installed application.
 
-With no -BuildRoot, the script uses C:\Git\Local-Dictation\build\windows
-on this PC. With no -AppDirectory, it publishes to client-candidate beneath
-that build root. Use a separate -BuildRoot and -AppDirectory for parallel
-candidates. Deployment is a separate step.
+Each default run uses D:\AI\build\Local-Dictation\<run>\client-candidate
+for the published client. See [workspace layout](workspace-layout.md) for
+cache locations, budgets and recovery. Deployment is a separate step.
 Both build and publish output must be separate from the installed app, checkout,
 configured-PC data/backend locations, and running client directories. Junction
 and symbolic-link aliases are rejected. Client paths are checked before tests
@@ -166,7 +167,7 @@ candidate, creates its private key files on first use, and reads the paths to
 the installed Lili voice from the existing Bridge speech profile.
 
 ~~~powershell
-$candidate = 'C:\Git\Local-Dictation\build\local-speech-candidate-20261122'
+$candidate = 'D:\Git\Local-Dictation\build\local-speech-candidate-20261122'
 New-Item -ItemType Directory -Path $candidate -Force | Out-Null
 .\scripts\Start-CandidateServer.ps1 `
     -Port 48126 `
@@ -176,7 +177,16 @@ New-Item -ItemType Directory -Path $candidate -Force | Out-Null
 ~~~
 
 The Local Dictation key grants speech, transcription and model management
-to the native client. The Bridge key grants transcription. Both keys bind
+to the native client. The Bridge key initially grants transcription. To enable a selected Note
+speech model, the operator can add speech to this key in its existing private
+registry. From the checkout, run the following only for the intended installation.
+
+~~~powershell
+py -B server/provision_candidate_keys.py D:\AI\LocalDictation\api-keys --enable-bridge-speech
+~~~
+
+This updates the registered Bridge permission without rotating credentials.
+The API checks the registry on each request. Both keys bind
 to the configured loopback endpoint. Supply the path to the corresponding
 private file through the client process environment.
 
@@ -193,6 +203,12 @@ owns its private file. The service authorizes requests using the digests in
 `app-keys\registry.json`.
 
 `GET /health` reports candidate readiness. The speech endpoint is
+For Read aloud Auto, the current API environment includes the pinned
+`py3langid` dependency from `server/requirements-api.txt`. The desktop client
+resolves the language through the speech-scoped, loopback-only
+`POST /v1/audio/speech/language` endpoint before it requests audio. Language
+detection runs locally and keeps the chosen speech model.
+
 `POST /v1/audio/speech` with a Bearer key that has the speech permission and
 a JSON body such as `{"input":"Toto je skúška syntézy hlasu."}`. It returns
 24 kHz PCM WAV with `X-Speech-Backend: cpu`. This candidate accepts up to 500
@@ -200,7 +216,7 @@ characters per Slovak Lili request. The first-release plan tracks chapter
 playback, the API settings page and additional voices as later tasks.
 
 The installed Windows client and managed Bridge use separate keys in
-C:\AI\LocalDictation\api-keys for the default loopback address.
+D:\AI\LocalDictation\api-keys for the default loopback address.
 Keep the directory private to the Windows user. The client starts the keyed
 API with the existing Piper Lili profile when it finds this directory in the
 standard installation. Candidate profiles can still supply explicit keys.
@@ -223,7 +239,7 @@ service on the same GPU.
 
 ## 5. Continue with a new agent
 
-Open C:\Git\Local-Dictation\repo as the agent's workspace. Give it the task, then
+Open D:\Git\Local-Dictation\repo as the agent's workspace. Give it the task, then
 ask it to read `AGENTS.md` and `docs/PRODUCT_REQUIREMENTS.md`. It should inspect
 the branch, current changes, and validation status before editing.
 

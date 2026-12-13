@@ -4,12 +4,15 @@ param(
     [int]$Port = 48125,
     [string]$Environment = 'C:\AI\build\Local-Dictation\server-env',
     [string]$ModelRoot = 'C:\AI\PalaNote-ASR\models',
-    [string]$DataRoot = 'C:\AI\LocalDictation\server-data',
+    [string]$DataRoot,
     [string]$ApplicationKeyDirectory,
     [string]$PiperProfile
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
+$installedHome = if ($env:LOCAL_DICTATION_HOME) { $env:LOCAL_DICTATION_HOME } else { 'C:\AI\LocalDictation' }
+$installedDataRoot = [IO.Path]::GetFullPath((Join-Path $installedHome 'server-data'))
+if ([string]::IsNullOrWhiteSpace($DataRoot)) { $DataRoot = $installedDataRoot }
 if ($Port -eq 8123) { throw 'Port 8123 is reserved for the existing deployed batch server.' }
 if (-not (Test-Path -LiteralPath (Join-Path $Environment 'pyvenv.cfg'))) {
     throw 'Run Setup-CandidateServer.ps1 first.'
@@ -30,8 +33,8 @@ $script = Join-Path $repoRoot 'server\api_main.py'
 # The installed client uses the ordinary port and data folder on auto-start.
 # Explicit candidate arguments continue to select their own files.
 if ($Port -eq 48125 -and -not $ApplicationKeyDirectory -and -not $PiperProfile -and
-    [IO.Path]::GetFullPath($DataRoot) -eq 'C:\AI\LocalDictation\server-data') {
-    $installedKeys = 'C:\AI\LocalDictation\api-keys'
+    [IO.Path]::GetFullPath($DataRoot) -eq $installedDataRoot) {
+    $installedKeys = Join-Path $installedHome 'api-keys'
     if (Test-Path -LiteralPath $installedKeys) {
         $ApplicationKeyDirectory = $installedKeys
         $PiperProfile = Join-Path $env:LOCALAPPDATA 'PalaBridge\speech-voice.json'

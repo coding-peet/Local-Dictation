@@ -1,11 +1,13 @@
 [CmdletBinding()]
 param(
-    [string]$DotnetPath = 'C:\AI\tools\dotnet-10.0.403\dotnet.exe',
+    [string]$DotnetPath = 'D:\AI\tools\dotnet-10.0.403\dotnet.exe',
     [string]$BuildRoot,
     [string]$AppDirectory
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
+$projectRoot = Split-Path $repoRoot -Parent
+$dataHome = if ($env:LOCAL_DICTATION_HOME) { $env:LOCAL_DICTATION_HOME } else { 'C:\AI\LocalDictation' }
 
 function Get-NormalizedDirectory([string]$Path) {
     $absolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
@@ -31,17 +33,29 @@ function Assert-NoReparseDirectory([string]$Path) {
 }
 
 if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
-    $BuildRoot = Join-Path (Split-Path $repoRoot -Parent) 'build\windows'
+    . (Join-Path $PSScriptRoot 'BuildStorage.ps1')
+    $BuildRoot = Get-BuildRunPath -Project Local-Dictation
 }
 $BuildRoot = Get-NormalizedDirectory $BuildRoot
 if ([string]::IsNullOrWhiteSpace($AppDirectory)) {
     $AppDirectory = Join-Path $BuildRoot 'client-candidate'
 }
 $AppDirectory = Get-NormalizedDirectory $AppDirectory
+$cache = 'D:\AI\Codex\Cache\Local-Dictation\NuGet'
+if (-not (Test-Path -LiteralPath $cache -PathType Container)) {
+    $cache = Join-Path $projectRoot 'build\windows\dotnet-home\.nuget\packages'
+}
 $protectedDirectories = @(
-    @{ Path = 'C:\Git\Local-Dictation\app'; Reason = 'the installed app' },
+    @{ Path = (Join-Path $projectRoot 'app'); Reason = 'the installed app' },
+    @{ Path = 'C:\Git\Local-Dictation\app'; Reason = 'the installed app alias' },
+    @{ Path = 'C:\AI\build\Local-Dictation\server-env'; Reason = 'the running Python server' },
+    @{ Path = 'D:\AI\PalaNote-ASR'; Reason = 'the shared models' },
+    @{ Path = 'D:\AI\LocalDictation'; Reason = 'private client data' },
+    @{ Path = (Join-Path $projectRoot 'backups'); Reason = 'recovery copies' },
+    @{ Path = 'D:\AI\Codex\Backups\Pala Note'; Reason = 'private project recovery files' },
+    @{ Path = $cache; Reason = 'the shared package cache' },
     @{ Path = $repoRoot; Reason = 'the source checkout' },
-    @{ Path = 'C:\AI\LocalDictation'; Reason = 'private data and runtime files' },
+    @{ Path = $dataHome; Reason = 'private data and runtime files' },
     @{ Path = 'C:\AI\PalaNote-ASR'; Reason = 'the existing backend and models' }
 )
 foreach ($directory in @($BuildRoot, $AppDirectory)) {
@@ -79,12 +93,23 @@ if (-not (Test-Path -LiteralPath $DotnetPath -PathType Leaf)) {
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-$env:DOTNET_CLI_HOME = Join-Path $BuildRoot 'dotnet-home'
-& $DotnetPath test (Join-Path $repoRoot 'tests\LocalDictation.Core.Tests\LocalDictation.Core.Tests.csproj') --nologo --artifacts-path (Join-Path $BuildRoot 'dotnet')
-if ($LASTEXITCODE -ne 0) { throw 'Native core tests failed; publish was not run.' }
-# A client may have been started while tests ran. Recheck before writing payload.
-Assert-NoRunningClientOverlap
-& $DotnetPath publish (Join-Path $repoRoot 'src\LocalDictation.App\LocalDictation.App.csproj') -c Release --no-self-contained -o $AppDirectory --nologo --artifacts-path (Join-Path $BuildRoot 'dotnet')
-if ($LASTEXITCODE -ne 0) { throw 'Native publish failed.' }
+$previousHome = $env:DOTNET_CLI_HOME
+$previousPackages = $env:NUGET_PACKAGES
+try {
+    $env:DOTNET_CLI_HOME = Join-Path $BuildRoot 'dotnet-home'
+    if (-not $env:NUGET_PACKAGES) {
+        Assert-NoReparseDirectory $cache
+        $env:NUGET_PACKAGES = $cache
+    }
+    & $DotnetPath test (Join-Path $repoRoot 'tests\LocalDictation.Core.Tests\LocalDictation.Core.Tests.csproj') --nologo --artifacts-path (Join-Path $BuildRoot 'dotnet')
+    if ($LASTEXITCODE -ne 0) { throw 'Native core tests failed; publish was not run.' }
+    # A client may have been started while tests ran. Recheck before writing payload.
+    Assert-NoRunningClientOverlap
+    & $DotnetPath publish (Join-Path $repoRoot 'src\LocalDictation.App\LocalDictation.App.csproj') -c Release --no-self-contained -o $AppDirectory --nologo --artifacts-path (Join-Path $BuildRoot 'dotnet')
+    if ($LASTEXITCODE -ne 0) { throw 'Native publish failed.' }
+} finally {
+    $env:DOTNET_CLI_HOME = $previousHome
+    $env:NUGET_PACKAGES = $previousPackages
+}
 Write-Output "Candidate published: $AppDirectory\LocalDictation.exe"
 Write-Output 'Deployment is separate. This command did not launch the client, restart APIs, or change startup/TypeWhisper settings.'

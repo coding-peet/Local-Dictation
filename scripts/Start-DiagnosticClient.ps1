@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$AppDirectory = 'C:\Git\Local-Dictation\app',
-    [string]$DataRoot = 'C:\AI\LocalDictation',
+    [string]$AppDirectory = (Join-Path $PSScriptRoot '..\..\app'),
+    [string]$DataRoot = $(if ($env:LOCAL_DICTATION_HOME) { $env:LOCAL_DICTATION_HOME } else { 'C:\AI\LocalDictation' }),
     [switch]$ExposeTestBanner
 )
 $ErrorActionPreference = 'Stop'
