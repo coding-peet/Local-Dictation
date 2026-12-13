@@ -150,7 +150,7 @@ time_t rtcUtcEpoch() {
 bool rtcApplyBridgeUtc(time_t epoch) {
   struct tm utc;
   if (!gmtime_r(&epoch, &utc) || utc.tm_year < 124 || utc.tm_year > 199) return false;
-  // Leave a ticking clock alone within normal USB latency and one-second RTC resolution.
+  // Leave a ticking clock alone within normal link latency and one-second RTC resolution.
   time_t chip = rtcUtcEpoch();
   if (chip < epoch - 1 || chip > epoch + 1) {
     if (!rtcWriteUtcTm(utc)) return false;

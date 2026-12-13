@@ -16,8 +16,39 @@ constexpr char kRecordKey[] = "web_auth_v1";
 constexpr char kOpenAccessKey[] = "allow_no_pw";
 constexpr char kCookieName[] = "pala_note_session=";
 // Keep the inline login script limited to this hash in the response policy.
-constexpr char kLoginEyeScript[] =
-    "const p=document.getElementById('login-password'),b=document.getElementById('login-eye');const show=b.title;b.hidden=false;b.onclick=()=>{const visible=p.type==='password';p.type=visible?'text':'password';const label=visible?b.dataset.hide:show;b.setAttribute('aria-pressed',String(visible));b.setAttribute('aria-label',label);b.title=label;};";
+constexpr char kLoginScript[] =
+    "const password = document.getElementById('login-password');\n"
+    "const eye = document.getElementById('login-eye');\n"
+    "const show = eye.title;\n"
+    "eye.hidden = false;\n"
+    "eye.onclick = () => {\n"
+    "  const visible = password.type === 'password';\n"
+    "  password.type = visible ? 'text' : 'password';\n"
+    "  const label = visible ? eye.dataset.hide : show;\n"
+    "  eye.setAttribute('aria-pressed', String(visible));\n"
+    "  eye.setAttribute('aria-label', label);\n"
+    "  eye.title = label;\n"
+    "};\n"
+    "const content = document.getElementById('login-content');\n"
+    "const progress = document.getElementById('login-progress');\n"
+    "const pendingMessage = document.getElementById('login-status');\n"
+    "document.getElementById('login-form').addEventListener('submit', event => {\n"
+    "  if (content.hidden) {\n"
+    "    event.preventDefault();\n"
+    "    return;\n"
+    "  }\n"
+    "  if (password.type === 'text') eye.onclick();\n"
+    "  content.hidden = true;\n"
+    "  progress.hidden = false;\n"
+    "  pendingMessage.textContent = pendingMessage.dataset.pending;\n"
+    "});\n"
+    "window.addEventListener('pageshow', event => {\n"
+    "  if (!event.persisted || !content.hidden) return;\n"
+    "  password.value = '';\n"
+    "  progress.hidden = true;\n"
+    "  content.hidden = false;\n"
+    "  pendingMessage.textContent = '';\n"
+    "});\n";
 
 struct Credential {
   uint8_t salt[kSaltBytes];
@@ -124,30 +155,73 @@ void sendLogin(WebServer& server, const note_error::Message* error = nullptr) {
   String content = String("<!doctype html><html lang='") + viewerLocale() + "'><meta charset='utf-8'>"
       "<meta name='viewport' content='width=device-width,initial-scale=1'>"
       "<meta name='referrer' content='same-origin'><title>" + String(viewerText(ViewerId::NoteSignIn)) + "</title>"
-      "<style>:root{color-scheme:light dark;font:1em system-ui}main{max-width:24rem;"
+      "<link rel='icon' type='image/png' href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQAAAACFI5MzAAABw0lEQVR42u3WsU7kMBAA0ImMZDpTUpzIL2xJgda/dOUW6GxYBL9lREF5v+D8gaVrIl0U34y9bOI4RoCQQDqncZIn2ePJZGTwpQuqVKlS5f+QXpXEtkUR7xfDq5RFf72IbycOVEEMtAUB4OsyAjAcBhXlYZIBoKHV2iAjm6QHoNFEGZpM8DVJD6konDOKmYkLYjFAlAEygSguk/EgBmJCjiL7g+i5UATS0XZR6D6NzUYZczG0KS0wtJjeVJQWdM9T0TTNmtDKJBQne5s040HsUhjKJgpL1+Eo1xSbAW7EXFpKceNJhEt2islvwsc7llGUxs9EzoVR/bCi8CD2pVyP4oEiMih+KboN4thcHE1kVOi9A88k/hSLrjxJL0uy7P6fK/YtMjWeSf7GZ5bJc+dvvMgEk7nvPOxeaiCRm26ES2gefS52gHNonnIBO/xoLVsRbfutsH4hVGD6Z/8L5XFVFMnvXDZBDM/kbrNTHCXdKTYcf3cWxPJM7s92kkRkcnsapPOZ7OG6LK1YlSd9dbEue709EZ3vjieESYyCtsMml4p8TR6s0vIPNjS5lGfnLRX2IgeyWG/q/eLqabBKlSpVqnxc/gEpcdAS8Iv7TAAAAABJRU5ErkJggg=='>"
+      "<style>"
+      ":root{color-scheme:light dark;font:1em system-ui;--page:#fef7ff;--container:#f3edf7;--text:#1d1b20;--accent:#6750a4;--secondary-container:#e8def8}\n"
+      "@media(prefers-color-scheme:dark){:root{--page:#141218;--container:#211f26;--text:#e6e0e9;--accent:#d0bcff;--secondary-container:#4a4458}}\n"
+      "body{background:var(--page);color:var(--text)}\n"
+      "[hidden]{display:none!important}\n"
+      ".sign-in-progress{border-radius:1.5rem;padding:1rem}\n"
+      ".sign-in-progress {\n"
+      "  display: grid;\n"
+      "  place-content: center;\n"
+      "  justify-items: center;\n"
+      "  gap: 1.15rem;\n"
+      "  min-height: 10rem;\n"
+      "  background: var(--container);\n"
+      "  color: var(--text);\n"
+      "  text-align: center;\n"
+      "}\n"
+      ".sign-in-track {\n"
+      "  display: block;\n"
+      "  width: min(15rem, 62vw);\n"
+      "  height: 4px;\n"
+      "  overflow: hidden;\n"
+      "  border-radius: 999px;\n"
+      "  background: var(--secondary-container);\n"
+      "}\n"
+      ".sign-in-track span {\n"
+      "  display: block;\n"
+      "  width: 38%;\n"
+      "  height: 100%;\n"
+      "  border-radius: inherit;\n"
+      "  background: var(--accent);\n"
+      "  animation: sign-in-travel 1.3s cubic-bezier(.4, 0, .2, 1) infinite;\n"
+      "}\n"
+      "@keyframes sign-in-travel {\n"
+      "  from { transform: translateX(-105%); }\n"
+      "  to { transform: translateX(275%); }\n"
+      "}\n"
+      "@media (prefers-reduced-motion: reduce) {\n"
+      "  .sign-in-track span { animation: none; transform: translateX(80%); }\n"
+      "}\n"
+      "main{max-width:24rem;"
       "margin:8vh auto;padding:1.25rem}form,label{display:grid;gap:.75rem}input,button"
       "{font:inherit;padding:.65rem;border-radius:.55rem;border:1px solid GrayText}"
       "button{justify-self:start}.password{position:relative}.password input{box-sizing:border-box;"
       "width:100%;padding-right:3rem}.password button{position:absolute;right:.25rem;top:.15rem;"
       "bottom:.15rem;padding:0 .6rem;border:0;background:transparent;color:inherit;cursor:pointer}"
-      ".password input::-ms-reveal{display:none}</style><main><h1>" + String(viewerText(ViewerId::SignInToNote)) + "</h1>";
+      ".password input::-ms-reveal{display:none}</style><main><div id='login-content'><h1>" + String(viewerText(ViewerId::SignInToNote)) + "</h1>";
   if (error) content += String("<p role='alert'>") + (palaUiLanguage() == "sk" ? error->slovak : error->english) + "</p>";
   if (noteAccessConfigured()) {
-    content += String("<form method='post' action='/login'><label for='login-password'>") + viewerText(ViewerId::NotePassword) + "</label>"
+    content += String("<form id='login-form' method='post' action='/login'><label for='login-password'>") + viewerText(ViewerId::NotePassword) + "</label>"
                  "<div class='password'><input id='login-password' type='password' name='password' "
                  "minlength='8' maxlength='48' autocomplete='current-password' required autofocus>"
                  "<button id='login-eye' type='button' aria-controls='login-password' aria-label='" + String(viewerText(ViewerId::ShowPassword)) + "' "
                  "title='" + String(viewerText(ViewerId::ShowPassword)) + "' data-hide='" + viewerText(ViewerId::HidePassword) + "' aria-pressed='false' hidden>&#128065;&#65038;</button></div>"
-                 "<button type='submit'>" + String(viewerText(ViewerId::SignIn)) + "</button></form><script>";
-    content += kLoginEyeScript;
+                 "<button type='submit'>" + String(viewerText(ViewerId::SignIn)) + "</button></form></div>"
+                 "<section id='login-progress' class='sign-in-progress' role='status' hidden>"
+                 "<span class='sign-in-track' aria-hidden='true'><span></span></span>"
+                 "<strong id='login-status' data-pending='" + viewerText(ViewerId::SigningIn) + "'></strong></section><script>";
+    content += kLoginScript;
     content += "</script>";
   } else {
-    content += String("<p>") + viewerText(ViewerId::SetTheNotePasswordInNoteSettings) + "</p>";
+    content += String("<p>") + viewerText(ViewerId::SetTheNotePasswordInNoteSettings) + "</p></div>";
   }
   content += "</main>";
   server.sendHeader("Content-Security-Policy",
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
-      "script-src 'sha256-EtIO2TiD3JkgNaio9OigoKO/XXtnAy7nnJagovX/aHM='");
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+      "script-src 'sha256-Ilh/n4YQEq28W1I5RpAU4i4bvve/JKapXYArOpIglXA='");
   server.sendHeader("X-Frame-Options", "DENY");
   server.send(error ? 401 : 200, "text/html; charset=utf-8", content);
 }
@@ -179,7 +253,7 @@ const note_error::Message* noteAccessSetPasswordRequired(bool required) {
   return nullptr;
 }
 
-bool noteAccessSessionValid(NoteConfigTransport transport, const String& token) {
+bool noteAccessSessionValid(NoteConfigTransport transport, const String& token, bool renew) {
   if (transport == NoteConfigTransport::Usb || token.length() != kTokenBytes * 2) return false;
   auto& session = sessionFor(transport);
   if (session.token.length() != kTokenBytes * 2) return false;
@@ -189,7 +263,7 @@ bool noteAccessSessionValid(NoteConfigTransport transport, const String& token) 
     return false;
   }
   if (!constantEqual(session.token.c_str(), token.c_str(), kTokenBytes * 2)) return false;
-  session.lastSeen = now;
+  if (renew) session.lastSeen = now;
   return true;
 }
 
@@ -233,7 +307,8 @@ bool noteAccessGuardHttp(WebServer& server) {
   if (!noteAccessPasswordRequired()) return true;
   const String uri = server.uri();
   if (uri == "/login" && (server.method() == HTTP_GET || server.method() == HTTP_POST)) return true;
-  if (noteAccessSessionValid(NoteConfigTransport::Web, cookieToken(server.header("Cookie")))) return true;
+  const bool passiveStatus = server.method() == HTTP_GET && uri == "/api/note-settings/status";
+  if (noteAccessSessionValid(NoteConfigTransport::Web, cookieToken(server.header("Cookie")), !passiveStatus)) return true;
   if (uri.startsWith("/api/")) {
     server.send(401, "application/json; charset=utf-8",
         noteAccessConfigured()

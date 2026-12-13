@@ -646,16 +646,18 @@ bool startBluetoothHomeDelivery() { return startBluetoothWindow(BluetoothWindow:
 bool bluetoothHomeDeliveryOpen() { return running.load() && deliveryMode; }
 bool bluetoothEnrollmentAvailable() { return palaBluetoothEnabled(); }
 #if PALA_STAGE3
-void noteBluetoothArchiveActivity() {
+static void touchBluetoothCompanion(uint32_t idleMs) {
   if (!running.load() || !keyReady || deliveryMode || connection.load() == kDisconnected ||
       connectionGeneration.load() != preparedGeneration) return;
   const bool enrolling = enrollmentMode.load();
-  if (!archiveWindow.touch(millis(), linkPeer.c_str(), enrolling)) return;
+  if (!archiveWindow.touch(millis(), linkPeer.c_str(), enrolling, idleMs)) return;
   if (enrolling) {
     bluetoothEnrollmentConfirm(false);
     enrollmentMode.store(false);
   }
 }
+void noteBluetoothArchiveActivity() { touchBluetoothCompanion(ArchiveWindow::idleMs); }
+void noteBluetoothSettingsActivity(uint32_t idleMs) { touchBluetoothCompanion(idleMs); }
 bool bluetoothArchiveWindowActive() { return running.load() && archiveWindow.recent(millis()); }
 #endif
 bool startBluetoothEnrollment() {
@@ -783,6 +785,7 @@ bool bluetoothHomeDeliveryOpen() { return false; }
 bool bluetoothEnrollmentAvailable() { return false; }
 #if PALA_STAGE3
 void noteBluetoothArchiveActivity() {}
+void noteBluetoothSettingsActivity(uint32_t) {}
 bool bluetoothArchiveWindowActive() { return false; }
 #endif
 bool startBluetoothEnrollment() { return false; }

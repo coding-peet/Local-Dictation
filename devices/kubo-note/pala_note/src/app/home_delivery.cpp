@@ -31,6 +31,9 @@ String homeSnapshotPayload() {
 struct RetainedManualHome {
   uint32_t generation;
   bool hasResult;
+#if PALA_WORKSPACE_CALENDAR
+  bool workspaceRefreshed;
+#endif
   ManualHomeFeedback feedback;
 };
 RTC_DATA_ATTR RetainedManualHome lastManual{};
@@ -39,6 +42,13 @@ uint32_t manualPending = 0;
 bool deliveredDuringManual = false;
 bool homeResultChanged = false;
 int lastPaintedWaiting = -1;
+#if PALA_WORKSPACE_CALENDAR
+bool lastPaintedWorkspaceOffline = false;
+
+bool retainedWorkspaceOffline() {
+  return lastManual.hasResult && lastManual.workspaceRefreshed && !workspaceCalendarFresh();
+}
+#endif
 
 bool parseCounts(const String& payload, char (&day)[11], unsigned& delivered, unsigned& waiting) {
   int consumed = 0;
@@ -53,7 +63,7 @@ void startManualHomeRefresh() {
   if (++lastManual.generation == 0) ++lastManual.generation;
   manualPending = lastManual.generation;
 #if PALA_WORKSPACE_CALENDAR
-  requestWorkspaceCalendarRefresh();
+  requestManualWorkspaceRefresh();
 #endif
   deliveredDuringManual = false;
 }
@@ -63,11 +73,19 @@ uint32_t manualHomeRefreshRequest() { return manualPending; }
 bool completeManualHomeRefresh(uint32_t request, HomeRefreshResult result) {
   if (!request || request != manualPending) return false;
   manualPending = 0;
+#if PALA_WORKSPACE_CALENDAR
+  if (result != HomeRefreshResult::Error && manualWorkspaceRefreshFailed())
+    result = HomeRefreshResult::WorkspaceOffline;
+#endif
   if (!deliveredDuringManual) {
     ManualHomeFeedback feedback{result, {}};
     const String local = utcToLocalDeviceLabel(currentUtcIso());
     if (local.length() == 16) memcpy(feedback.localTime, local.c_str() + 11, 5);
     lastManual.feedback = feedback;
+#if PALA_WORKSPACE_CALENDAR
+    lastManual.workspaceRefreshed = result != HomeRefreshResult::Error &&
+                                     result != HomeRefreshResult::WorkspaceOffline && workspaceCalendarFresh();
+#endif
     lastManual.hasResult = true;
   }
   homeResultChanged = true;
@@ -84,12 +102,26 @@ void manualHomeDeliveryCommitted() {
 const ManualHomeFeedback* manualHomeFeedbackForRow(int waiting) {
   lastPaintedWaiting = waiting;
   homeResultChanged = false;
+#if PALA_WORKSPACE_CALENDAR
+  lastPaintedWorkspaceOffline = waiting == 0 && retainedWorkspaceOffline();
+  if (lastPaintedWorkspaceOffline) {
+    // Preserve the last gesture and its time, but match the two cached views
+    // after a wake or after the data grows stale.
+    static ManualHomeFeedback cachedFeedback;
+    cachedFeedback = lastManual.feedback;
+    cachedFeedback.result = HomeRefreshResult::WorkspaceOffline;
+    return &cachedFeedback;
+  }
+#endif
   return waiting == 0 && lastManual.hasResult ? &lastManual.feedback : nullptr;
 }
 
 bool manualHomeFeedbackNeedsRedraw() {
 #if PALA_STAGE3
   if (lastPaintedWaiting != recorderAwaitingFilingCount()) return true;
+#endif
+#if PALA_WORKSPACE_CALENDAR
+  if (lastPaintedWaiting == 0 && lastPaintedWorkspaceOffline != retainedWorkspaceOffline()) return true;
 #endif
   return homeResultChanged;
 }

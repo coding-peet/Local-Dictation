@@ -43,5 +43,8 @@ int main() {
   assert(cacheStatus(updated + 1, updated, true, true) == Status::Offline);
   assert(cacheStatus(updated + 24 * 60 * 60, updated, true, true) == Status::Unavailable);
   assert(cacheStatus(updated + 1, updated, false, false) == Status::Unavailable);
-  assert(cacheStatus(updated - 1, updated, true, false) == Status::Unavailable);
+  assert(cacheStatus(updated - 1, updated, true, false) == Status::Online);
+  assert(cacheStatus(updated - 2, updated, true, false) == Status::Online);
+  assert(cacheStatus(updated - 2, updated, true, true) == Status::Offline);
+  assert(cacheStatus(updated - 3, updated, true, false) == Status::Unavailable);
 }

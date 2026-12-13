@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -30,7 +31,7 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
 }
 
-function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, count = 0, hash = '', bridgeAddress, language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
+function fixture({ connectionStatus = false, memoryTrash, transport = 'BLE', portal = false, archive, count = 0, hash = '', bridgeAddress, language = 'en', name = 'Willow', displayPages, sleepMinutes, syncTiming, pageWrap, preferBluetooth, bridge, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, health, storageAudit, confirmation, locked = false, failGet, developerMode } = {}, { html = settings, remoteFetch } = {}) {
   const script = html.split('<script>')[1].split('</script>')[0].replace(/\brefresh\(\);\s*$/, '');
   const elements = new Map();
   const buttons = [];
@@ -48,6 +49,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
     return node;
   });
   let connected = true;
+  let probeOverride;
   let targetKey = 'note-a';
   let writePermission = 'synthetic-nonce';
   let retention = 90;
@@ -61,6 +63,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
   window.sessionStorage = {setItem: (key, value) => archiveStorage.set(key, value)};
   window.location = {assign: path => { window.destination = path; }};
   const context = vm.createContext({
+    performance: { now: () => 0 },
     setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; },
     clearTimeout: id => timers.delete(id),
     location: { hash },
@@ -81,6 +84,12 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
     },
     fetch: remoteFetch ?? (async (_url, options) => {
       assert.equal(options.headers['X-Pala-Settings'], '1');
+      if (_url === '/api/note-settings/status') {
+        if (probeOverride) return typeof probeOverride === 'function' ? probeOverride() : probeOverride;
+        if (options.headers['X-Pala-CSRF'] !== writePermission) return {ok: false, status: 403};
+        const state = connected ? (transport === 'USB' ? 'usb-attached' : 'ble-recent') : 'absent';
+        return {ok: true, json: async () => portal ? {connected} : {state}};
+      }
       const data = options.body ? JSON.parse(options.body) : { op: 'get' };
       if (data.op === 'get' && failGet) {
         const failure = failGet();
@@ -93,6 +102,8 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
       calls.push(data);
       let reply = { ok: true };
       switch (data.op) {
+        case 'settings.activity':
+          break;
         case 'get':
           if (locked && connected) {
             reply = { ok: false, access: 'locked', language, transport, csrf: writePermission, bridge,
@@ -100,7 +111,7 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
             break;
           }
           reply = {
-            ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal, archive },
+            ...reply, ok: connected, csrf: writePermission, transport, capabilities: { devicePortal: portal, archive, connectionStatus },
             targetKey: connected ? targetKey : undefined,
             device: connected ? { name, language, memoryTrash, displayPages, sleepMinutes, syncTiming, bridgeAddress,
               pageWrap, preferBluetooth, recorderFirst, webPasswordConfigured, webPasswordRequired, weeklyCodexLimit, wifiEnabled, bluetoothEnabled, developerMode,
@@ -195,6 +206,8 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
     label: key => labels.find(node => node.dataset.noteText === key).textContent,
     title: () => vm.runInContext('document.title', context),
     disconnect() { connected = false; },
+    reconnect() { connected = true; },
+    probeReply(reply) { probeOverride = reply; },
     selectOtherNote() { targetKey = 'note-b'; },
     expireWritePermission() { writePermission = 'renewed-nonce'; },
     refresh: () => vm.runInContext('refresh()', context),
@@ -217,6 +230,17 @@ function fixture({ memoryTrash, transport = 'BLE', portal = false, archive, coun
   };
 }
 
+test('only active Settings interaction renews the Note without rereading drafts', async () => {
+  const ui = fixture({ transport: 'USB' });
+  await ui.refresh();
+  await ui.window.dispatch('input', { isTrusted: false });
+  assert.equal(ui.calls.filter(call => call.op === 'settings.activity').length, 0);
+  await ui.window.dispatch('input', { isTrusted: true });
+  await ui.window.dispatch('scroll', { isTrusted: true });
+  assert.equal(ui.calls.filter(call => call.op === 'settings.activity').length, 1);
+  assert.equal(ui.calls.filter(call => call.op === 'get').length, 1);
+});
+
 test('BLE lock exposes only password authentication until successful sign-in', async () => {
   const page = fixture({ locked: true, bridge: { name: 'Private Bridge' }, wifiEnabled: true,
     bluetoothEnabled: true, preferBluetooth: false, webPasswordConfigured: true });
@@ -227,12 +251,26 @@ test('BLE lock exposes only password authentication until successful sign-in', a
   assert.equal(page.el('settings-content').hidden, true);
   assert.equal(page.el('bridge-name'), undefined);
   page.el('access-password').value = 'incorrect-fixture-password';
-  await page.dispatch('access-login-form', 'submit');
+  const rejected = page.dispatch('access-login-form', 'submit');
+  assert.equal(Object.hasOwn(page.el('settings-shell').dataset, 'signingIn'), true);
+  assert.equal(page.el('sign-in-progress').hidden, false);
+  assert.equal(page.el('access-password').value, '');
+  assert.equal(page.el('sign-in-message').textContent, 'Signing in…');
+  await rejected;
   assert.equal(page.el('settings-content').hidden, true);
+  assert.equal(page.el('access-login').hidden, false);
+  assert.equal(Object.hasOwn(page.el('settings-shell').dataset, 'signingIn'), false);
+  assert.equal(page.el('sign-in-progress').hidden, true);
+  assert.equal(page.el('status').textContent, 'Incorrect password.');
   page.el('access-password').value = 'correct-fixture-password';
   const signingIn = page.dispatch('access-login-form', 'submit');
-  assert.equal(page.el('status').textContent, 'Signing in…');
+  assert.equal(Object.hasOwn(page.el('settings-shell').dataset, 'signingIn'), true);
+  assert.equal(page.el('sign-in-progress').hidden, false);
+  assert.equal(page.el('sign-in-message').textContent, 'Signing in…');
+  assert.match(settings, /#settings-shell\[data-signing-in\] > :not\(#sign-in-progress\)\s*\{ display: none !important; \}/);
   await signingIn;
+  assert.equal(Object.hasOwn(page.el('settings-shell').dataset, 'signingIn'), false);
+  assert.equal(page.el('sign-in-progress').hidden, true);
   assert.equal(page.el('status').textContent, 'Signed in.');
   assert.equal(page.el('access-login').hidden, true);
   assert.equal(page.el('refresh').hidden, false);
@@ -245,6 +283,54 @@ test('BLE lock exposes only password authentication until successful sign-in', a
   page.disconnect();
   await page.refresh();
   assert.equal(page.el('settings-content').hidden, true);
+});
+
+test('Wi-Fi password submission shows only pending status while native POST proceeds', async () => {
+  const access = fs.readFileSync(path.join(__dirname, '..', 'pala_note', 'src', 'app', 'note_access.cpp'), 'utf8');
+  const source = /constexpr char kLogin\w*Script\[\] =\s*([\s\S]+?);\r?\n/.exec(access)[1];
+  const script = [...source.matchAll(/"(?:\\.|[^"\\])*"/g)]
+    .map(([literal]) => JSON.parse(literal)).join('');
+  assert.ok(access.includes("sha256-" + createHash('sha256').update(script).digest('base64')));
+  assert.match(access, /id='login-form' method='post' action='\/login'/);
+  assert.match(access, /id='login-password'[^"]*name='password'/);
+
+  const elements = new Map([
+    ['login-content', { hidden: false }],
+    ['login-progress', { hidden: true }],
+    ['login-form', new Element('form')],
+    ['login-password', { type: 'text', value: 'fixture-password' }],
+    ['login-eye', Object.assign(new Element('button'), { title: 'Show password', dataset: { hide: 'Hide password' },
+      setAttribute() {} })],
+    ['login-status', { textContent: '', dataset: { pending: 'Signing in…' } }],
+  ]);
+  const window = new Element();
+  vm.runInNewContext(script, { document: { getElementById: id => elements.get(id) }, window });
+
+  let prevented = false;
+  const event = { preventDefault: () => { prevented = true; } };
+  await elements.get('login-form').dispatch('submit', event);
+  assert.equal(prevented, false);
+  assert.equal(elements.get('login-content').hidden, true);
+  assert.equal(elements.get('login-progress').hidden, false);
+  assert.equal(elements.get('login-status').textContent, 'Signing in…');
+  assert.equal(elements.get('login-password').type, 'password');
+  assert.equal(elements.get('login-password').value, 'fixture-password');
+
+  await elements.get('login-form').dispatch('submit', event);
+  assert.equal(prevented, true);
+  await window.dispatch('pageshow', { persisted: true });
+  assert.equal(elements.get('login-content').hidden, false);
+  assert.equal(elements.get('login-progress').hidden, true);
+  assert.equal(elements.get('login-status').textContent, '');
+  const settingsIcon = /rel="icon"[^>]+href="data:image\/png;base64,([^"]+)"/.exec(settings);
+  const loginIcon = /rel='icon'[^>]+href='data:image\/png;base64,([^']+)'/.exec(access);
+  assert.ok(settingsIcon && loginIcon, 'both pages include a PNG favicon');
+  assert.equal(loginIcon[1], settingsIcon[1]);
+  assert.equal(Buffer.from(settingsIcon[1], 'base64').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.ok(access.includes("img-src data:"));
+  assert.match(settings, /prefers-reduced-motion: reduce/);
+  assert.match(access, /prefers-reduced-motion: reduce/);
+  assert.equal(elements.get('login-password').value, '');
 });
 
 test('Note settings show live battery and heap peaks and clear them on disconnect', async () => {
@@ -656,6 +742,17 @@ test('display pages run upwards from fixed Home and save that order', async () =
   assert.deepEqual(list.children.map(item => item.children[0].children[0].checked), [false, false, false, true]);
 });
 
+test('Stage 3 edits the month order while preserving legacy slots', async () => {
+  const page = fixture({recorderFirst: true, displayPages: 'CeNTm', pageWrap: true});
+  await page.refresh();
+  assert.equal(page.el('display-pages').hidden, false);
+  const rows = page.el('display-pages-list').children;
+  assert.deepEqual(rows.map(row => row.children[0].children[1]), ['Month after next', 'Next month', 'Current month']);
+  await rows[0].children[1].children.find(control => control.textContent === 'Move down').dispatch('click');
+  await page.dispatch('display-pages-form', 'submit');
+  assert.ok(page.calls.some(op => op.op === 'pages.save' && op.pages === 'CemTN' && op.wrap));
+});
+
 test('older firmware hides the display pages section', async () => {
   const page = fixture();
   await page.refresh();
@@ -880,6 +977,87 @@ test('the pairing dialog shows the saved Bridge name for each transport', async 
     await page.dispatch('pair-' + transport, 'click');
     assert.equal(page.el('pair-dialog').open, false);
   }
+});
+
+for (const transport of ['USB', 'BLE', 'Wi-Fi']) {
+  test(transport + ' passive disconnect removes stale connection without sending device activity', async () => {
+    const page = fixture({transport, connectionStatus: true, portal: transport === 'Wi-Fi'});
+    await page.refresh();
+    assert.match(page.el('connection').textContent, /Settings read via/);
+    const calls = page.calls.length;
+    page.el('note-name').value = 'Unsubmitted edit';
+    page.disconnect();
+    assert.ok(page.pendingTimers() > 0);
+    await page.runTimer();
+    assert.doesNotMatch(page.el('connection').textContent, /Connected via/);
+    assert.equal(page.el('note-name').value, 'Unsubmitted edit');
+    assert.equal(page.el('settings-content').inert, true);
+    page.reconnect();
+    await page.runTimer();
+    if (transport === 'Wi-Fi') {
+      assert.equal(page.el('settings-content').inert, false);
+    } else {
+      assert.match(page.el('connection').textContent, /attached|recently/i);
+      assert.equal(page.el('settings-content').inert, true);
+      await page.window.dispatch('scroll', {isTrusted: true});
+    }
+    assert.equal(page.calls.length, calls);
+  });
+}
+
+for (const transport of ['Wi-Fi', 'Wi-Fi hotspot']) {
+  test(transport + ' expired session hides the protected page before returning to login', async () => {
+    const page = fixture({transport, connectionStatus: true, portal: true});
+    await page.refresh();
+    page.probeReply({ok: false, status: 401});
+    await page.runTimer();
+    assert.equal(page.el('settings-content').hidden, true);
+    assert.equal(page.window.destination, '/login');
+    assert.equal(page.pendingTimers(), 0);
+  });
+}
+
+test('a late status failure cannot lock a newer confirmed settings read', async () => {
+  const page = fixture({transport: 'USB', connectionStatus: true});
+  await page.refresh();
+  let finish;
+  page.probeReply(() => new Promise(resolve => { finish = resolve; }));
+  const old = page.runTimer();
+  await page.refresh();
+  finish({ok: false, status: 403});
+  await old;
+  assert.equal(page.el('settings-content').hidden, false);
+  assert.equal(page.el('settings-content').inert, false);
+  assert.match(page.el('connection').textContent, /Settings read via USB/);
+  assert.equal(page.pendingTimers(), 1);
+});
+
+test('a transient monitor error keeps the edited form and closes its destructive confirmation', async () => {
+  const page = fixture({transport: 'USB', connectionStatus: true});
+  await page.refresh();
+  page.el('note-name').value = 'Unsubmitted edit';
+  page.el('trash-dialog').showModal();
+  page.probeReply({ok: false, status: 503});
+  await page.runTimer();
+  assert.equal(page.el('settings-content').hidden, false);
+  assert.equal(page.el('settings-content').inert, true);
+  assert.equal(page.el('trash-dialog').open, false);
+  assert.equal(page.el('note-name').value, 'Unsubmitted edit');
+  assert.equal(page.pendingTimers(), 1);
+});
+
+test('expired page grant requests manual refresh without reporting an unplugged USB cable', async () => {
+  const page = fixture({transport: 'USB', connectionStatus: true});
+  await page.refresh();
+  page.el('note-name').value = 'Unsubmitted edit';
+  const calls = page.calls.length;
+  page.expireWritePermission();
+  await page.runTimer();
+  assert.match(page.el('connection').textContent, /Refresh/i);
+  assert.equal(page.el('settings-content').hidden, true);
+  assert.equal(page.el('note-name').value, 'Unsubmitted edit');
+  assert.equal(page.pendingTimers(), 0);
+  assert.equal(page.calls.length, calls);
 });
 
 test('opening settings waits for a busy USB transfer and reveals device settings together', async () => {

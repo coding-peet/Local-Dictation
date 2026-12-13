@@ -195,6 +195,7 @@
   X(ShowPassword, "Zobraziť heslo", "Show password", "Show password") \
   X(HidePassword, "Skryť heslo", "Hide password", "Hide password") \
   X(SignIn, VIEWER_SHARED(SignIn), "Sign in") \
+  X(SigningIn, "Prihlasujem…", "Signing in…", "Anmeldung läuft…") \
   X(SetTheNotePasswordInNoteSettings, "Nastav heslo v nastaveniach Note cez spárované pripojenie USB.", "Set the Note password in Note settings over a paired USB connection.", "Set the Note password in Note settings over a paired USB connection.") \
   X(QueueOrganizing, "Triedim", "organizing", "organizing") \
   X(QueueTranscribing, "Prepisujem", "transcribing", "transcribing") \

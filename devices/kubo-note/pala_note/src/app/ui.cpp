@@ -994,7 +994,8 @@ void showIdle(int pendingCount, int batteryPercent) {
     drawHomeDeliveryLabel(right, false, waitingLabel, language);
     drawHomeDeliveryCount(right, waiting, HomeCountIcon::Stopwatch);
   } else if (feedback) {
-    const auto label = feedback->result == HomeRefreshResult::Error ? TextId::HomeRefreshError : TextId::HomeRefreshed;
+    const auto label = feedback->result == HomeRefreshResult::Error ? TextId::HomeRefreshError :
+        feedback->result == HomeRefreshResult::WorkspaceOffline ? TextId::HomeRefreshPartial : TextId::HomeRefreshed;
     drawHomeDeliveryLabel(right, false, label, language);
     drawHomeDeliveryValue(right, feedback->localTime[0] ? feedback->localTime : "-");
   } else {

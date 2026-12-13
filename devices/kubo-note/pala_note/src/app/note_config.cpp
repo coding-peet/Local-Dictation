@@ -52,6 +52,8 @@ bool usbPresent = false;
 bool bleEnableRequested = false;
 uint32_t bleEnableRequestedAt = 0;
 String csrf;
+bool settingsActive = false;
+uint32_t lastSettingsActivity = 0;
 mbedtls_hmac_drbg_context randomGenerator;
 bool entropyReady = false;
 
@@ -217,6 +219,7 @@ void getSettings(JsonVariantConst request, NoteConfigTransport link, JsonDocumen
     JsonObject capabilities = result["capabilities"].to<JsonObject>();
     capabilities["pair"] = false;
     capabilities["devicePortal"] = true;
+    capabilities["connectionStatus"] = true;
     capabilities["enableBlePairing"] = bluetoothEnrollmentAvailable();
     capabilities["peers"] = true;
     capabilities["bridgeOrder"] = true;
@@ -449,6 +452,8 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
   } else if (op == "auth.logout" && link != NoteConfigTransport::Usb) {
     noteAccessLogout(link);
     if (link == NoteConfigTransport::Web) csrf = "";
+  } else if (op == "settings.activity") {
+    // The request only renews Settings activity after transport and password checks.
   } else if (op == "get") getSettings(request, link, result);
 #if PALA_STAGE3
   else if (op.startsWith("archive.") && link != NoteConfigTransport::Web) {
@@ -613,6 +618,17 @@ String noteConfigRequest(const String& json, NoteConfigTransport transport, bool
     }
 #endif
     dispatch(request.as<JsonVariantConst>(), transport, authenticated, attachment, enrollment, result);
+    const String op = request["op"] | "";
+    if (authenticated && result["ok"] == true &&
+        (op == "settings.activity" || op == "auth.login" || (op == "get" && request["section"].isNull()))) {
+      lastSettingsActivity = millis();
+      settingsActive = true;
+      resetActivity();
+#if PALA_STAGE3
+      if (transport == NoteConfigTransport::Bluetooth)
+        noteBluetoothSettingsActivity(idleSleepPolicy(palaIdleSleepMinutes()).companionMs);
+#endif
+    }
   }
   String response;
   if (usbArchiveReply && *usbArchiveReply) {
@@ -625,6 +641,11 @@ String noteConfigRequest(const String& json, NoteConfigTransport transport, bool
 
 void noteSettingsBegin() { csrf = ""; }
 
+bool noteSettingsRecentlyActive(uint32_t now, uint32_t idleMs) {
+  if (settingsActive && now - lastSettingsActivity >= idleMs) settingsActive = false;
+  return settingsActive;
+}
+
 void noteSettingsHttp(WebServer& server) {
   const auto servePage = [&server]() {
     server.sendHeader("Cache-Control", "no-store");
@@ -636,6 +657,11 @@ void noteSettingsHttp(WebServer& server) {
   };
   server.on("/settings", HTTP_GET, servePage);
   server.on("/note-settings", HTTP_GET, servePage);
+  server.on("/api/note-settings/status", HTTP_GET, [&server]() {
+    const bool samePage = csrf.length() == 32 && server.header("X-Pala-CSRF") == csrf &&
+                          server.header("X-Pala-Settings") == "1";
+    sendJson(server, samePage ? 200 : 403, samePage ? F("{\"connected\":true}") : F("{\"connected\":false}"));
+  });
   server.on("/api/note-settings", HTTP_GET, [&server]() {
     if (server.header("X-Pala-Settings") != "1") {
       sendJson(server, 403, F("{\"ok\":false,\"errorCode\":\"ErrMissingRequestHeader\",\"error\":\"Missing settings request header.\"}"));

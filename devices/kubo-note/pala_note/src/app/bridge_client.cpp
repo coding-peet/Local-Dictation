@@ -11,6 +11,7 @@
 #include "bridge_http_get.h"
 #include "companion_host.h"
 #include "network.h"
+#include "rtc.h"
 #include "usb_sync.h"
 #include "home_bridge_status.h"
 #include "settings.h"
@@ -72,6 +73,7 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, boo
   String payload;
   const bool wantsDelivery = !homeOnly && deliveryNote > 0;
   const int status = pairedBridgeGet(client, "/pala/ready", {
+      {"X-Pala-Clock", "1"},
       {"X-Pala-Home", homeOnly ? "1" : ""},
       {"X-Pala-Receipts", homeOnly ? "" : "1"},
       {"X-Pala-Result", !homeOnly && pendingNote > 0 ? String(pendingNote) : String()},
@@ -79,7 +81,7 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, boo
       {"X-Pala-Delivery", wantsDelivery ? "1" : ""},
       {"X-Pala-Reasons", wantsDelivery ? "1" : ""},
       {"X-Pala-Note", wantsDelivery ? String(deliveryNote) : String()}},
-      {200, 409, 502, 503}, 2000, 160, payload);
+      {200, 409, 502, 503}, 2000, 192, payload);
 #if PALA_WIFI_TRIAL
   if (wifi_trial::trace().sampling) wifi_trial::trace().httpStatus = static_cast<uint32_t>(status);
 #endif
@@ -99,6 +101,8 @@ WifiBacklog probe(const NotePeer& peer, bool& transcribeOnly, bool homeOnly, boo
         unverifiedResult = !deliveryNote && document["result"].isNull();
         readiness = WifiBacklog::Unavailable;
       }
+      if (readiness == WifiBacklog::Ready && document["utc"].is<uint32_t>() &&
+          !rtcApplyBridgeUtc(document["utc"].as<uint32_t>())) Serial.println("[RTC] Bridge time not saved");
     }
   }
 #if PALA_STAGE3

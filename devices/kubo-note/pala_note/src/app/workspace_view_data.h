@@ -17,7 +17,9 @@ constexpr size_t maxTitleBytes = 400;
 enum class Status { Unavailable, Offline, Online };
 
 inline Status cacheStatus(int64_t now, int64_t updated, bool paired, bool offline) {
-  if (!paired || updated <= 0 || now < updated || now - updated >= 24 * 60 * 60)
+  // The Bridge and system can each differ from the Note's RTC by one second.
+  constexpr int64_t clockSkewToleranceSeconds = 2;
+  if (!paired || updated <= 0 || now < updated - clockSkewToleranceSeconds || now - updated >= 24 * 60 * 60)
     return Status::Unavailable;
   return offline || now - updated >= 4 * 60 ? Status::Offline : Status::Online;
 }

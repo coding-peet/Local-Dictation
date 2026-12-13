@@ -3312,6 +3312,8 @@ void setupTransferServer() {
       }
 #if PALA_BRIDGE_DISCOVERY
       if (!noteAccessGuardHttp(server)) return true;
+      // The authenticated status probe must allow both the session and the Note to go idle.
+      if (server.method() == HTTP_GET && uri == "/api/note-settings/status") return next();
 #endif
       if (server.method() == HTTP_GET && uri == "/settings" && server.hasArg("trashPage")) {
         int page = 0;

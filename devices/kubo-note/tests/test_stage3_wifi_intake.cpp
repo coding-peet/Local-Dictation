@@ -408,14 +408,14 @@ void awakeFollowup() {
   assert(pollAcceptedWifiWork(sleep));
   assert(delivery_journal::unavailable.size() == 1 && followupBudget == 0);
   assert(processedNotes.size() == 4);
-  manualWifiRetries = {40,42};
+  manualRecordingRetries = {40,42};
   retrying = 42;
   blocked = 40;
-  assert(wifiWorkDue(42) && !wifiWorkDue(40));
-  assert(takeManualWifiRetry(42) && !takeManualWifiRetry(42));
-  assert(!wifiWorkDue(42) && !takeManualWifiRetry(40));
+  assert(recordingWorkDue(42) && !recordingWorkDue(40));
+  assert(takeManualRecordingRetry(42) && !takeManualRecordingRetry(42));
+  assert(!recordingWorkDue(42) && !takeManualRecordingRetry(40));
   retrying = 53;
-  assert(!wifiWorkDue(53));
+  assert(!recordingWorkDue(53));
 }
 
 int main() {

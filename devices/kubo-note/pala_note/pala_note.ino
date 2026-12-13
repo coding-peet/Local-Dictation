@@ -107,6 +107,11 @@ void pollUsbStorageRestart();
 void resetActivity();
 bool recordingSyncAllowed();
 bool recordingRequestedDuringSync();
+bool sleepInputPending();
+#if PALA_STAGE3
+bool recordingWorkDue(int note);
+bool takeManualRecordingRetry(int note);
+#endif
 int preferredRecordingSyncNote();
 uint32_t recordingPressTime();
 bool physicalRecordingPress(uint32_t& edgeMs);
@@ -165,7 +170,7 @@ RecordingSyncSchedule recordingSync;
 // Accepted audio remains in the durable queue until its transcript is saved.
 // Skip accepted Wi-Fi rows until the current pass has offered the other rows.
 std::vector<int> wifiHandoffs;
-std::vector<int> manualWifiRetries;
+std::vector<int> manualRecordingRetries;
 WifiResultPoll wifiResultPoll;
 #endif
 struct BacklogScreen {
@@ -175,6 +180,9 @@ struct BacklogScreen {
   bool authenticated = false;
   bool manualConnecting = false;
 } backlogScreen;
+#if PALA_STAGE3
+RecordingBacklogProgress recorderBacklogProgress;
+#endif
 #if PALA_BRIDGE_DISCOVERY
 bool usbDataConnected = false;
 UsbDataPresence usbDataPresence;
@@ -689,8 +697,12 @@ bool recordBeforeResumingSync() {
   const int transportNote = activeUsbOrBluetoothNote();
   if (recordingSync.running() && (transportNote > 0 || interruptedSync.preferred() <= 0))
     interruptedSync.interrupted(transportNote, activeSyncNote);
+#if PALA_STAGE3
+  if (recordingSync.running() && syncQueueReady()) recorderBacklogProgress.observe(static_cast<int>(noteIndex.size()));
+#endif
   cancelUsbSync();
   stopBluetoothSync();
+  takeBluetoothRecorderRecheck();
   stopWifi();
   clearLatchedPresses();
   captureMemory();
@@ -726,20 +738,9 @@ bool wifiAudioAccepted(int note) {
   return row != noteIndex.end() && row->num == note && row->processing;
 }
 
-bool manualWifiRetry(int note) {
-  return std::binary_search(manualWifiRetries.begin(), manualWifiRetries.end(), note) &&
+bool manualRecordingRetry(int note) {
+  return std::binary_search(manualRecordingRetries.begin(), manualRecordingRetries.end(), note) &&
          noteQueueState(note) == "retry";
-}
-
-bool takeManualWifiRetry(int note) {
-  const auto ticket = std::lower_bound(manualWifiRetries.begin(), manualWifiRetries.end(), note);
-  if (ticket == manualWifiRetries.end() || *ticket != note) return false;
-  manualWifiRetries.erase(ticket);
-  return noteQueueState(note) == "retry";
-}
-
-bool wifiWorkDue(int note) {
-  return noteQueueRetryDue(note) || manualWifiRetry(note);
 }
 
 bool awaitingNextWifiSync(int note) {
@@ -764,14 +765,18 @@ void beginRecordingSync(SyncTiming event) {
   if (!recordingSync.begin(palaSyncTiming(), event, lastActivityMs)) return;
 #if PALA_STAGE3
   wifiHandoffs.clear();
-  manualWifiRetries.clear();
+  manualRecordingRetries.clear();
   if (manualHome) {
     for (const auto& row : noteIndex)
-      if (row.processing || row.hasText) manualWifiRetries.push_back(row.num);
+      if (row.processing || row.hasText) manualRecordingRetries.push_back(row.num);
   }
 #endif
   const auto queue = syncQueueCounts();
   const bool queueReady = noteCatalogReady() && syncQueueReady();
+#if PALA_STAGE3
+  recorderBacklogProgress = {};
+  if (queueReady) recorderBacklogProgress.observe(queue.audio + queue.organization);
+#endif
   if (!queueReady || queue.audio || queue.organization) {
     requestBacklogSync();
     if (event == SyncTiming::Manual && !queueReady) {
@@ -838,7 +843,20 @@ bool preferUsbForBacklog() {
 #endif
 }
 
-void showBacklogLink(BacklogLink link, int completed, int total, bool authenticated = false) {
+void readRecorderBacklogProgress(int& completed, int& total) {
+#if PALA_STAGE3
+  if (!syncQueueReady() || (!recordingSync.running() && !recorderBacklogProgress.total())) return;
+  // The recorder's RAM index has one row per active SD job. Marking audio
+  // accepted or saving its transcript keeps that row until it is resolved.
+  recorderBacklogProgress.observe(static_cast<int>(noteIndex.size()));
+  completed = recorderBacklogProgress.completed();
+  total = recorderBacklogProgress.total();
+#endif
+}
+
+void showBacklogLink(BacklogLink link, int completed, int total, bool authenticated = false,
+                     bool recordingWork = true) {
+  if (recordingWork) readRecorderBacklogProgress(completed, total);
   RecordingWindow microphone;
   backlogScreen = {link, completed, total, authenticated};
 #if PALA_STAGE3_DIAGNOSTICS
@@ -846,6 +864,17 @@ void showBacklogLink(BacklogLink link, int completed, int total, bool authentica
 #endif
   showBacklogProcessing(completed, total, authenticated ? "SYNCING" : "CONNECTING",
                         link, serviceConnectingLinks);
+}
+
+void showBacklogStage(int completed, int total, const char* phase, bool recordingWork = true) {
+  if (recordingWork) readRecorderBacklogProgress(completed, total);
+  showBacklogProcessing(completed, total, phase, PALA_STAGE3 ? BacklogLink::Wifi : BacklogLink::Deferred);
+}
+
+bool recorderBacklogProgressChanged() {
+  int completed = backlogScreen.completed, total = backlogScreen.total;
+  readRecorderBacklogProgress(completed, total);
+  return completed != backlogScreen.completed || total != backlogScreen.total;
 }
 
 void showManualSyncConnecting(int total) {
@@ -1903,7 +1932,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     recordingSync.finish();
     stopWifi();
     if (backlogSyncActive) {
-      showBacklogProcessing(backlogSyncTotal, backlogSyncTotal, "DONE");
+      showBacklogStage(backlogSyncTotal, backlogSyncTotal, "DONE");
       delay(900);
       backlogSyncActive = false;
       backlogSyncTotal = 0;
@@ -1926,7 +1955,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   if (indexingNote < 0) {
     const auto select = [&](const SyncQueueEntry& entry) {
 #if PALA_STAGE3
-      if (awaitingNextWifiSync(entry.note) || !wifiWorkDue(entry.note)) return false;
+      if (awaitingNextWifiSync(entry.note) || !recordingWorkDue(entry.note)) return false;
 #else
       if (!noteQueueRetryDue(entry.note)) return false;
 #endif
@@ -1943,9 +1972,9 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
       });
     }
 #if PALA_STAGE3
-    if (visibleNote < 0 && !manualWifiRetries.empty()) {
+    if (visibleNote < 0 && !manualRecordingRetries.empty()) {
       visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
-        return !std::binary_search(manualWifiRetries.begin(), manualWifiRetries.end(), entry.note) ||
+        return !std::binary_search(manualRecordingRetries.begin(), manualRecordingRetries.end(), entry.note) ||
                !select(entry);
       });
     }
@@ -1964,7 +1993,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   // Wi-Fi backoff can leave no runnable Wi-Fi stage. A paired Bridge can still
   // fetch the same WAV over Bluetooth if the Wi-Fi Bridge is unavailable.
 #if PALA_STAGE3
-  const bool waitingAudio = visibleNote < 0 && recorderHasUnsubmittedAudio();
+  const bool waitingAudio = visibleNote < 0 && (recorderHasUnsubmittedAudio() || recorderProcessingPending());
 #else
   const bool waitingAudio = visibleNote < 0 && hasQueuedAudio();
 #endif
@@ -1972,10 +2001,6 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   constexpr bool waitingAudio = false;
 #endif
   if (visibleNote < 0 && !waitingAudio) {
-#if PALA_STAGE3
-    // Accepted audio still has a result to collect. The schedule bounds retries.
-    if (!recorderProcessingPending()) recordingSync.finish();
-#endif
     stopWifi();
     if (backlogSyncActive || backlogScreen.link != BacklogLink::Deferred) {
       backlogSyncActive = false;
@@ -2015,7 +2040,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   }
   WifiBacklog wifi = WifiBacklog::Unavailable;
   if (palaWifiEnabled() && palaHasWifi()) {
-    showBacklogLink(BacklogLink::Wifi, completedBefore, backlogSyncTotal);
+    showBacklogLink(BacklogLink::Wifi, completedBefore, backlogSyncTotal, false, indexingNote < 0);
     if (yieldBacklogToUsb()) return;
 #if PALA_WIFI_TRIAL
     wifi_trial::Probe measure(visibleNote);
@@ -2057,12 +2082,12 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     if (link == BacklogLink::Bluetooth &&
         startBacklogBluetooth(BACKGROUND_RETRY_MS)) return;
 #else
-  showBacklogLink(BacklogLink::Wifi, completedBefore, backlogSyncTotal);
+  showBacklogLink(BacklogLink::Wifi, completedBefore, backlogSyncTotal, false, indexingNote < 0);
   const bool connected = !sleepDue() && connectConfiguredWifi(8);
   if (deferForSleep()) return;
   if (!connected) {
 #endif
-    showBacklogProcessing(completedBefore, backlogSyncTotal, "QUEUED");
+    showBacklogStage(completedBefore, backlogSyncTotal, "QUEUED", indexingNote < 0);
     delay(900);
     backlogSyncActive = false;
     backlogSyncTotal = 0;
@@ -2090,7 +2115,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
       visibleNote = -1;
       visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
 #if PALA_STAGE3
-        if (awaitingNextWifiSync(entry.note) || !wifiWorkDue(entry.note)) return true;
+        if (awaitingNextWifiSync(entry.note) || !recordingWorkDue(entry.note)) return true;
 #else
         if (!noteQueueRetryDue(entry.note)) return true;
 #endif
@@ -2105,7 +2130,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
 #endif
   activeSyncNote = visibleNote;
   backlogScreen.link = BacklogLink::Deferred;
-  showBacklogProcessing(completedBefore, backlogSyncTotal, visiblePhase);
+  showBacklogStage(completedBefore, backlogSyncTotal, visiblePhase, indexingNote < 0);
   if (recordBeforeResumingSync()) return;
   if (deferForSleep()) return;
 
@@ -2115,7 +2140,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
   palaSetBackgroundNetworkMode(true);
   rememberRecordingSyncNote(visibleNote);
 #if PALA_STAGE3
-  const int processed = processPendingMemories(visibleNote, 1, true, takeManualWifiRetry(visibleNote));
+  const int processed = processPendingMemories(visibleNote, 1, true, takeManualRecordingRetry(visibleNote));
 #else
   const int processed = processPendingMemories(visibleNote, 1, false, false);
 #endif
@@ -2145,14 +2170,15 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
       const bool handedOff = awaitingNextWifiSync(entry.note);
       awaitingResults |= entry.kind == SyncQueueKind::Audio && handedOff;
-      more = entry.kind != SyncQueueKind::Embedding && !handedOff && wifiWorkDue(entry.note);
+      more = entry.kind != SyncQueueKind::Embedding && !handedOff && recordingWorkDue(entry.note);
       return !more;
     });
     if (!more) {
       wifiHandoffs.clear();
       // Poll another receipt round without resetting the original sync deadline.
       if (awaitingResults) nextBackgroundAttemptAt = millis() + BACKGROUND_IDLE_MS;
-      else recordingSync.finish();
+      else if (const auto pending = syncQueueCounts(); !pending.audio && !pending.organization)
+        recordingSync.finish();
       backlogRequested = false;
       backlogSyncActive = false;
       backlogSyncTotal = 0;
@@ -2185,7 +2211,7 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
     refreshWorkspaceCalendar();
 #endif
   const auto after = syncQueueCounts();
-  const int pendingAfter = transcribeOnly ? after.audio :
+  const int pendingAfter = transcribeOnly && !PALA_STAGE3 ? after.audio :
       indexingNote >= 0 ? (processed > 0 ? 0 : 1) : after.audio + after.organization;
   if (pendingAfter == 0) {
 #if PALA_BRIDGE_DISCOVERY
@@ -2194,19 +2220,19 @@ void handleBackgroundBrain(const IdleSleepPolicy& sleep) {
 #endif
     recordingSync.finish();
     stopWifi();
-    showBacklogProcessing(backlogSyncTotal, backlogSyncTotal, "DONE");
+    showBacklogStage(backlogSyncTotal, backlogSyncTotal, "DONE", indexingNote < 0);
     delay(900);
     backlogSyncActive = false;
     backlogSyncTotal = 0;
     returnFromBackgroundSync();
     nextBackgroundAttemptAt = millis() + BACKGROUND_RETRY_MS;
   } else if (processed > 0) {
-    showBacklogProcessing(max(0, backlogSyncTotal - pendingAfter), backlogSyncTotal, visiblePhase);
+    showBacklogStage(max(0, backlogSyncTotal - pendingAfter), backlogSyncTotal, visiblePhase, indexingNote < 0);
     nextBackgroundAttemptAt = millis() + BACKGROUND_IDLE_MS;
   } else {
     stopWifi();
-    if (indexingNote >= 0) showBacklogProcessing(backlogSyncTotal, backlogSyncTotal, "DONE");
-    else showBacklogProcessing(max(0, backlogSyncTotal - pendingAfter), backlogSyncTotal, "QUEUED");
+    if (indexingNote >= 0) showBacklogStage(backlogSyncTotal, backlogSyncTotal, "DONE", false);
+    else showBacklogStage(max(0, backlogSyncTotal - pendingAfter), backlogSyncTotal, "QUEUED");
     delay(900);
     backlogSyncActive = false;
     backlogSyncTotal = 0;
@@ -2225,7 +2251,7 @@ bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {
   const uint32_t idleAge = now - lastActivityMs;
   if (!wifiResultPoll.due(now, idleAge, sleep.homeMs)) return false;
   RecordingWindow microphone;
-  if (::recordingRequestedDuringSync() || sleepInputPending()) return false;
+  if (::recordingRequestedDuringSync() || ::sleepInputPending()) return false;
   const int note = wifiResultPoll.nextNote(noteIndex, noteQueueRetryDue);
   wifiResultPoll.scheduled(now, note);
   if (!note) return false;
@@ -2233,7 +2259,7 @@ bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {
   // A passive check may use the remaining Home time. It never starts a
   // recording sync, resets activity or opens USB/BLE for fresh uploads.
   const auto canStart = [&] {
-    return millis() - lastActivityMs < sleep.homeMs && !sleepInputPending();
+    return millis() - lastActivityMs < sleep.homeMs && !::sleepInputPending();
   };
   const auto before = syncQueueKindFor(note);
   const bool delivery = before == SyncQueueKind::Organization;
@@ -2312,13 +2338,28 @@ bool pollManualHomeRefresh(uint32_t homeSleepMs) {
         resetBridgeAddressCache();
         return false;
       }
-      if (result != HomeRefreshResult::Error) completeManualHomeRefresh(request, result);
+#if PALA_WORKSPACE_CALENDAR
+      if (!::recordingRequestedDuringSync()) {
+        const uint32_t workspaceStarted = millis();
+        const uint32_t idleAge = workspaceStarted - lastActivityMs;
+        if (idleAge < homeSleepMs) {
+          setWifiFollowupDeadline(workspaceStarted, std::min<uint32_t>(8500, homeSleepMs - idleAge));
+          const auto workspace = refreshWorkspaceCalendar();
+          setWifiFollowupDeadline(0, 0);
+          if (result != HomeRefreshResult::Error &&
+              (workspace == WorkspaceCalendarWrite::Offline || workspace == WorkspaceCalendarWrite::Rejected))
+            result = HomeRefreshResult::WorkspaceOffline;
+        } else if (result != HomeRefreshResult::Error) {
+          markWorkspaceCalendarOffline();
+          result = HomeRefreshResult::WorkspaceOffline;
+        }
+      }
+#endif
+      if (result != HomeRefreshResult::Error && !::recordingRequestedDuringSync())
+        completeManualHomeRefresh(request, result);
       if (!::recordingRequestedDuringSync()) refreshHomeForecast();
       if (!::recordingRequestedDuringSync()) refreshHomeHolidays();
       if (!::recordingRequestedDuringSync()) refreshHomeNoteName();
-#if PALA_WORKSPACE_CALENDAR
-      if (!::recordingRequestedDuringSync()) refreshWorkspaceCalendar();
-#endif
     }
     stopWifi();
     resetBridgeAddressCache();
@@ -2738,6 +2779,19 @@ void pollDiagnosticInput() {
 
 }  // namespace
 
+#if PALA_STAGE3
+bool takeManualRecordingRetry(int note) {
+  const auto ticket = std::lower_bound(manualRecordingRetries.begin(), manualRecordingRetries.end(), note);
+  if (ticket == manualRecordingRetries.end() || *ticket != note) return false;
+  manualRecordingRetries.erase(ticket);
+  return noteQueueState(note) == "retry";
+}
+
+bool recordingWorkDue(int note) {
+  return noteQueueRetryDue(note) || manualRecordingRetry(note);
+}
+#endif
+
 #if PALA_STAGE3_DIAGNOSTICS
 bool noteButtonDown(int pin) { return buttonDown(pin); }
 
@@ -3146,7 +3200,9 @@ void loop() {
 #endif
     if ((backlogScreen.manualConnecting && usbSyncWorking()) ||
         (backlogScreen.link != BacklogLink::Deferred &&
-         (backlogScreen.link != BacklogLink::Usb || !backlogScreen.authenticated))) {
+         (backlogScreen.link != BacklogLink::Usb || !backlogScreen.authenticated)) ||
+        (PALA_STAGE3 && backlogScreen.link == BacklogLink::Deferred && recordingSync.running() && usbSyncWorking()) ||
+        (PALA_STAGE3 && backlogScreen.link == BacklogLink::Usb && recorderBacklogProgressChanged())) {
       showBacklogLink(BacklogLink::Usb, backlogScreen.completed, backlogScreen.total, true);
 #if PALA_STAGE3_DIAGNOSTICS
       traceDiagnostic("panel-syncing", note_display::lastPresentationVisibleAt());
@@ -3155,8 +3211,7 @@ void loop() {
     if (idleInputArmed && (digitalRead(BTN_PWR) == LOW ||
         (bothButtonsUp() && upperButton.pressLatched))) cancelUsbSync();
     if (bothButtonsUp()) idleInputArmed = true;
-    // Checking an empty cable leaves the normal idle-to-sleep deadline intact.
-    if (usbSyncWorking() && !recordingSync.beforeSleep()) resetActivity();
+    if (!PALA_RECORDER_FIRST && usbSyncWorking() && !recordingSync.beforeSleep()) resetActivity();
     delay(5);
     return;
   }
@@ -3170,7 +3225,11 @@ void loop() {
     const bool organized = pollBluetoothOrganization();
     if (recordBeforeResumingSync()) return;
     int completed = backlogScreen.completed, total = backlogScreen.total;
+#if PALA_STAGE3
+    const bool progress = backlogScreen.link == BacklogLink::Bluetooth && recorderBacklogProgressChanged();
+#else
     const bool progress = takeBluetoothBacklogProgress(completed, total);
+#endif
     if (backlogScreen.link == BacklogLink::Bluetooth && (organized || progress || !backlogScreen.authenticated)) {
       showBacklogLink(BacklogLink::Bluetooth, completed, total, true);
     }
@@ -3180,12 +3239,20 @@ void loop() {
     } else if (idleInputArmed && (digitalRead(BTN_PWR) == LOW ||
                (bothButtonsUp() && upperButton.pressLatched))) stopBluetoothSync();
     else if (bothButtonsUp()) idleInputArmed = true;
-    if (!bluetoothHomeDeliveryOpen() && !recordingSync.beforeSleep()) resetActivity();
+    if (!PALA_RECORDER_FIRST && !bluetoothHomeDeliveryOpen() && !recordingSync.beforeSleep()) resetActivity();
     delay(5);
     return;
   }
   if (bluetoothOpen && (lowerButton.pressLatched ||
       (bothButtonsUp() && upperButton.pressLatched))) stopBluetoothSync();
+#if PALA_BRIDGE_DISCOVERY
+  if (!bluetoothOpen && takeBluetoothRecorderRecheck() && recordingSyncAllowed()) {
+    // The scan ended while the paired Bridge still has work to return. Reopen
+    // with the normal link priority after a short wait in this same schedule.
+    triedPreferredBluetooth = false;
+    nextBackgroundAttemptAt = millis() + BACKGROUND_IDLE_MS;
+  }
+#endif
   if (!bluetoothOpen && !preferUsbForBacklog()) {
     if (backlogScreen.link == BacklogLink::Bluetooth) {
       backlogScreen.link = BacklogLink::Deferred;
@@ -3310,7 +3377,8 @@ void loop() {
       afterRecordingSyncPending = false;
       beginRecordingSync(SyncTiming::AfterRecording);
     }
-    if (idleInputArmed && millis() - lastActivityMs >= sleep.homeMs) {
+    if (idleInputArmed && millis() - lastActivityMs >= sleep.homeMs &&
+        !noteSettingsRecentlyActive(millis(), sleep.companionMs)) {
       beginRecordingSync(SyncTiming::BeforeSleep);
     }
     // Deliver queued recordings before probing separately for Home metadata.
@@ -3340,10 +3408,21 @@ void loop() {
     const bool followDeliveryOverBluetooth = (deliveryFollowupDue || deliveryWakeWindow) &&
                                               canFollowHomeDeliveryOverBluetooth();
     const bool keepAwakeForDelivery = deliveryWakeWindow && followDeliveryOverBluetooth;
+#if PALA_WORKSPACE_CALENDAR
+    static uint32_t nextWorkspaceBluetoothAt = 0;
+    const bool workspaceBluetoothDue = workspaceCalendarRefreshPending() && canFollowHomeDeliveryOverBluetooth() &&
+        (!nextWorkspaceBluetoothAt || static_cast<int32_t>(now - nextWorkspaceBluetoothAt) >= 0);
+#else
+    const bool workspaceBluetoothDue = false;
+#endif
+    const bool deliveryBluetoothDue = deliveryFollowupDue && followDeliveryOverBluetooth;
     if (state == STATE_IDLE && !backlogRequested && !backlogSyncActive &&
         (now - lastActivityMs < sleep.homeMs || keepAwakeForDelivery) &&
-        deliveryFollowupDue && followDeliveryOverBluetooth) {
-      homeDeliveryBluetoothAttempted(now);
+        (deliveryBluetoothDue || workspaceBluetoothDue)) {
+      if (deliveryBluetoothDue) homeDeliveryBluetoothAttempted(now);
+#if PALA_WORKSPACE_CALENDAR
+      if (workspaceBluetoothDue) nextWorkspaceBluetoothAt = now + 15000;
+#endif
       if (startBluetoothHomeDelivery()) return;
     }
     // A completed manual check can arrive while another screen or link is busy.
@@ -3376,7 +3455,8 @@ void loop() {
         !lowerButton.gesture.pending() && !upperButton.pressLatched && !lowerButton.pressLatched &&
         !usbSyncActive() && !bluetoothSyncActive()) {
       if (millis() - lastActivityMs >= sleep.homeMs && !recordingSyncAllowed() && !keepAwakeForDelivery &&
-          noteCatalogReady() && !waitingManualSync && !agendaMaintenanceActive) {
+          noteCatalogReady() && !waitingManualSync && !agendaMaintenanceActive &&
+          !noteSettingsRecentlyActive(millis(), sleep.companionMs)) {
         // The lock overlays the last e-paper frame. If a link ended without
         // updating the display, restore Home before drawing the sleep lock.
         if (manualHomeFeedbackNeedsRedraw() || backlogScreen.link != BacklogLink::Deferred ||

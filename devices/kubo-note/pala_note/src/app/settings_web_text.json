@@ -3,6 +3,26 @@
     "Obnoviť",
     "Refresh"
   ],
+  "SettingsReadVia": [
+    "Nastavenia načítané cez {transport}",
+    "Settings read via {transport}"
+  ],
+  "UsbAttached": [
+    "Note je pripojený káblom USB.",
+    "USB cable attached."
+  ],
+  "BleSeen": [
+    "Nedávny signál nastavení cez Bluetooth.",
+    "Bluetooth Settings recently seen."
+  ],
+  "NoRecentBle": [
+    "Bez nedávneho signálu nastavení cez Bluetooth.",
+    "No recent Bluetooth Settings signal."
+  ],
+  "RefreshToReconnect": [
+    "Na obnovenie spojenia stlač Obnoviť.",
+    "Select Refresh to reconnect."
+  ],
   "SignInToNote": [
     "Prihlásiť sa do Note",
     "Sign in to Note"

@@ -1,10 +1,42 @@
 #include "../pala_note/src/app/recording_sync_schedule.h"
+#include "../pala_note/src/app/backlog_transport.h"
 #include "../pala_note/src/app/sync_queue_file.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 
 using Timing = SyncTiming;
+
+constexpr bool transportActivityCannotExtendSyncDeadline() {
+  const auto sleep = idleSleepPolicy(1);
+  for (auto mode : {Timing::Manual, Timing::OnWake, Timing::AfterRecording}) {
+    RecordingSyncSchedule schedule;
+    if (!schedule.begin(mode, mode, 100)) return false;
+    if (!schedule.permits(mode, 60099, 59000, sleep)) return false;
+    if (schedule.permits(mode, 60100, 59000, sleep)) return false;
+  }
+  return true;
+}
+
+static_assert(transportActivityCannotExtendSyncDeadline());
+
+constexpr bool durableQueueProgressSurvivesTransportAndNewRecording() {
+  RecordingBacklogProgress progress;
+  progress.observe(3);
+  if (progress.completed() != 0 || progress.total() != 3) return false;
+  // Accepted audio or a saved transcript is still the same pending item.
+  progress.observe(3);
+  if (progress.completed() != 0 || progress.total() != 3) return false;
+  progress.observe(2);
+  if (progress.completed() != 1 || progress.total() != 3) return false;
+  // A new recording joins the remaining queue after REC interrupts sync.
+  progress.observe(3);
+  if (progress.completed() != 1 || progress.total() != 4) return false;
+  progress.observe(0);
+  return progress.completed() == 4 && progress.total() == 4;
+}
+
+static_assert(durableQueueProgressSurvivesTransportAndNewRecording());
 
 static void metadataCannotStartManualSync() {
   RecordingSyncSchedule schedule;

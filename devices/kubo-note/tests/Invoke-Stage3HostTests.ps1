@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)] [string] $OutputDir,
+    [string] $OutputDir,
     [string] $ArduinoJsonInclude,
     [string] $VsEnvironment = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 )
@@ -7,6 +7,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $note = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
 $vcvars = (Get-Item -LiteralPath $VsEnvironment).FullName
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    . (Join-Path $PSScriptRoot '..\..\..\scripts\BuildStorage.ps1')
+    $OutputDir = Get-BuildRunPath -Project Kubo-Note
+}
+Write-Output "Host test output: $OutputDir"
 $stage3Output = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $include = Join-Path $stage3Output 'stage3_archive_handlers.inc'
 
@@ -79,7 +84,7 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_stage3_archive_host.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 echo Stage 3 archive cases passed.
-cl /nologo /EHsc /std:c++17 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_archive_settings_read.cpp" /Fe:test_archive_settings_read.exe
+cl /nologo /EHsc /std:c++17 /utf-8 /I. /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\test_archive_settings_read.cpp" /Fe:test_archive_settings_read.exe
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 test_archive_settings_read.exe "$captureFixture-settings"
 if not "%errorlevel%"=="0" exit /b %errorlevel%

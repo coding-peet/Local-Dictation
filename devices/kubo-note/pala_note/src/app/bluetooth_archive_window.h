@@ -13,15 +13,16 @@ class ArchiveWindow {
  public:
   static constexpr uint32_t idleMs = 60000;
 
-  bool touch(uint32_t now, std::string_view peer, bool settings) {
+  bool touch(uint32_t now, std::string_view peer, bool settings, uint32_t timeoutMs = idleMs) {
     if (peer.empty() || peer.size() >= peer_.size() || !allows(peer)) return false;
     std::memcpy(peer_.data(), peer.data(), peer.size());
     peer_[peer.size()] = 0;
     touched_ = now;
+    timeoutMs_ = timeoutMs;
     pairedOnly_ |= settings;
     return true;
   }
-  bool recent(uint32_t now) const { return peer_[0] && now - touched_ < idleMs; }
+  bool recent(uint32_t now) const { return peer_[0] && now - touched_ < timeoutMs_; }
   bool pairedOnly() const { return pairedOnly_; }
   bool allows(std::string_view peer) const { return !pairedOnly_ || peer == peer_.data(); }
   bool reconnect(uint32_t now) {
@@ -34,6 +35,7 @@ class ArchiveWindow {
  private:
   std::array<char, 33> peer_{};
   uint32_t touched_ = 0;
+  uint32_t timeoutMs_ = idleMs;
   bool pairedOnly_ = false;
 };
 }  // namespace pala_ble

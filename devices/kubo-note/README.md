@@ -13,6 +13,11 @@ buttons on its Home screen, then refresh the page. USB takes priority while
 connected. The Bridge serves the page on this computer. Refresh reads the
 Note and Save sends changes back to it. Firmware, SD usage and both recorder
 queue counts are available over either connection on supported firmware.
+The connection label updates while the page is open. The Bridge checks
+USB enumeration and recent activity from the selected Bluetooth Note.
+The direct Wi-Fi page checks the Note without extending its sleep timer.
+An interrupted connection keeps unfinished edits visible until the same
+Note is available again.
 
 On paired USB or Bluetooth, open **Recording archive** and select a month.
 If prompted on Bluetooth, unlock the Note with its password.
@@ -273,11 +278,13 @@ packages in `mac-bridge/requirements.txt` installed.
 
 ~~~powershell
 py -B -m unittest discover -s tests -v
-py -B -m platformio run -e pala_note_bridge
+..\..\scripts\Build-Note.ps1 -Environment pala_note_bridge
 ~~~
 
 The first command exercises Bridge with isolated test identities. The second
-compiles firmware for the 8 MB ESP32-S3 board. PlatformIO downloads the
+compiles firmware for the 8 MB ESP32-S3 board. On this Windows PC each
+firmware build and default tests\Invoke-Stage3HostTests.ps1 run gets a new
+directory under D:\AI\build\Kubo-Note. PlatformIO downloads the
 versions pinned in platformio.ini if they are missing. Use the Bridge build
 target for a fresh Note and enroll it from the shared settings page. Include
 the previous private pairing material when migrating a Note that already
@@ -300,8 +307,9 @@ alert to the new coordinates when location permission is still available.
 ## Synchronize recordings
 
 Keep Local Dictation running on the paired Windows PC. Press the lower
-button to wake Pala. On the awake **Home** screen, the lower button has
-four actions.
+button to wake Pala. On the Stage 3 recorder, a lower tap on **Home** opens
+Saved items. See [Stage 3 candidate](#stage-3-candidate) for its controls.
+The following gestures apply to the earlier, non-recorder profile.
 
 | Gesture | Action |
 | --- | --- |
@@ -575,8 +583,11 @@ estimate uses the January 2000 epoch from
 ## Stage 3 candidate
 
 Build `pala_note_stage3` for Calendar, Saved items, Ask Kubo and Archive.
-From Home, an upper triple tap refreshes Calendar and Saved items over
-paired Wi-Fi. An upper single tap opens Calendar, with the next 14 days
+From Home, one upper triple tap refreshes Calendar and Saved items over
+paired USB, Bluetooth LE or Wi-Fi. In Local Dictation, open **Connections →
+Open Bridge settings → Sign in for Saved items and Agenda** to grant
+read-only access to the selected list and primary calendar. Use **Check
+Google sign-in** to see its status alongside Tasks and Calendar delivery. An upper single tap opens Calendar, with the next 14 days
 and up to 32 rows from Google Tasks and the primary Google calendar.
 A lower single tap opens Saved items, with the selected list's first 32
 open items in provider order. The last Calendar page also leads to Saved items.

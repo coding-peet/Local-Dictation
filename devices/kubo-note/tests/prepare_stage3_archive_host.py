@@ -34,7 +34,8 @@ def wifi_intake(network, sketch):
     # Redirect only the device mount to the test's isolated directory.
     runner = runner.replace('std::string("/sdcard")', 'fixtureMount')
     handoffs = extract(sketch, "std::vector<int> wifiHandoffs;", "#endif")
-    waiting = extract(sketch, "bool manualWifiRetry(int note) {", "#endif")
+    waiting = extract(sketch, "bool manualRecordingRetry(int note) {", "#endif")
+    shared_retry = extract(sketch[sketch.index("}  // namespace"):], "bool takeManualRecordingRetry(int note) {", "#endif")
     follow = extract(sketch, "bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {", "\n#endif\n\nbool canFollowHomeDeliveryOverBluetooth()")
     advance = extract(sketch, "  if (processed == kWifiProcessingHandoff) {", "#endif")
     drained = extract(sketch, "void finishDrainedRecordingSync() {", "void rememberRecordingSyncNote(int note) {")
@@ -44,7 +45,7 @@ def wifi_intake(network, sketch):
         "  const auto part = parts->index, count = parts->count, crc = parts->crc;\n"
         + reader + "  const auto status = simulatedReply(part, count, crc);\n" + missing
         + '  ++uploads; return false;\n}\n'
-        + runner + handoffs + waiting
+        + runner + handoffs + waiting + shared_retry
         + "\nvoid advanceQueue(int visibleNote, int processed, bool transcribeOnly) {\n" + advance + "}\n" + follow + drained
     )
 
@@ -115,6 +116,11 @@ def main():
         start = config.index("void addHeapUsage(")
         end = config.index("void startPair(", start)
         args.archive_settings_version.write_text(config[start:end], encoding="utf-8", newline="\n")
+        usb = (root / "pala_note/src/app/usb_sync.cpp").read_text(encoding="utf-8")
+        start = usb.index("void sendSerial(")
+        end = usb.index("BluetoothSyncReply sendReply", start)
+        args.archive_settings_version.with_name("archive_usb_reply_actual.inc").write_text(
+            usb[start:end], encoding="utf-8", newline="\n")
     if args.silent_work:
         store = (root / "pala_note/src/app/recorder_store.cpp").read_text(encoding="utf-8")
         args.silent_work.write_text(silent_work(store), encoding="utf-8", newline="\n")
@@ -141,10 +147,15 @@ def main():
         first = workspace.index(start)
         return workspace[first:workspace.index(end, first)]
     cache = workspace_span("struct Row {", "bool usableTime(")
+    cache += workspace_span("Status snapshotStatus()", "String offlineLabel()")
     cache += workspace_span("bool parseCalendar(", "String dayTime(")
     cache += workspace_span("int fetchWorkspaceCalendar(", "\n}\n}\n\nvoid loadWorkspaceCalendar()") + "\n}\n"
-    cache += workspace_span("void loadWorkspaceCalendar()", "void requestWorkspaceCalendarRefresh()")
+    cache += workspace_span("void loadWorkspaceCalendar()", "int workspaceCalendarPages()")
+    home = (root / "pala_note/src/app/home_delivery.cpp").read_text(encoding="utf-8")
+    cache += home[home.index("struct RetainedManualHome"):home.index("bool parseCounts(")]
+    cache += home[home.index("void startManualHomeRefresh()"):home.index("HomeDeliveryCounts homeDeliveryCounts()")]
     cache = re.sub(r"\bString\b", "std::string", cache).replace(".isEmpty()", ".empty()")
+    cache = cache.replace("time(nullptr)", "workspaceNow")
     args.output.with_name("workspace_cache_actual.inc").write_text(cache, encoding="utf-8", newline="\n")
     if args.recording_screen:
         ui=(root / "pala_note/src/app/ui.cpp").read_text(encoding="utf-8")

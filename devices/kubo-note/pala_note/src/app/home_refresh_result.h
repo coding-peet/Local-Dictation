@@ -1,6 +1,6 @@
 #pragma once
 
-enum class HomeRefreshResult { Full, Partial, Error };
+enum class HomeRefreshResult { Full, Partial, Error, WorkspaceOffline };
 
 struct ManualHomeFeedback {
   HomeRefreshResult result;

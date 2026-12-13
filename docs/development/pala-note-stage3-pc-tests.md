@@ -1,6 +1,174 @@
 # Stage 3 PC acceptance
 
+## Material sign-in progress, 4 December 2026
+
+The Settings page and the Wi-Fi login page replace the password form with
+a Material progress panel and use the existing Note logo as a PNG tab icon.
+The Stage 3 build contains both pages. Its application SHA-256 is
+`1bbeaed8d7146045d72bec1331bdbd638f1fb9b15b7f300c89b4a80653635589`.
+
+Edge accepted the Settings page with a delayed synthetic response. The
+password form remained hidden, the localized progress panel was the only
+visible section, and the form returned after rejection. A valid retry
+opened authenticated Settings. The favicon decoded in the browser, and
+the light and dark progress panels were inspected. The 48 JavaScript
+tests and 42 Settings Bridge tests passed.
+
+The Stage 3 image with the new Wi-Fi page was installed on B128. The
+verified 8 MiB backup and flash receipt are under
+`C:/Git/Local-Dictation/backups/b128-material-sign-in-20261204-195848`.
+The full readback matched the material sign-in application image, and all
+bytes outside the application matched the pre-write backup. Live Wi-Fi
+sign-in and its animation remain to be checked on Pnet3.
+
+The live BLE page was first served from a temporary loopback listener
+while the managed Settings process still held the earlier page. After the approved Local Dictation
+integration restart, Open Note settings launched the normal listener on a
+new port. An HTTP readback matched the current shared page byte for byte,
+including the Material panel and tab icon. The managed HTTPS Bridge
+resumed on its approved interface.
+
+Cable-free B128 BLE acceptance passed on the normal Settings page. The
+operator's screenshot shows the Material panel and the Slovak sign-in
+status with the entire password form hidden. Chrome then showed a
+successful sign-in, connected via BLE, with authenticated Settings
+visible and the progress panel hidden. The tab icon was present and the
+B128 did not enumerate over USB. Wi-Fi acceptance remains deferred to
+Pnet3.
+
+
+## B128 sign-in progress build, 4 December 2026
+
+The B128 ROM confirmed the target MAC before writing the application at
+0x10000. The 8 MiB backup and verification receipt are under
+`C:/Git/Local-Dictation/backups/b128-login-pending-20261204-20261204-173228`.
+A full hardware readback matched the candidate application, SHA-256
+`9de7a60a34706cf0a26054898c2748ec9dfca5b3dc7f85142b430ac037565074`,
+and matched the backup everywhere outside the application. The candidate
+reports `v2.0.0-stage3-rc14`.
+
+On the follow-up, the passive monitor identified the paired B128 Settings
+advert at 19:22:16 without B128 USB enumeration. The operator confirmed
+physical cable removal and successful BLE sign-in. The test listener did
+not capture the password submission or the pending-only browser state in
+that window. Verification of that UI transition remains pending. Wi-Fi
+acceptance is deferred to Pnet3.
+
+
+## RC14 Settings idle on B128
+
+The application was installed on the paired B128. Full flash verification
+matched the new application and all preserved bytes. The local backup
+receipt is under `C:/Git/Local-Dictation/backups/b128-rc14-20261204-143636`.
+
+USB Settings reported RC14 and the default idle setting. The Note accepted
+authenticated Settings activity at 23.1, 46.1 and 69.2 seconds. With the
+cable still attached and Settings traffic stopped, COM24 disappeared
+301.0 seconds after the last accepted activity. The Settings timer is
+300 seconds in this profile.
+
+Cable-free BLE Settings remained available across more than two minutes
+of browser use. The passive monitor saw the paired B128 Settings advert
+recover after each short GATT connection. The Bridge last reported its
+Settings phase at 17:05:55. The final Settings advert was at 17:10:35
+after the browser was left idle. The observer measured 279.5 seconds
+from the last Bridge phase to the last advert. These are host observations
+and do not give the firmware's exact idle elapsed time. The operator
+confirmed the lock icon on the Note display without pressing either button.
+
+
+## RC13 transport parity, 4 December 2026
+
+A manual sync with an empty recording queue must replace an old Saved items
+and Calendar view on the first request. The regression uses the same expected
+rows for each link. It checks the UTF-8 content and saved receipt over the
+two paired streaming transports and the returned view over HTTPS.
+
+### USB
+
+The Bridge used its buffered CDC adapter against a synthetic serial peer
+that returned partial reads. A second Home request after an idle poll was
+accepted without reconnecting the simulated Note.
+
+### Bluetooth LE
+
+The Bridge used its production encrypted GATT adapter with a simulated
+23-byte MTU. The peer verified the complete view and returned its signed
+receipt. The watcher tests cover the manual gesture, ordinary recording
+sessions, and a pending view on a metadata-only connection.
+
+### Wi-Fi
+
+The HTTPS test used a loopback listener, a fresh pairing, a verified server
+certificate and the normal Workspace route. A separate cache regression
+started with a warm, outdated view and verified that requesting a fresh read
+returned the updated rows. Native Note tests covered persistence across wake,
+refusal of stale replies and a provider outage.
+
+### Provider and hardware evidence
+
+A read through the candidate Bridge used B128's existing Workspace grant and
+returned four open Saved items in 4.4 seconds. It made no provider writes.
+The full Python run passed 594 tests and skipped the Android phone-cache
+test. That test then passed separately with the existing PalaBridge Android
+SDK 35 and PyCharm JDK 21.0.10 selected for the test process. All 595 cases
+passed across the two runs. The native Stage 3 suite and all 46 web tests passed.
+
+The same progress counter follows each recording until it leaves the durable
+queue. A native test covers audio acceptance, transcript storage, a receipt
+and an additional recording during the same sync.
+
+The PC transport checks use synthetic peers.
+
+### B128 physical checks
+
+B128 received the RC13 application after a verified 8 MiB backup. The full
+post-write flash read matched the candidate and the pre-write bytes outside
+the application. The local backup receipt is under
+`C:/Git/Local-Dictation/backups/b128-rc13-20261204-125333`.
+
+Physical USB returned two signed online Workspace receipts for four Saved
+items. The manual Home check encountered authentication and busy replies
+and reported an error. The operator saw list items with the offline label.
+Manual refresh acceptance remains open.
+
+The Bridge follow-up holds one authenticated session from the manual Home
+request through the signed Workspace receipt and Home result. It saves
+the fresh Workspace view before updating the dashboard. The regression
+reproduced the intervening session closures on USB and BLE and passed
+after the change. The full 595-test suite passed, including Android.
+
+In the follow-up field check, Peter reported a successful triple tap on
+BLE at 13:26. The instrumented USB check returned a signed online receipt
+for five Saved items after a subsequent USB gesture. It did not capture
+the associated manual Home result.
+
+The separate BLE watcher recorded no accepted request with USB excluded
+during its test window. Repeat BLE with the USB cable removed. Physical
+Wi-Fi remains scheduled for Pnet3.
+
 ## B128 field acceptance, 2 December 2026
+
+### RC12 Home recording counts
+
+On RC11, two uncabled recordings with Bluetooth disabled reached the selected
+Google Tasks list at 22:46:15 and 22:47:03 local time on 2 December. Each
+matched one provider item. The Home header could still count accepted audio
+while Waiting counted the same recording.
+
+The RC12 native regression starts with two sealed recordings and exercises
+the production Home header. After the first complete audio acknowledgement,
+the header shows one and Waiting shows one. After the second acknowledgement,
+the header disappears and Waiting shows two. A repeated acknowledgement,
+reloading the SD work queue, and receipt of a transcript preserve the state.
+Confirming delivery removes only the corresponding recording from Waiting.
+
+For physical acceptance, verify RC12 on B128, enable Wi-Fi, disable Bluetooth
+and disconnect USB. Record two distinct notes. At each observable transition,
+compare Home with the Bridge intake and delivery receipts for those recording
+IDs. If transcription and delivery finish before the intermediate state is
+visible, record that limitation. Check the two provider items again after a
+second sync to detect duplicates.
 
 ### RC11 manual Home reply
 
@@ -156,6 +324,30 @@ The runtime reported `running` with no error. Both active network adapters
 were outside the configured discovery subnet, so the listener list was empty
 and no process was listening on port 8443. The managed USB/Bluetooth watcher
 was running. The firewall and discovery configuration were left in place.
+
+### Home-network trial on RC7
+
+The managed Bridge opened port 8443 on the home Ethernet interface. On the
+PC, a client verified the paired TLS certificate and received HTTP 200 from
+the Workspace endpoint. Its online snapshot contained zero upcoming rows
+and four saved items. The display comparison on B128 is still open.
+
+The uncabled Note sent the new test recording over Bluetooth. The watcher
+received audio and returned the result. The Google task ID and content
+matched the local receipt, and a read of the selected list found one match.
+This attempt verified Bluetooth delivery. The Bridge recorded no authenticated
+Wi-Fi contact from the Note during the trial.
+
+The enabled inbound HTTPS rule was scoped to the PC's former LAN address.
+The current listener and the manual Bridge address in B128's installation
+backup used a different address on the same approved subnet. A connection
+to the former address timed out. The operator also could not open the
+current HTTPS endpoint from a phone on home Wi-Fi. The phone error was
+not reported in detail. Reading Windows packet-drop logs required
+administrator access, so the exact drop point is unconfirmed.
+
+The operator observed no response to the
+Ask Kubo gesture. No firewall or network settings were changed.
 
 ### Checks requiring the approved Wi-Fi network
 
@@ -832,3 +1024,78 @@ Firmware, host logs, `voice_probe.py` and the synthetic `spoken.wav` are in
 `C:/Git/Local-Dictation/build/pala-note-handsfree-20261127`.
 The physical follow-up is a real button lock and stop, e-paper visibility,
 and a rollover on the old 2 GB FAT32 card.
+
+## RC12 Workspace wake cache
+
+Agenda and Saved items snapshots are atomically stored on the Note SD card,
+bound to the paired Bridge and restored after wake. Opening a view uses that
+snapshot. An upper triple tap refreshes it over Wi-Fi. Recording acceptance
+and confirmed delivery request an update on the available recording Wi-Fi
+link or the next idle Wi-Fi window, including recordings transferred by USB
+or Bluetooth. If Wi-Fi is disabled, the request waits for a later Wi-Fi
+opportunity or a manual refresh. No new view opens a network connection.
+
+A failed fetch or a temporarily unavailable provider keeps the prior snapshot.
+Restored data shows its offline update time. The existing 24-hour expiry
+and pairing checks still apply.
+
+The native Workspace cache regression covers loss of RAM, both view payloads,
+failed replacement writes, interrupted atomic commits, removed pairing,
+foreign Bridge identity and corrupt payloads. Physical B128 acceptance must
+include an initial triple tap, both screens, deep sleep, uncabled wake and
+both screens again without another triple tap.
+
+### B128 physical confirmation, 2026-12-03
+
+Peter confirmed that an upper triple tap loaded Saved items and that Agenda
+displayed its empty state. After sleep and wake, both screens remained
+available without another triple tap. This confirms the two view states and
+their persistence through the reported sleep/wake cycle on installed RC12.
+
+This report does not establish refresh after recording synchronization,
+24-hour cache expiry, or recovery from a power loss.
+
+## RC12 recorder Calendar date clarification, 2026-12-03
+
+The B128 journal showed accepted audio and a saved transcript for recording
+1073874004, followed by destination_unavailable. A diagnostic reproduction
+using its intake time produced Ambiguous overnight date. Recorder-first
+delivery previously discarded the two choices already computed by Bridge.
+
+The updated Bridge returns date_choice_required with two concrete V2 plans.
+The Note uses its existing date-choice screen on Wi-Fi, USB and Bluetooth.
+Selecting a date durably commits that plan to the original recording before
+a delivery claim. Repeated delivery or a lost response reuses the selected
+plan. Timeout, interrupted input, a failed SD write or a past chosen start
+keeps the recording pending. Diagnostic vocabulary codes are preserved and
+date_choice_required is appended as code 17.
+
+Candidate and test logs are outside Git under
+C:/Git/Local-Dictation/build/b128-calendar-date-choice-rc12-20261203.
+
+Physical acceptance is pending. Synchronize the original recording and check
+that both dates appear. Select 4 December at 15:00 for this test. Verify a
+single Google event, confirmed delivery, and the refreshed Note agenda.
+Repeat synchronization and confirm that a second event is not created.
+
+The final reviewed Python run completed 563 tests with three skips and no
+failures. The native host suite and ESP32-S3 build passed. The earlier full
+run encountered a transient PermissionError while an existing watcher test
+read its startup descriptor. That test passed in isolation and the final
+full suite passed.
+
+The review also covered transport/deadline cancellation, completing a selected
+date in one-item sync mode, and excluding nonexistent or ambiguous DST wall
+times. When only one valid date remains, the Note asks to confirm it.
+
+The reviewed candidate was installed on B128 and verified by complete 8 MiB
+readback. Its application SHA-256 is
+
+    8e87f1fb86404feee2e87850fbe5eeeac76c8245ec1b155f9920f630a6656779
+
+The paired USB read reported v2.0.0-stage3-rc12, Wi-Fi enabled, Bluetooth
+disabled, zero pending audio and one pending delivery. The original Calendar
+recording remained pending. Managed Bridge and the sync watcher were restored.
+Physical date selection and final Calendar delivery still await confirmation.
+The private recovery receipt is outside Git under
+C:/Git/Local-Dictation/backups/b128-rc12-date-choice-20261203-005503.

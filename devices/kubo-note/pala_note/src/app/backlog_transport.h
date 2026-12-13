@@ -30,6 +30,20 @@ class UsbDataPresence {
 enum class WifiBacklog { Unchecked, Ready, Busy, Unavailable };
 enum class BacklogLink { Usb, Wifi, Bluetooth, Deferred };
 
+class RecordingBacklogProgress {
+ public:
+  constexpr void observe(int pending) {
+    if (pending > pending_) total_ += pending - pending_;
+    pending_ = pending;
+  }
+  constexpr int completed() const { return total_ - pending_; }
+  constexpr int total() const { return total_; }
+
+ private:
+  int total_ = 0;
+  int pending_ = 0;
+};
+
 constexpr WifiBacklog classifyWifiReadiness(int status, bool hasReadyField, bool ready) {
   if (!hasReadyField) return WifiBacklog::Unavailable;
   if (status == 200 && ready) return WifiBacklog::Ready;

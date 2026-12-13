@@ -11,6 +11,7 @@ String noteConfigRequest(const String& json, NoteConfigTransport transport, bool
 void noteConfigSeedEntropy();
 bool noteConfigRandom(uint8_t* output, size_t length);
 void noteSettingsBegin();
+bool noteSettingsRecentlyActive(uint32_t now, uint32_t idleMs);
 void noteSettingsHttp(WebServer& server);
 void noteUsbLinkChanged(bool active);
 uint32_t noteUsbAttachment();

@@ -235,7 +235,10 @@ int main(int argc, char** argv) {
 #ifdef PALA_TEST_RECORDING_SCREEN
   screen::test();
 #endif
-  firstPartRecovery((std::filesystem::path(argv[1]) / "first-interrupted.wav").string());
+  const auto first = std::filesystem::path(argv[1]) / "first-interrupted.wav";
+  const auto legacy = first.string() + ".legacy";
+  if (std::filesystem::exists(legacy)) return 1;
+  firstPartRecovery(first.string());
   hour((std::filesystem::path(argv[1]) / "hour.wav").string());
   display_frames::Mailbox panel;
   panel.firstPcm(91);
@@ -317,4 +320,6 @@ int main(int argc, char** argv) {
   assert(std::string(std::istreambuf_iterator<char>(preview), {}) == "routed preview");
   text.start(wav, "wifi");
   assert(text.piece(0, "one two", 7) && text.finish(1));
+  // The large unjournalled sample is reproducible. Keep it on assertion failure.
+  return std::filesystem::remove(legacy) ? 0 : 1;
 }

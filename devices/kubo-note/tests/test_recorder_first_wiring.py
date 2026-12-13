@@ -47,8 +47,8 @@ class RecorderFirstWiring(unittest.TestCase):
 
     def test_usb_idle_poll_stays_armed_for_later_manual_sync(self):
         source = (APP / "usb_sync.cpp").read_text(encoding="utf-8")
-        work = source.split('if (command == "WORK-NEXT")', 1)[1].split("SyncQueueEntry selected;", 1)[0]
-        self.assertIn('reply(owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY")', work)
+        work = source.split('if (command == "WORK-NEXT"', 1)[1].split("SyncQueueEntry selected;", 1)[0]
+        self.assertIn('!prefer && owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY"', work)
 
     def test_archive_recovery_uses_the_same_fat_timezone_before_and_after_clock_sync(self):
         firmware = FIRMWARE.read_text(encoding="utf-8")
@@ -86,7 +86,7 @@ class RecorderFirstWiring(unittest.TestCase):
         saved = agenda.split("if (displayPageIndex == kWorkspaceSavedItemsPage)", 1)[1]
         self.assertLess(saved.index("captureMemory()"), saved.index("workspaceSavedItemsPages()"))
         source = (APP / "workspace_calendar.cpp").read_text(encoding="utf-8")
-        self.assertIn('fetchWorkspaceCalendar(client, "/pala/workspace-calendar?v=2")', source)
+        self.assertIn('"/pala/workspace-calendar?v=2"', source)
         self.assertIn("workspace_view::readSavedItems", source)
 
     def test_recorder_creates_final_wav_exclusively_without_looking_up_the_name(self):

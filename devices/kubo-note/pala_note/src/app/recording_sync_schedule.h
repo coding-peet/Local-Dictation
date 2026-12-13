@@ -19,6 +19,7 @@ class RecordingSyncSchedule {
       beforeSleepActivityAt_ = activityAt;
     }
     event_ = event;
+    startedFromActivityAt_ = activityAt;
     running_ = true;
     return true;
   }
@@ -29,7 +30,7 @@ class RecordingSyncSchedule {
     if (beforeSleep()) {
       return activityAt == beforeSleepActivityAt_ && now - activityAt < sleep.homeMs + 120000UL;
     }
-    return now - activityAt < sleep.queuedMs;
+    return now - startedFromActivityAt_ < sleep.queuedMs;
   }
 
   // Capture suspends the actual request, including a manual request still
@@ -49,6 +50,7 @@ class RecordingSyncSchedule {
 
  private:
   SyncTiming event_ = SyncTiming::Manual;
+  uint32_t startedFromActivityAt_ = 0;
   uint32_t beforeSleepActivityAt_ = 0;
   bool running_ = false;
   bool resumeAfterCapture_ = false;

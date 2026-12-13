@@ -88,6 +88,42 @@ static void testText(const std::string& wav) {
   assert(archive_read::transcript(wav, selected, file) == FileState::Error);
 }
 
+namespace {
+using String = std::string;
+
+struct UsbControlPort {
+  std::string bytes;
+  size_t firstLimit, retryLimit;
+  unsigned attempts = 0;
+  bool flushed = false;
+
+  size_t write(const uint8_t* src, size_t count) {
+    const auto n = std::min(count, attempts++ == 0 ? firstLimit : retryLimit);
+    bytes.append(reinterpret_cast<const char*>(src), n);
+    return n;
+  }
+  size_t write(uint8_t byte) { return write(&byte, 1); }
+  void flush() { flushed = true; }
+} Serial;
+
+#include "archive_usb_reply_actual.inc"
+
+void testUsbControlReply() {
+  const String reply = "\nKUBO_USB_V1 OK\n";
+  for (const size_t first : {size_t(0), size_t(7), reply.size()}) {
+    Serial = {{}, first, reply.size()};
+    sendSerial(reply);
+    assert(Serial.bytes == reply && !Serial.flushed);
+    assert(Serial.attempts == (first == reply.size() ? 1u : 2u));
+  }
+
+  // If the host is no longer reading, don't keep retrying and stall the loop.
+  Serial = {{}, 7, 0};
+  sendSerial(reply);
+  assert(Serial.bytes == reply.substr(0, 7) && Serial.attempts == 2 && !Serial.flushed);
+}
+}
+
 // The ESP32 USB implementation can accept only a prefix on its first write.
 // A separate short packet releases a trailing 64-byte packet in the host driver.
 static void testUsbReplyFrame() {
@@ -123,6 +159,12 @@ static void testUsbReplyFrame() {
 // complete sequence across timer wrap, GATT reconnect and the idle cutoff.
 static void testBluetoothArchiveWindow() {
   using pala_ble::ArchiveWindow;
+  ArchiveWindow settings;
+  assert(settings.touch(100, "paired", true, 300000));
+  assert(settings.reconnect(100 + ArchiveWindow::idleMs));
+  assert(!settings.allows("foreign"));
+  assert(!settings.reconnect(100 + 300000));
+
   ArchiveWindow window;
   uint32_t now = UINT32_MAX - 90000;
   assert(!window.recent(now) && !window.reconnect(now));
@@ -152,11 +194,13 @@ static void testBluetoothArchiveWindow() {
 int main(int argc, char** argv) {
   assert(argc == 2);
   const std::filesystem::path fixture(argv[1]);
-  assert(std::filesystem::create_directory(fixture));
+  if (!std::filesystem::create_directory(fixture)) return 1;
   const auto wav = (fixture / "note.wav").string();
   testWav(wav);
   testText(wav);
+  testUsbControlReply();
   testUsbReplyFrame();
   testBluetoothArchiveWindow();
-  return 0;
+  // Remove only the generated large WAV after all read checks succeed.
+  return std::filesystem::remove(wav) ? 0 : 1;
 }

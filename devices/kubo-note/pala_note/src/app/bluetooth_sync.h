@@ -8,6 +8,7 @@ bool bluetoothHomeDeliveryOpen();
 bool bluetoothEnrollmentAvailable();
 #if PALA_STAGE3
 void noteBluetoothArchiveActivity();
+void noteBluetoothSettingsActivity(uint32_t idleMs);
 bool bluetoothArchiveWindowActive();
 #endif
 bool startBluetoothEnrollment();

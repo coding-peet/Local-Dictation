@@ -6,6 +6,8 @@ bool recordingSyncAllowed();
 bool usbSyncActive();
 #if PALA_STAGE3
 bool usbSyncChallengePending();
+bool recordingWorkDue(int note);
+bool takeManualRecordingRetry(int note);
 #endif
 bool usbSyncWorking();
 void cancelUsbSync();
@@ -22,6 +24,7 @@ bool handleBluetoothSyncLine(const String& line, const String& peer, BluetoothSy
 bool readBluetoothAudio(const String& peer, uint32_t offset, uint8_t* data, size_t length);
 bool bluetoothSyncActive();
 bool takeBluetoothSyncDrained();
+bool takeBluetoothRecorderRecheck();
 bool takeBluetoothBacklogProgress(int& completed, int& total);
 bool pollBluetoothOrganization();
 void cancelBluetoothSync();

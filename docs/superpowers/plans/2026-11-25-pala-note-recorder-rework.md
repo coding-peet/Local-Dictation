@@ -274,6 +274,9 @@ pending.
 - [ ] Review how Local Dictation uses speech synthesis and identify where
   to improve its integration in the desktop app.
 
+- [ ] Add the desktop button to open Windows Task Manager on Performance.
+  See the [product requirement and verified Windows navigation](../../PRODUCT_REQUIREMENTS.md#windows-task-manager-performance-shortcut).
+
 ## Execution record
 
 - 2026-11-25. Approved concept and the first capture/sync tranche.

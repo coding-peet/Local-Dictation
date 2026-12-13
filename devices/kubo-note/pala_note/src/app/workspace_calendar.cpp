@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "bridge_client.h"
+#include "bridge_http_get.h"
 #include "display_pipeline.h"
 #include "draw.h"
 #include "settings.h"
@@ -19,16 +20,13 @@
 #include "storage_commit.h"
 #include <SD_MMC.h>
 #include <atomic>
+#include <esp_attr.h>
 
 namespace {
 using workspace_view::maxRows;
 using workspace_view::rowsPerPage;
 using workspace_view::Status;
-#if PALA_STAGE3
-constexpr int maxBody = 32768;
-#else
-constexpr int maxBody = 16384;
-#endif
+constexpr size_t maxBody = kWorkspaceCalendarMaxBytes;
 
 struct Row {
   String title;
@@ -37,8 +35,11 @@ struct Row {
   bool event;
 };
 
+enum class SnapshotAccess { Data, Unavailable, Unsupported, Denied };
+
 struct Snapshot {
   std::vector<Row> rows;
+  SnapshotAccess access = SnapshotAccess::Data;
   String peerId;
   int64_t updated = 0;
   bool offline = false;
@@ -49,7 +50,14 @@ struct Snapshot {
 };
 
 Snapshot calendar;
-std::atomic<bool> refreshPending{false};
+// The low bit marks a pending generation. A late reply can only finish its own generation.
+RTC_DATA_ATTR std::atomic<uint32_t> refreshState{0};
+WorkspaceCalendarWrite lastWorkspaceResult = WorkspaceCalendarWrite::Unsupported;
+
+void finishWorkspaceRefresh(uint32_t request, WorkspaceCalendarWrite status) {
+  const uint32_t complete = request & ~uint32_t{1};
+  if (refreshState.compare_exchange_strong(request, complete)) lastWorkspaceResult = status;
+}
 constexpr const char* cachePath = "/.workspace-calendar.json";
 
 bool persistCalendar(const String& body, const String& peer) {
@@ -95,7 +103,10 @@ bool parseCalendar(const String& body, const String& peer, Snapshot& next) {
   JsonDocument doc;
   if (deserializeJson(doc, body, DeserializationOption::NestingLimit(4))) return false;
   const String status = doc["status"] | "";
-  if (status == "unavailable") return true;
+  if (status == "unavailable") next.access = SnapshotAccess::Unavailable;
+  else if (status == "unsupported") next.access = SnapshotAccess::Unsupported;
+  else if (status == "denied") next.access = SnapshotAccess::Denied;
+  if (next.access != SnapshotAccess::Data) return true;
   if (status != "online" && status != "offline") return false;
   next.peerId = peer;
   next.updated = doc["updated"] | int64_t{0};
@@ -117,6 +128,40 @@ bool parseCalendar(const String& body, const String& peer, Snapshot& next) {
   return true;
 }
 
+void denyWorkspaceCalendar(const String& peer) {
+  calendar = Snapshot{};
+  // Replace the paired cache with a tombstone so wake cannot resurrect revoked rows.
+  if (!persistCalendar("{\"status\":\"denied\"}", peer)) {
+    const String path(cachePath);
+    SD_MMC.remove(path.c_str());
+    SD_MMC.remove((path + ".tmp").c_str());
+    SD_MMC.remove((path + ".bak").c_str());
+  }
+}
+
+WorkspaceCalendarWrite applyWorkspaceCalendar(const String& body, const String& peer) {
+  Snapshot next;
+  if (body.isEmpty() || body.length() > maxBody || !parseCalendar(body, peer, next)) {
+    calendar.offline = true;
+    return WorkspaceCalendarWrite::Rejected;
+  }
+  if (next.access == SnapshotAccess::Denied) {
+    denyWorkspaceCalendar(peer);
+    return WorkspaceCalendarWrite::Offline;
+  }
+  if (next.access != SnapshotAccess::Data) {
+    calendar.offline = true;
+    return next.access == SnapshotAccess::Unsupported ? WorkspaceCalendarWrite::Unsupported
+                                                      : WorkspaceCalendarWrite::Offline;
+  }
+  if (!persistCalendar(body, peer)) {
+    calendar.offline = true;
+    return WorkspaceCalendarWrite::Rejected;
+  }
+  calendar = std::move(next);
+  return workspaceCalendarFresh() ? WorkspaceCalendarWrite::Online : WorkspaceCalendarWrite::Offline;
+}
+
 String dayTime(const Row& row) {
   String result = row.start.substring(8, 10) + "." + row.start.substring(5, 7);
   if (row.start.length() == 16) {
@@ -127,45 +172,22 @@ String dayTime(const Row& row) {
   return result;
 }
 
-int fetchWorkspaceCalendar(ProviderClient& client, const char* path) {
-  const String url = client.url(path);
-  if (url.isEmpty()) {
-    calendar.offline = true;
-    return -1;
-  }
-  if (calendar.peerId != client.bridge().id) calendar = Snapshot{};
-  HTTPClient http;
-  http.setConnectTimeout(600);
-  http.setTimeout(700);
-  if (!http.begin(client, url)) {
-    calendar.offline = true;
-    return -1;
-  }
-  http.addHeader("Authorization", "Bearer " + client.bridge().token);
-  const int status = http.GET();
-  const int size = http.getSize();
-  if (status == HTTP_CODE_OK && size > 0 && size <= maxBody) {
-    const auto body = http.getString();
-    Snapshot next;
-    if (body.length() == static_cast<size_t>(size) && parseCalendar(body, client.bridge().id, next)) {
-      // The provider may still be warming its cache after a Bridge restart.
-      if (next.updated == 0) {
-        calendar.offline = true;
-      } else if (persistCalendar(body, next.peerId)) {
-        calendar = std::move(next);
-      } else {
-        calendar.offline = true;
-      }
-    } else {
-      calendar.offline = true;
-    }
-  } else if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN ||
-             status == HTTP_CODE_NOT_FOUND) {
-    calendar = Snapshot{};
+int fetchWorkspaceCalendar(ProviderClient& client, const char* path, uint32_t request = 0,
+                           WorkspaceCalendarWrite* result = nullptr, bool fresh = false) {
+  String body;
+  const int status = pairedBridgeGet(client, path, {{"X-Pala-Workspace-Refresh", fresh ? "1" : ""}},
+                                     {HTTP_CODE_OK}, fresh ? 7000 : 700, maxBody, body);
+  if (request && request != workspaceCalendarRefreshRequest()) return status;
+  WorkspaceCalendarWrite written = WorkspaceCalendarWrite::Offline;
+  if (status == HTTP_CODE_OK) {
+    written = applyWorkspaceCalendar(body, client.bridge().id);
+  } else if (status == HTTP_CODE_UNAUTHORIZED || status == HTTP_CODE_FORBIDDEN) {
+    denyWorkspaceCalendar(client.bridge().id);
   } else {
     calendar.offline = true;
+    if (status == HTTP_CODE_NOT_FOUND) written = WorkspaceCalendarWrite::Unsupported;
   }
-  http.end();
+  if (result) *result = written;
   return status;
 }
 }
@@ -190,17 +212,61 @@ void loadWorkspaceCalendar() {
   }
 }
 
-void requestWorkspaceCalendarRefresh() { refreshPending.store(true); }
-bool workspaceCalendarRefreshPending() { return refreshPending.load(); }
+void requestWorkspaceCalendarRefresh() {
+  uint32_t current = refreshState.load();
+  while (!refreshState.compare_exchange_weak(current, (current | uint32_t{1}) + uint32_t{2})) {}
+}
 
-void refreshWorkspaceCalendar() {
-  refreshPending.store(false);
+void requestManualWorkspaceRefresh() {
+  lastWorkspaceResult = WorkspaceCalendarWrite::Pending;
+  requestWorkspaceCalendarRefresh();
+}
+
+bool workspaceCalendarFresh() {
+  if (snapshotStatus() != Status::Online) return false;
+#if PALA_STAGE3
+  return calendar.saved.has_value();
+#else
+  return true;
+#endif
+}
+
+bool manualWorkspaceRefreshFailed() {
+  // A dashboard-only Bridge is supported, provided there is no offline
+  // Workspace snapshot for this result to be mistaken for.
+  if (lastWorkspaceResult == WorkspaceCalendarWrite::Unsupported) return calendar.updated != 0;
+  return lastWorkspaceResult != WorkspaceCalendarWrite::Online || !workspaceCalendarFresh();
+}
+
+uint32_t workspaceCalendarRefreshRequest() {
+  const uint32_t state = refreshState.load();
+  return state & 1 ? state : 0;
+}
+
+bool workspaceCalendarRefreshPending() { return workspaceCalendarRefreshRequest() != 0; }
+void markWorkspaceCalendarOffline() { calendar.offline = true; }
+
+WorkspaceCalendarWrite storePairedWorkspaceCalendar(const String& body, const String& peer, uint32_t request) {
+  if (!request || request != workspaceCalendarRefreshRequest() || notePeerById(peer).token.isEmpty())
+    return WorkspaceCalendarWrite::Rejected;
+  const auto status = applyWorkspaceCalendar(body, peer);
+  finishWorkspaceRefresh(request, status);
+  return status;
+}
+
+WorkspaceCalendarWrite refreshWorkspaceCalendar() {
+  const uint32_t request = workspaceCalendarRefreshRequest();
+  if (!request) return WorkspaceCalendarWrite::Unsupported;
   ProviderClient client;
   client.setHandshakeTimeout(1);
+  WorkspaceCalendarWrite result = WorkspaceCalendarWrite::Offline;
 #if PALA_STAGE3
-  if (fetchWorkspaceCalendar(client, "/pala/workspace-calendar?v=2") != HTTP_CODE_NOT_FOUND) return;
+  const int status = fetchWorkspaceCalendar(client, "/pala/workspace-calendar?v=2", request, &result, true);
+  if (status == HTTP_CODE_NOT_FOUND && request == workspaceCalendarRefreshRequest())
 #endif
-  fetchWorkspaceCalendar(client, "/pala/workspace-calendar");
+    fetchWorkspaceCalendar(client, "/pala/workspace-calendar", request, &result);
+  finishWorkspaceRefresh(request, result);
+  return result;
 }
 
 int workspaceCalendarPages() {

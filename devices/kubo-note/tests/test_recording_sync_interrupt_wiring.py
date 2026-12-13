@@ -13,8 +13,9 @@ def between(text, start, end):
 class RecordingSyncInterruptWiring(unittest.TestCase):
     def test_idle_sleep_replaces_stale_sync_screen_before_drawing_the_lock(self):
         loop = MAIN.split("void loop() {", 1)[1]
-        sleep_gate = between(loop, "!waitingManualSync && !agendaMaintenanceActive) {",
+        sleep_gate = between(loop, "!waitingManualSync && !agendaMaintenanceActive &&",
                              "retainSyncQueueRecovery();")
+        self.assertIn("!noteSettingsRecentlyActive(millis(), sleep.companionMs)", sleep_gate)
         self.assertRegex(sleep_gate, r"if\s*\([^{}]+\)\s*\{[^{}]*renderReadyHome\(\);[^{}]*return;")
         self.assertIn("backlogScreen.link != BacklogLink::Deferred", sleep_gate)
         self.assertIn("backlogScreen.manualConnecting", sleep_gate)
@@ -64,6 +65,28 @@ class RecordingSyncInterruptWiring(unittest.TestCase):
             self.assertIn("finishDrainedRecordingSync();", block)
             source = source.replace(block, "", 1)
         self.assertNotIn("finishDrainedRecordingSync();", source)
+
+    def test_bluetooth_scan_that_leaves_work_reopens_within_current_schedule(self):
+        work = between(USB, 'if (command == "WORK-NEXT"', 'if (command == "WORK-DEFER"')
+        self.assertRegex(work, r"finishDrainedRecordingSync\(\);[\s\S]*"
+                               r"bluetoothRecorderRecheck = recordingSyncAllowed\(\);")
+        loop = MAIN.split("void loop() {", 1)[1]
+        retry = between(loop, "if (!bluetoothOpen && takeBluetoothRecorderRecheck() && recordingSyncAllowed()) {", "}")
+        self.assertIn("triedPreferredBluetooth = false", retry)
+        self.assertIn("nextBackgroundAttemptAt = millis() + BACKGROUND_IDLE_MS", retry)
+        self.assertNotIn("beginRecordingSync", retry)
+
+    def test_stage3_transport_panels_refresh_only_on_changed_cached_queue_progress(self):
+        progress = between(MAIN, "void readRecorderBacklogProgress(", "void showBacklogLink(")
+        self.assertIn("noteIndex.size()", progress)
+        self.assertNotIn("syncQueueCounts()", progress)
+        connection = between(MAIN, "void showBacklogLink(", "void showBacklogStage(")
+        stage = between(MAIN, "void showBacklogStage(", "bool recorderBacklogProgressChanged()")
+        for panel in (connection, stage):
+            self.assertIn("readRecorderBacklogProgress(completed, total)", panel)
+        loop = MAIN.split("void loop() {", 1)[1]
+        for link in ("Usb", "Bluetooth"):
+            self.assertIn(f"backlogScreen.link == BacklogLink::{link} && recorderBacklogProgressChanged()", loop)
 
     def test_common_record_entry_resumes_the_actual_schedule_only(self):
         capture = between(MAIN, "void captureMemory(uint32_t recEdge) {", "void captureMemory() {")

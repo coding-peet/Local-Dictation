@@ -14,7 +14,7 @@ namespace {
 constexpr const char* kPrefix = "KUBO_USB_V1 ";
 
 void sendSerial(const String& frame) {
-  Serial.write(reinterpret_cast<const uint8_t*>(frame.c_str()), frame.length());
+  queueUsbFrame(Serial, reinterpret_cast<const uint8_t*>(frame.c_str()), frame.length());
 }
 
 BluetoothSyncReply sendReply = sendSerial;
@@ -52,6 +52,7 @@ void reply(const String& message) {
 #include "home_weather.h"
 #include "home_delivery.h"
 #include "home_holidays.h"
+#include "workspace_calendar.h"
 #include "holiday_calendar.h"
 #include "home_bridge_status.h"
 #include "sync_queue.h"
@@ -92,6 +93,7 @@ bool homeChanged = false;
 bool receivingWeather = false;
 bool readingWeather = false;
 bool bluetoothDrained = false;
+bool bluetoothRecorderRecheck = false;
 
 struct BluetoothBacklog {
   int currentNote = 0;
@@ -137,6 +139,14 @@ String lastReadHex;
 size_t textBytes = 0;
 String textDigest;
 String transcript;
+#if PALA_WORKSPACE_CALENDAR
+struct WorkspaceUpload {
+  uint32_t request = 0;
+  size_t size = 0;
+  String digest;
+  String body;
+} workspaceUpload;
+#endif
 
 String notePath(int number, const char* extension) {
   char path[64];
@@ -179,6 +189,9 @@ void resetSession() {
   offeredWorkNote = 0;
 #endif
   resetTransfer();
+#if PALA_WORKSPACE_CALENDAR
+  workspaceUpload = {};
+#endif
   firstDateChoice = "";
   firstDateChoiceNote = 0;
   hostNonce = "";
@@ -398,6 +411,7 @@ bool offerRecording(const NoteEntry& note) {
   if (state==recording_parts::State::Single) {
 #if PALA_STAGE3
     if (note.processing) { resetTransfer(); return false; }
+    takeManualRecordingRetry(note.num);
 #endif
     reply(String("NOTE ") + selectedNote + " " + downloadBytes);
   } else if (state==recording_parts::State::Complete || state==recording_parts::State::Interrupted) {
@@ -405,6 +419,7 @@ bool offerRecording(const NoteEntry& note) {
     downloadBytes=0;
     segmentArchive.start(std::string("/sdcard")+path.c_str(),"usb");
 #if PALA_STAGE3
+    takeManualRecordingRetry(note.num);
     if (intakeProtocol) {
       intakeSelected = true;
       acceptedAudio = note.processing;
@@ -473,6 +488,9 @@ void exportTranscript(const String& value, bool full) {
     return;
   }
   downloadBytes = download.size();
+#if PALA_STAGE3 && PALA_RECORDER_FIRST
+  if (workProtocol && full && id == offeredWorkNote) takeManualRecordingRetry(id);
+#endif
   reply(String("TRANSCRIPT ") + id + " " + downloadBytes + " " + captureTimestamp(id));
 }
 
@@ -616,6 +634,9 @@ void commitTranscript(bool organizeCalendar) {
     resetTransfer();
     return;
   }
+#if PALA_STAGE3 && PALA_RECORDER_FIRST
+  writeNoteQueueState(note, "organizing", nullptr, false, true);
+#endif
   homeChanged = true;
   if (PALA_RECORDER_FIRST) delivery_journal::record(note, journalLink(), "transcript", "saved");
   if (!needsOrganization) finishTransportRecording(note);
@@ -818,6 +839,80 @@ bool parseHomeGeneration(const String& value, uint32_t& request) {
   return !value.isEmpty() && value[0] != '0' && decimal(value, UINT32_MAX, request);
 }
 
+#if PALA_WORKSPACE_CALENDAR
+void reportWorkspaceRequest() {
+  const String request(workspaceCalendarRefreshRequest());
+  reply(String("WORKSPACE ") + request + " " + proof("workspace " + request));
+}
+
+void beginWorkspaceUpload(const String& manifest, const String& signature) {
+  if (manifest.length() > 81 || !sameDigest(proof("workspace-begin " + manifest), signature)) {
+    reply("ERROR AUTH");
+    return;
+  }
+  const int first = manifest.indexOf(',');
+  const int second = manifest.indexOf(',', first + 1);
+  uint32_t request = 0, size = 0;
+  if (first < 1 || second <= first || !parseHomeGeneration(manifest.substring(0, first), request) ||
+      !decimal(manifest.substring(first + 1, second), kWorkspaceCalendarMaxBytes, size) || !size ||
+      !validHex(manifest.substring(second + 1), 64)) {
+    reply("ERROR SAVE");
+    return;
+  }
+  if (request != workspaceCalendarRefreshRequest()) {
+    reply("ERROR BUSY");
+    return;
+  }
+  workspaceUpload = {};
+  if (!workspaceUpload.body.reserve(size)) {
+    reply("ERROR SAVE");
+    return;
+  }
+  workspaceUpload.request = request;
+  workspaceUpload.size = size;
+  workspaceUpload.digest = manifest.substring(second + 1);
+  reply("OK");
+}
+
+void appendWorkspaceUpload(const String& offset, const String& data) {
+  if (!workspaceUpload.request || workspaceUpload.request != workspaceCalendarRefreshRequest()) {
+    reply("ERROR BUSY");
+    return;
+  }
+  reply(appendPayload(workspaceUpload.body, workspaceUpload.size, kMaximumWrite, offset, data)
+            ? "OK" : "ERROR SAVE");
+}
+
+void commitWorkspaceUpload(const String& generation, const String& signature) {
+  if (generation.length() > 10 || !sameDigest(proof("workspace-commit " + generation), signature)) {
+    reply("ERROR AUTH");
+    return;
+  }
+  uint32_t request = 0;
+  if (!parseHomeGeneration(generation, request) || request != workspaceUpload.request ||
+      request != workspaceCalendarRefreshRequest()) {
+    reply("ERROR BUSY");
+    return;
+  }
+  if (workspaceUpload.body.length() != workspaceUpload.size ||
+      !payloadDigestMatches(workspaceUpload.body, workspaceUpload.digest)) {
+    reply("ERROR SAVE");
+    return;
+  }
+  const auto status = storePairedWorkspaceCalendar(workspaceUpload.body, sessionPeer, request);
+  const String digest = workspaceUpload.digest;
+  workspaceUpload = {};
+  if (status == WorkspaceCalendarWrite::Rejected) {
+    reply("ERROR SAVE");
+    return;
+  }
+  const char* value = status == WorkspaceCalendarWrite::Online ? "online" :
+                      status == WorkspaceCalendarWrite::Unsupported ? "unsupported" : "offline";
+  const String receipt = generation + "," + digest + "," + value;
+  reply(String("WORKSPACE-SAVED ") + receipt + " " + proof("workspace-saved " + receipt));
+}
+#endif
+
 bool matchesHomeRequest(uint32_t request) {
   return request && request == manualHomeRefreshRequest() && request == pairedHomeReply.request &&
       sessionPeer == pairedHomeReply.peer && owner == pairedHomeReply.link;
@@ -881,7 +976,7 @@ bool finishPairedHome(uint32_t request, HomeRefreshResult result) {
 }
 
 void reportHomeResult(const String& payload, const String& signature) {
-  if (payload.length() > 18 || !sameDigest(proof(String("home-result ") + payload), signature)) {
+  if (payload.length() > 20 || !sameDigest(proof(String("home-result ") + payload), signature)) {
     reply("ERROR AUTH");
     return;
   }
@@ -900,6 +995,11 @@ void reportHomeResult(const String& payload, const String& signature) {
   } else if (delivery == PairedHomeDelivery::Legacy &&
              (status == "full" || status == "partial" || status == "error")) {
     result = HomeRefreshResult::Full;
+#if PALA_WORKSPACE_CALENDAR
+  } else if (status == "workspace" && delivery == PairedHomeDelivery::Manual) {
+    markWorkspaceCalendarOffline();
+    result = HomeRefreshResult::WorkspaceOffline;
+#endif
   } else if (status == "full" && delivery == PairedHomeDelivery::Manual) {
     result = HomeRefreshResult::Full;
   } else if (status == "error" && delivery == PairedHomeDelivery::None) {
@@ -969,23 +1069,32 @@ bool handleRecorderWork(const String& command, const String& first, const String
   }
   if (!workProtocol) { reply("ERROR COMMAND"); return true; }
   if (recordingRequestedDuringSync()) { reply("ERROR BUSY"); return true; }
-  if (command == "WORK-NEXT") {
+  if (command == "WORK-NEXT" || command == "WORK-PREFERRED") {
+    const bool prefer = command == "WORK-PREFERRED";
     offeredWorkNote = 0;
     uint32_t after = 0;
-    if (!second.isEmpty() || !decimal(first, INT32_MAX, after)) { reply("ERROR COMMAND"); return true; }
+    if (!second.isEmpty() || (prefer ? !first.isEmpty() : !decimal(first, INT32_MAX, after))) {
+      reply("ERROR COMMAND"); return true;
+    }
     if (!syncQueueReady()) {
       reply(recorderWorkStorageUnavailable() ? "ERROR STORAGE" : "ERROR BUSY");
       return true;
     }
     if (!recordingSyncAllowed()) {
-      if (owner == Link::Bluetooth) bluetoothDrained = true;
-      reply(owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY");
+      if (!prefer && owner == Link::Bluetooth) {
+        bluetoothDrained = true;
+        bluetoothRecorderRecheck = false;
+      }
+      reply(!prefer && owner == Link::Usb ? "EMPTY RECHECK" : "EMPTY");
       return true;
     }
+    const int preferred = prefer ? preferredRecordingSyncNote() : 0;
+    if (prefer && preferred <= 0) { reply("EMPTY"); return true; }
     SyncQueueEntry selected;
-    visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
-      if (entry.note <= static_cast<int>(after)) return true;
+    const bool read = visitSyncQueue(false, [&](const SyncQueueEntry& entry) {
+      if (prefer ? entry.note != preferred : entry.note <= static_cast<int>(after)) return true;
 #if PALA_STAGE3
+      if (!recordingWorkDue(entry.note)) return true;
       if (!intakeProtocol && entry.kind == SyncQueueKind::Audio) {
         const auto* note = queuedNote(entry.note);
         if (note && note->processing) return true;
@@ -994,14 +1103,19 @@ bool handleRecorderWork(const String& command, const String& first, const String
       selected = entry;
       return false;
     });
+    if (!read) { reply("ERROR BUSY"); return true; }
     if (!selected.note) {
+      if (prefer) { reply("EMPTY"); return true; }
 #if PALA_STAGE3
       if (intakeProtocol || syncQueueCounts().audio == 0) finishDrainedRecordingSync();
 #else
       if (syncQueueCounts().audio == 0) finishDrainedRecordingSync();
 #endif
-      if (owner == Link::Bluetooth) bluetoothDrained = true;
-      reply("EMPTY RECHECK");
+      if (owner == Link::Bluetooth) {
+        bluetoothDrained = true;
+        bluetoothRecorderRecheck = recordingSyncAllowed();
+      }
+      reply(owner == Link::Usb || bluetoothRecorderRecheck ? "EMPTY RECHECK" : "EMPTY");
     } else {
       offeredWorkNote = selected.note;
       reply(String("WORK ") + selected.note + (selected.kind == SyncQueueKind::Audio ? " AUDIO" : " TEXT"));
@@ -1037,7 +1151,7 @@ bool handleRecorderWork(const String& command, const String& first, const String
     uint32_t id = 0;
     RecorderDateChoice incoming;
     if (!decimal(first, INT32_MAX, id) || !monthly_recordings::sequence(id) ||
-        !workProtocol || !decodeRecorderDateChoice(second, incoming)) {
+        id != static_cast<uint32_t>(offeredWorkNote) || !decodeRecorderDateChoice(second, incoming)) {
       reply("ERROR COMMAND");
     } else if (!recordingSyncAllowed()) {
       reply("ERROR BUSY");
@@ -1053,9 +1167,18 @@ bool handleRecorderWork(const String& command, const String& first, const String
       firstDateChoice = "";
       firstDateChoiceNote = 0;
       if (!matches) reply("ERROR COMMAND");
-      else if (selectRecorderCalendarDate(id, previous, incoming, selected, serviceRecorderDateConnection))
+      else if (selectRecorderCalendarDate(id, previous, incoming, selected, serviceRecorderDateConnection)) {
+#if PALA_STAGE3
+        if (!noteQueueRetryDue(id)) writeNoteQueueState(id, "organizing", nullptr, false, true);
+#endif
         reply("DATE-SELECTED " + selected);
-      else reply("DATE-PENDING");
+      } else {
+#if PALA_STAGE3
+        if (!recordingRequestedDuringSync() && recordingSyncAllowed())
+          writeNoteQueueState(id, "retry", "date_choice_required", true);
+#endif
+        reply("DATE-PENDING");
+      }
     }
     return true;
   }
@@ -1220,7 +1343,7 @@ void handleCommand(const String& command, const String& first, const String& sec
     else reply("ERROR COMMAND");
   }
 #endif
-  else if (command == "CLOCK" && owner == Link::Usb) {
+  else if (command == "CLOCK" && !deliveryOnly) {
     if (first.isEmpty() && second.isEmpty()) {
       reply(String("CLOCK ") + static_cast<uint32_t>(rtcUtcEpoch()) + " " +
             static_cast<uint32_t>(time(nullptr)));
@@ -1248,6 +1371,12 @@ void handleCommand(const String& command, const String& first, const String& sec
     resetSession();
     reply("OK");
   }
+#if PALA_WORKSPACE_CALENDAR
+  else if (command == "WORKSPACE-REQUEST" && first.isEmpty() && second.isEmpty()) reportWorkspaceRequest();
+  else if (command == "WORKSPACE-BEGIN") beginWorkspaceUpload(first, second);
+  else if (command == "WORKSPACE-PUT") appendWorkspaceUpload(first, second);
+  else if (command == "WORKSPACE-COMMIT") commitWorkspaceUpload(first, second);
+#endif
   else if (deliveryOnly) reply("ERROR COMMAND");
 #if PALA_RECORDER_FIRST
   else if (command == "JOURNAL") {
@@ -1284,6 +1413,25 @@ void handleCommand(const String& command, const String& first, const String& sec
     } else { download.close(); sentBytes=downloadBytes; reply("OK"); }
   }
 #if PALA_STAGE3
+#if PALA_RECORDER_FIRST
+  else if (command == "NO-SPEECH" && first.isEmpty() && second.isEmpty()) {
+    if (!workProtocol || !selectedNote || selectedNote != offeredWorkNote || !selectedParts.empty() ||
+        downloadBytes <= 44 || sentBytes != downloadBytes || receivingPiece || textBytes) {
+      reply("ERROR PART");
+    } else if (recordingRequestedDuringSync() || !recordingSyncAllowed()) {
+      reply("ERROR BUSY");
+    } else if (!writeNoteQueueState(selectedNote, "blocked", "no speech recognized") ||
+               !clearRecorderProcessing(selectedNote)) {
+      delivery_journal::record(selectedNote, journalLink(), "transcript", "storage_unavailable");
+      reply("ERROR SAVE");
+    } else {
+      delivery_journal::record(selectedNote, journalLink(), "transcript", "no_speech");
+      homeChanged = true;
+      resetTransfer();
+      reply("OK");
+    }
+  }
+#endif
   else if (command == "PART-ACCEPTED" || command == "NO-SPEECH") {
     const bool silent = command == "NO-SPEECH";
     uint32_t index = 0, crc = 0;
@@ -1302,6 +1450,7 @@ void handleCommand(const String& command, const String& first, const String& sec
         reply("ERROR SAVE"); return;
       }
       delivery_journal::record(selectedNote, journalLink(), "intake", silent ? "no_speech" : "accepted");
+      if (!silent && owner == Link::Bluetooth) bluetoothRecorderRecheck = true;
       homeChanged = true;
       resetTransfer();
       reply("OK");
@@ -1372,6 +1521,11 @@ bool takeBluetoothSyncDrained() {
   bluetoothDrained = false;
   return drained;
 }
+bool takeBluetoothRecorderRecheck() {
+  const bool recheck = bluetoothRecorderRecheck;
+  bluetoothRecorderRecheck = false;
+  return recheck;
+}
 bool takeBluetoothBacklogProgress(int& completed, int& total) {
   if (!bluetoothBacklog.changed) return false;
   completed = static_cast<int>(bluetoothBacklog.completed);
@@ -1400,8 +1554,15 @@ bool pollBluetoothOrganization() {
 }
 
 void cancelUsbSync() { if (owner == Link::Usb) resetSession(); }
-int activeUsbOrBluetoothNote() { return owner == Link::Bluetooth && bluetoothBacklog.planned
-    ? bluetoothBacklog.current() : selectedNote; }
+int activeUsbOrBluetoothNote() {
+  if (owner == Link::Bluetooth && bluetoothBacklog.planned) return bluetoothBacklog.current();
+  if (selectedNote > 0) return selectedNote;
+#if PALA_RECORDER_FIRST
+  return offeredWorkNote;
+#else
+  return -1;
+#endif
+}
 void cancelBluetoothSync() { if (owner == Link::Bluetooth) resetSession(); }
 
 bool takeSyncHomeChanged() {
@@ -1467,6 +1628,7 @@ bool usbSyncChallengePending() { return false; }
 #endif
 bool usbSyncWorking() { return false; }
 bool takeBluetoothSyncDrained() { return false; }
+bool takeBluetoothRecorderRecheck() { return false; }
 bool takeBluetoothBacklogProgress(int&, int&) { return false; }
 bool pollBluetoothOrganization() { return false; }
 void cancelUsbSync() {}
