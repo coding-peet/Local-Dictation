@@ -33,11 +33,9 @@ public static class AudioImportErrors
 
     public static string Message(Exception error,AudioImportPhase phase)
     {
-        // A save warning must remain visible even when a preceding phase also failed.
-        if(phase==AudioImportPhase.Saving)return SavingFailed;
-        // AudioImportException is reserved for curated client copy, including the
-        // existing dynamic API duration limit and old-API compatibility guidance.
+        // AudioImportException carries curated client messages for all phases.
         if(error is AudioImportException)return error.Message;
+        if(phase==AudioImportPhase.Saving)return SavingFailed;
         if(error is TimeoutException or OperationCanceledException)return ApiTimeout;
         if(error is HttpRequestException or WebSocketException)return ApiUnavailable;
         if(phase==AudioImportPhase.Transcription)return TranscriptionFailed;

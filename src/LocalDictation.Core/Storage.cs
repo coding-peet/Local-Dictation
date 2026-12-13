@@ -124,6 +124,8 @@ public sealed class Settings
     public bool PalaBridgeAutoStart { get; set; }
     // Null preserves the Bridge profile. An empty string follows the main Dictation model.
     public string? PalaBridgeModel { get; set; }
+    public string? PalaSpeechModel { get; set; }
+    public string? PalaSpeechDevice { get; set; }
     public string? PalaKuboModel { get; set; }
     public string PalaKuboReasoningEffort { get; set; } = "high";
     public static IReadOnlyList<string> KuboReasoningEfforts { get; } =
@@ -140,6 +142,10 @@ public sealed class Settings
     public List<string> FinalOnlyApplications { get; set; } = [];
     public string Language { get; set; } = "sk";
     public List<string> PreferredLanguages { get; set; } = ["sk","en"];
+    public List<string> SpeechPreferredLanguages { get; set; } = ["sk", "en"];
+    public SpeechPreferences Speech { get; set; } = SpeechPreferences.Default;
+    public string ReadAloudShortcut { get; set; } = "Ctrl+Alt+R";
+    public bool EnableReadAloudShortcut { get; set; } = true;
     public bool EnableShortcut { get; set; } = true;
     public string Shortcut {get;set;}="Ctrl+Shift";
     [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ShortcutMode>))]
@@ -160,6 +166,14 @@ public sealed class Settings
     {
         var file = Path.Combine(directory ?? AppPaths.Data, "settings.json");
         var settings = File.Exists(file) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(file)) ?? new() : new();
+        try { (settings.Speech ??= SpeechPreferences.Default).Validate(); }
+        catch (ArgumentException) { settings.Speech = SpeechPreferences.Default; }
+        try
+        {
+            if (string.IsNullOrWhiteSpace(settings.ReadAloudShortcut) || ShortcutSpec.Parse(settings.ReadAloudShortcut).Key == 0)
+                settings.ReadAloudShortcut = "Ctrl+Alt+R";
+        }
+        catch (ArgumentException) { settings.ReadAloudShortcut = "Ctrl+Alt+R"; }
         if (!IsPalaNoteName(settings.PalaBridgeName)) settings.PalaBridgeName = DefaultPalaNoteName;
         try { settings.PalaWeatherLocation = NormalizePalaWeatherLocation(settings.PalaWeatherLocation); }
         catch (ArgumentException) { settings.PalaWeatherLocation = ""; }
@@ -200,6 +214,11 @@ public sealed class Settings
         if (PalaBridgeModel is { Length: > 0 } model &&
             (model.Length > 256 || model.Any(char.IsWhiteSpace) || model.Any(char.IsControl)))
             throw new ArgumentException("Choose a valid Bridge model.");
+        if (PalaSpeechDevice is { } speechDevice &&
+            (speechDevice.Length != 12 || !speechDevice.All(char.IsAsciiHexDigit)))
+            throw new ArgumentException("Choose a valid Note speech device.");
+        if (PalaSpeechModel is not (null or "supertonic-3" or "piper-lili"))
+            throw new ArgumentException("Choose a supported Note speech model.");
         if (PalaKuboModel is { } kuboModel &&
             (kuboModel.Length is < 1 or > 128 || !char.IsAsciiLetterOrDigit(kuboModel[0]) ||
              kuboModel.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '/' or '-'))))
@@ -210,6 +229,10 @@ public sealed class Settings
         if(!Enum.IsDefined(ShortcutMode))throw new ArgumentException("Choose Toggle or Hold to record.");
         if(AudioRetentionDays is <0 or >3650)throw new ArgumentException("Choose 0 (Forever) or 1 to 3650 days for recordings.");
         ShortcutSpec.Parse(Shortcut);
+        if (ShortcutSpec.Parse(ReadAloudShortcut).Key == 0)
+            throw new ArgumentException("Use a modifier and a key for Read aloud.");
+        Speech.Validate();
+        LanguagePolicy.ValidatePreferences(SpeechPreferredLanguages);
         LanguagePolicy.ValidatePreferences(PreferredLanguages);
         if(Theme is not ("System" or "Light" or "Dark"))throw new ArgumentException("Choose System, Light, or Dark.");
         AtomicFile.Write(Path.Combine(directory ?? AppPaths.Data, "settings.json"),

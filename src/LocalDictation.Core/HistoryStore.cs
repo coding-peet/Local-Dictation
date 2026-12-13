@@ -84,15 +84,17 @@ public sealed class HistoryStore(string directory)
     {
         File.Delete(PathFor(id,".audio"));File.Delete(PathFor(id,".history"));
     }
-    static byte[] Wave(byte[] pcm)
+    static byte[] Wave(byte[] pcm) => WaveFromPcm(pcm, 16000);
+
+    internal static byte[] WaveFromPcm(ReadOnlySpan<byte> pcm, int sampleRate)
     {
         var wave=new byte[44+pcm.Length];
         "RIFF"u8.CopyTo(wave);BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(4),36+pcm.Length);
         "WAVEfmt "u8.CopyTo(wave.AsSpan(8));BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(16),16);
         BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(20),1);BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(22),1);
-        BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(24),16000);BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(28),32000);
+        BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(24),sampleRate);BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(28),sampleRate*2);
         BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(32),2);BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(34),16);
         "data"u8.CopyTo(wave.AsSpan(36));BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(40),pcm.Length);
-        pcm.CopyTo(wave,44);return wave;
+        pcm.CopyTo(wave.AsSpan(44));return wave;
     }
 }

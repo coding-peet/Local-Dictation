@@ -9,9 +9,21 @@ namespace LocalDictation.Core;
 /// references, not speech detection; wind and speech at the same energy look alike.
 /// No recording-wide gain or peak normalization changes another bucket's scale.
 /// </summary>
-static class HistoryAudioEnvelope
+public static class HistoryAudioEnvelope
 {
-    public static float[] Create(ReadOnlySpan<byte> pcm)
+    public static float Measure(ReadOnlySpan<byte> pcm)
+    {
+        int count = pcm.Length / 2;
+        double energy = 0;
+        for (int i = 0; i < count; i++)
+        {
+            double sample = BinaryPrimitives.ReadInt16LittleEndian(pcm.Slice(i * 2, 2)) / 32768d;
+            energy += sample * sample;
+        }
+        return energy == 0 ? 0 : (float)Math.Clamp((10 * Math.Log10(energy / count) + 54) / 42, 0, 1);
+    }
+
+    internal static float[] Create(ReadOnlySpan<byte> pcm)
     {
         var samples=pcm.Length/2;
         var envelope=new float[Math.Min(256,samples)];
@@ -19,15 +31,7 @@ static class HistoryAudioEnvelope
         {
             var start=(int)((long)bucket*samples/envelope.Length);
             var end=(int)((long)(bucket+1)*samples/envelope.Length);
-            double energy=0;
-            for(var i=start;i<end;i++)
-            {
-                var sample=BinaryPrimitives.ReadInt16LittleEndian(pcm.Slice(i*2,2))/32768d;
-                energy+=sample*sample;
-            }
-            // 10 log10(mean square) is 20 log10(RMS); digital silence stays zero.
-            if(energy>0)
-                envelope[bucket]=(float)Math.Clamp((10*Math.Log10(energy/(end-start))+54)/42,0,1);
+            envelope[bucket]=Measure(pcm.Slice(start*2,(end-start)*2));
         }
         return envelope;
     }

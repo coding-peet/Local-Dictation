@@ -23,6 +23,7 @@ public sealed class HistoryAudioPlayback(Func<byte[],IHistoryAudioOutput> output
 {
     byte[]? audio;
     float[] peaks=[];
+    double playbackSpeed=1;
     IHistoryAudioOutput? output;
     IHistoryAudioOutput? retiringOutput;
     byte[]? retiringAudio;
@@ -35,7 +36,7 @@ public sealed class HistoryAudioPlayback(Func<byte[],IHistoryAudioOutput> output
 
     public void Load(byte[] wave) => Load(wave, 16000);
 
-    internal void Load(byte[] wave, int sampleRate)
+    public void Load(byte[] wave, int sampleRate)
     {
         ArgumentNullException.ThrowIfNull(wave);
         Clear();byte[]? pcm=null;
@@ -54,13 +55,23 @@ public sealed class HistoryAudioPlayback(Func<byte[],IHistoryAudioOutput> output
         finally{if(pcm!=null)CryptographicOperations.ZeroMemory(pcm);}
     }
 
+    internal void SetPlaybackSpeed(double speed)
+    {
+        if (output is IPlaybackSpeedOutput adjustable) adjustable.PlaybackSpeed = speed;
+        playbackSpeed = speed;
+    }
+
     public void Play()
     {
         if(audio==null||State==HistoryPlaybackState.Playing)return;
         if(!TryRetireOutput())throw new InvalidOperationException("The previous audio output has not finished stopping.");
         try
         {
-            output??=outputFactory(audio);
+            if(output==null)
+            {
+                output=outputFactory(audio);
+                if(output is IPlaybackSpeedOutput adjustable)adjustable.PlaybackSpeed=playbackSpeed;
+            }
             if(Position>=Duration)Position=TimeSpan.Zero;
             output.Position=Position;output.Play();State=HistoryPlaybackState.Playing;
         }

@@ -39,7 +39,8 @@ public sealed class InputCommands
 {
     public static ShortcutSpec ReadAloudShortcut { get; } = ShortcutSpec.Parse("Ctrl+Alt+R");
     public bool ReadAloudEnabled { get; set; }
-    bool readAloudArmed;
+    public ShortcutSpec ReadAloudBinding { get; set; } = ReadAloudShortcut;
+    ShortcutSpec? readAloudArmed;
     ShortcutMode mode=ShortcutMode.Toggle;
     public ShortcutMode Mode
     {
@@ -75,18 +76,22 @@ public sealed class InputCommands
     {
         var holdFirst=pressed&&holdDown.Add(key);
         var released=!pressed&&holdDown.Remove(key);
-        if(key==ReadAloudShortcut.Key)
+        var reading = ReadAloudBinding;
+        var readingEnabled = ReadAloudEnabled && !CapturingShortcut && !sessionActive &&
+            (!shortcutEnabled || shortcut != reading);
+        if (readAloudArmed is { } consumed && consumed.Key == key)
         {
-            var enabled=ReadAloudEnabled&&!CapturingShortcut&&(!shortcutEnabled||shortcut!=ReadAloudShortcut);
-            // Right Alt generates a synthetic Ctrl on AltGr keyboard layouts.
-            if(holdFirst&&enabled&&!holdDown.Contains(0xA5)&&ReadAloudShortcut.Matches(holdDown)&&
-                holdDown.All(k=>IsShortcutKey(ReadAloudShortcut,k)))readAloudArmed=true;
-            if(readAloudArmed)
-            {
-                if(pressed)return new(InputCommand.None,true);
-                readAloudArmed=false;
-                return new(enabled&&released?InputCommand.ReadAloud:InputCommand.None,true);
-            }
+            if (pressed) return new(InputCommand.None, true);
+            readAloudArmed = null;
+            return new(readingEnabled && consumed == reading && released ? InputCommand.ReadAloud : InputCommand.None, true);
+        }
+        // Right Alt can generate a synthetic Ctrl on AltGr layouts.
+        if (key == reading.Key && holdFirst && readingEnabled && !holdDown.Contains(0xA5) &&
+            reading.Matches(holdDown) && holdDown.All(k => IsShortcutKey(reading, k)))
+        {
+            readAloudArmed = reading;
+            if (shortcut.Key == 0 && reading.Ctrl && reading.Shift && !reading.Alt) chord = new();
+            return new(InputCommand.None, true);
         }
         if(Mode==ShortcutMode.Hold||holdGesture is not null)
             return UpdateHold(key,pressed,holdFirst,released,sessionActive,shortcutEnabled);

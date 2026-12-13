@@ -4,10 +4,19 @@ using NAudio.Wave;
 namespace LocalDictation.App.Services;
 
 /// <summary>Fresh, sequential in-memory WAV playback generations, created only on Play.</summary>
-public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetirement
+public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetirement,IPlaybackSpeedOutput
 {
     readonly RestartableHistoryAudioOutput output;
-    public HistoryAudioOutput(byte[] wave)=>output=new(position=>new WaveOutSegment(wave,position));
+    WaveOutSegment? segment;
+    double speed = 1;
+
+    public HistoryAudioOutput(byte[] wave, bool adjustableSpeed = false) =>
+        output = new(position => segment = new WaveOutSegment(wave, position, adjustableSpeed, speed));
+
+    public double PlaybackSpeed
+    {
+        set { speed = value; segment?.SetSpeed(value); }
+    }
     public TimeSpan Position{get=>output.Position;set=>output.Position=value;}
     public bool IsPlaying=>output.IsPlaying;
     public Task WhenRetired=>output.WhenRetired;
@@ -20,6 +29,7 @@ public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetire
     {
         readonly WaveFileReader reader;
         readonly WaveOut player;
+        readonly SpeechTempoWaveProvider? tempo;
         readonly TaskCompletionSource stopped=new(TaskCreationOptions.RunContinuationsAsynchronously);
         readonly TaskCompletionSource retired=new(TaskCreationOptions.RunContinuationsAsynchronously);
         readonly object lifecycle=new();
@@ -27,7 +37,7 @@ public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetire
         int started,disposeRequested,disposed,drainFailed;
         public Task WhenRetired=>retired.Task;
 
-        public WaveOutSegment(byte[] wave,TimeSpan position)
+        public WaveOutSegment(byte[] wave,TimeSpan position,bool adjustableSpeed,double speed)
         {
             reader=new WaveFileReader(new MemoryStream(wave,false));reader.CurrentTime=position;
             WaveOut? opened=null;
@@ -36,11 +46,22 @@ public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetire
                 // NAudio captures this context for PlaybackStopped. Receive completion
                 // directly on its worker so owner-thread Stop can wait without a UI deadlock.
                 var context=SynchronizationContext.Current;
-                try{SynchronizationContext.SetSynchronizationContext(null);opened=new WaveOut();}
+                try
+                {
+                    SynchronizationContext.SetSynchronizationContext(null);
+                    opened = adjustableSpeed ? new WaveOut { BufferMilliseconds = 70, NumberOfBuffers = 2 } : new WaveOut();
+                }
                 finally{SynchronizationContext.SetSynchronizationContext(context);}
-                opened.Init(reader);opened.PlaybackStopped+=Stopped;player=opened;
+                if (adjustableSpeed) tempo = new(reader) { Speed = speed };
+                opened.Init((IWaveProvider?)tempo ?? reader);
+                opened.PlaybackStopped+=Stopped;player=opened;
             }
             catch{try{opened?.Dispose();}finally{reader.Dispose();}throw;}
+        }
+
+        public void SetSpeed(double value)
+        {
+            if (tempo is not null) tempo.Speed = value;
         }
 
         void Stopped(object? sender,StoppedEventArgs args)
@@ -73,7 +94,9 @@ public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetire
             {
                 CheckFailure();
                 // This device is fresh for this segment; its counter is relative to zero.
-                return TimeSpan.FromSeconds(player.GetPosition()/(double)reader.WaveFormat.AverageBytesPerSecond);
+                var bytes = player.GetPosition();
+                return tempo?.SourcePosition(bytes) ??
+                    TimeSpan.FromSeconds(bytes/(double)reader.WaveFormat.AverageBytesPerSecond);
             }
         }
 
@@ -116,7 +139,7 @@ public sealed class HistoryAudioOutput : IHistoryAudioOutput,IHistoryAudioRetire
             {
                 if(Volatile.Read(ref disposed)!=0)return;
                 player.PlaybackStopped-=Stopped;
-                try{player.Dispose();}
+                try{player.Dispose();tempo?.Clear();}
                 finally{try{reader.Dispose();}finally{Volatile.Write(ref disposed,1);retired.TrySetResult();}}
             }
         }

@@ -70,11 +70,71 @@ public sealed class ReadAloudTests
         Assert.All(wave, value => Assert.Equal(0, value));
     }
 
-    static byte[] Sample()
+    [Fact]
+    public async Task CompletedReadIsArchivedOnlyOnExplicitSaveAndReopensAsTheSameWav()
     {
-        var wav = new byte[46];
+        if (!OperatingSystem.IsWindows()) return;
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var wave = Sample(48000);
+            var expected = wave.ToArray();
+            using var reader = new ReadAloudPlayback((_, _) => Task.FromResult(new SynthesisAudio(wave, "cpu")), _ => new Output());
+            var store = new ReadAloudHistoryStore(directory);
+
+            await reader.ToggleAsync(_ => Task.FromResult<string?>("Tento text ostane len v pamäti."));
+            Assert.Empty(store.Load());
+            Assert.False(Directory.Exists(directory));
+
+            var id = Guid.NewGuid();
+            var preferences = new SpeechPreferences("supertonic-3", "sk", "F1", 1);
+            var saved = reader.CopyAudioToSave();
+            store.Save(id, preferences, saved, reader.SourceText);
+            store.Save(id, preferences, saved, "Duplicate must not replace the original text.");
+            reader.Dismiss();
+            Assert.Null(reader.SourceText);
+
+            var reopened = new ReadAloudHistoryStore(directory);
+            var entry = Assert.Single(reopened.Load());
+            Assert.Equal(id, entry.Id);
+            Assert.Equal(preferences, entry.Preferences);
+            Assert.Equal("Tento text ostane len v pamäti.", entry.Text);
+            Assert.Equal(1, entry.DurationSeconds);
+            var output = new Output();
+            using var replay = new HistoryAudioPlayback(wav =>
+            {
+                Assert.Equal(expected, wav);
+                return output;
+            });
+            replay.Load(reopened.ReadAudio(id), ReadAloudPlayback.SampleRate);
+            Assert.Equal(TimeSpan.FromSeconds(1), replay.Duration);
+            Assert.False(output.IsPlaying);
+            replay.Play();
+            Assert.True(output.IsPlaying);
+            Assert.Equal(2, Directory.GetFiles(directory).Length);
+            var legacyId = Guid.NewGuid();
+            store.Save(legacyId, preferences, expected);
+            Assert.Null(reopened.Load().Single(item => item.Id == legacyId).Text);
+            Assert.Equal(expected, reopened.ReadAudio(legacyId));
+            reopened.Delete(id);
+            reopened.Delete(id);
+            Assert.Equal(legacyId, Assert.Single(reopened.Load()).Id);
+            Assert.Equal(2, Directory.GetFiles(directory).Length);
+            Assert.Throws<FileNotFoundException>(() => reopened.ReadAudio(id));
+            Assert.All(Directory.GetFiles(directory), file =>
+                Assert.False(File.ReadAllBytes(file).AsSpan().StartsWith("RIFF"u8)));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    static byte[] Sample(int pcmBytes = 2)
+    {
+        var wav = new byte[44 + pcmBytes];
         "RIFF"u8.CopyTo(wav);
-        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4), 38);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4), 36 + pcmBytes);
         "WAVEfmt "u8.CopyTo(wav.AsSpan(8));
         BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(16), 16);
         BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(20), 1);
@@ -84,7 +144,7 @@ public sealed class ReadAloudTests
         BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(32), 2);
         BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(34), 16);
         "data"u8.CopyTo(wav.AsSpan(36));
-        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(40), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(40), pcmBytes);
         return wav;
     }
 
