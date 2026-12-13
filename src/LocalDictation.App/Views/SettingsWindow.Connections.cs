@@ -241,7 +241,7 @@ public sealed partial class SettingsWindow
             palaBridgeNameStatus.Text = "Bridge name saved.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-                                     System.ComponentModel.Win32Exception or JsonException or InvalidOperationException)
+                                     System.ComponentModel.Win32Exception or System.Text.Json.JsonException or InvalidOperationException)
         {
             if (!closed) palaBridgeNameStatus.Text = error.Message;
         }
@@ -270,6 +270,10 @@ public sealed partial class SettingsWindow
         palaBridgeStatus.ToolTip = status.LastContact is { } seen
             ? $"{status.Summary}\nLast HTTPS contact {seen.ToLocalTime():g}"
             : status.HttpsStatus is not null && status.Summary != status.HttpsStatus ? status.Summary : null;
+        palaBridgeAddress.Text = PalaBridgePreferences.ReadAddress() ?? status.HttpsStatus ?? "Available after pairing.";
+        palaBridgeContact.Text = status.LastContact is { } contact
+            ? $"Last authenticated HTTPS contact {contact.ToLocalTime():g}"
+            : "Awaiting authenticated HTTPS contact.";
         var primary = controller.Models.FirstOrDefault(model => model.Id == controller.Settings.PrimaryModel);
         var modelWarning = controller.Settings.PalaBridgeModel == "" && primary is { } &&
             (!primary.Installed || !primary.Compatible || !primary.Languages.Contains("sk"))
@@ -282,10 +286,6 @@ public sealed partial class SettingsWindow
 
     void RefreshPalaBridgeSettings()
     {
-        palaBridgeAddress.Text = PalaBridgePreferences.ReadAddress() ?? status.HttpsStatus ?? "Available after pairing.";
-        palaBridgeContact.Text = status.LastContact is { } contact
-            ? $"Last authenticated HTTPS contact {contact.ToLocalTime():g}"
-            : "Awaiting authenticated HTTPS contact.";
         var settings = controller.Settings;
         palaIntegration.IsChecked = settings.PalaIntegrationEnabled;
         palaOpenSettings.IsEnabled = settings.PalaIntegrationEnabled;
