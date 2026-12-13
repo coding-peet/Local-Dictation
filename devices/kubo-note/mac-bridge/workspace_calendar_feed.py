@@ -1,17 +1,32 @@
 """Read-only Workspace views for a single opted-in paired Note."""
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import sha256
+from os import fstat
 from pathlib import Path
-from threading import Lock, Thread
+import re
+from threading import Event, Lock, Thread
 from time import monotonic
 from zoneinfo import ZoneInfo
 
-from provider_task_views import TaskViews, TaskViewSnapshot, ViewSelection
+from provider_task_views import AccessRevoked, TaskViews, TaskViewSnapshot, ViewSelection
 
 
 _REFRESH_SECONDS = 120
+WORKSPACE_REFRESH_SECONDS = 6
+WORKSPACE_REFRESH_HEADER = "X-Pala-Workspace-Refresh"
 _CALENDAR_DAYS = 14
 _MAX_ROWS = 32
+_NOTE_SERIAL = re.compile(r"(?:[0-9a-fA-F]{12}|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})")
+
+
+def matches_workspace_note(selected_id, paired_id):
+    if not isinstance(selected_id, str) or not selected_id or not isinstance(paired_id, str):
+        return False
+    if selected_id == paired_id:
+        return True
+    return bool(_NOTE_SERIAL.fullmatch(selected_id) and _NOTE_SERIAL.fullmatch(paired_id) and
+                selected_id.replace(":", "").lower() == paired_id.replace(":", "").lower())
 
 
 def _display_text(text):
@@ -51,62 +66,118 @@ def calendar_payload(snapshot, *, include_saved=False):
     return payload
 
 
+def _read_grant_file(path):
+    # Bind the reader to the bytes from this open file, even if the path is
+    # replaced while credentials are being constructed.
+    with path.open("rb") as grant:
+        raw = grant.read()
+        stat = fstat(grant.fileno())
+    return raw, (stat.st_dev, stat.st_ino, stat.st_mtime_ns, sha256(raw).digest())
+
+
 class WorkspaceCalendarFeed:
-    def __init__(self, note_id, saved_list_id, reader, zone, *, grant_path=None):
+    def __init__(self, note_id, saved_list_id, reader, zone, *, grant_path=None, grant_revision=None):
         self.note_id = note_id
         self._saved_list_id = saved_list_id
         self._reader = reader
         self._grant_path = grant_path
-        self._grant_revision = grant_path.stat().st_mtime_ns if grant_path else None
+        self._grant_revision = grant_revision
+        if grant_path is not None and grant_revision is None:
+            self._grant_revision = _read_grant_file(grant_path)[1]
         self._zone = ZoneInfo(zone)
         self._views = TaskViews()
         self._current = TaskViewSnapshot("unavailable")
         self._lock = Lock()
         self._next = 0
-        self._reading = False
+        self._reading = None
         self._day = None
 
-    def _schedule(self, day):
-        if self._reading or (day == self._day and monotonic() < self._next):
-            return
+    def _schedule(self, day, *, force=False):
+        if self._reading is not None or (not force and day == self._day and monotonic() < self._next):
+            return None
         if day != self._day:
             self._current = TaskViewSnapshot("unavailable")
         self._day = day
-        self._reading = True
-        Thread(target=self._refresh, args=(day,), name="workspace-calendar", daemon=True).start()
+        done = self._reading = Event()
+        try:
+            Thread(target=self._refresh, args=(day, done), name="workspace-calendar", daemon=True).start()
+        except RuntimeError:
+            self._reading = None
+            raise
+        return done
 
-    def _refresh(self, day):
-        from workspace_tasks_mcp import McpReadError
-
-        selection = ViewSelection(self._reader.account_id(), self._saved_list_id, self._zone, day,
-                                  day + timedelta(days=_CALENDAR_DAYS - 1), "primary")
+    def _refresh(self, day, done):
         snapshot = TaskViewSnapshot("unavailable")
         try:
-            snapshot = self._reader.refresh(self._views, selection)
-            if snapshot.saved_items is None:
+            from workspace_tasks_mcp import McpReadError
+
+            try:
+                selection = ViewSelection(self._reader.account_id(), self._saved_list_id, self._zone, day,
+                                          day + timedelta(days=_CALENDAR_DAYS - 1), "primary")
+                snapshot = self._reader.refresh(self._views, selection)
+                if snapshot.saved_items is None:
+                    self._views.select(None)
+                    snapshot = TaskViewSnapshot("unavailable", denied=snapshot.denied or snapshot.status == "online")
+            except AccessRevoked:
                 self._views.select(None)
-                snapshot = TaskViewSnapshot("unavailable")
-        except (McpReadError, OSError, ValueError):
-            self._views.select(None)
+                snapshot = TaskViewSnapshot("unavailable", denied=True)
+            except (McpReadError, OSError, TypeError, ValueError):
+                self._views.select(None)
         finally:
             with self._lock:
+                grant = self.grant_status()
+                if grant:
+                    self._views.select(None)
+                    snapshot = TaskViewSnapshot("unavailable", denied=grant == "denied")
                 self._current = snapshot
                 self._next = monotonic() + _REFRESH_SECONDS
-                self._reading = False
+                self._reading = None
+                done.set()
 
-    def payload_for(self, note_id, *, include_saved=False):
-        if note_id != self.note_id:
+    def _wait_for_refresh(self, timeout):
+        deadline = monotonic() + timeout
+        while monotonic() < deadline:
+            with self._lock:
+                day = datetime.now(self._zone).date()
+                reading = self._reading or self._schedule(day, force=True)
+                reading_day = self._day
+            if not reading.wait(max(0, deadline - monotonic())):
+                return False
+            if reading_day == datetime.now(self._zone).date():
+                return True
+            # A read for yesterday must finish before this reader uses its
+            # authorization session for today's date range.
+        return False
+
+    def grant_status(self):
+        if self._grant_path is None:
             return None
+        try:
+            return "denied" if _read_grant_file(self._grant_path)[1] != self._grant_revision else None
+        except FileNotFoundError:
+            return "denied"
+        except OSError:
+            return "unavailable"
+
+    def payload_for(self, note_id, *, include_saved=False, refresh_timeout=0):
+        if not matches_workspace_note(self.note_id, note_id):
+            return None
+        denied = {"status": "denied" if refresh_timeout else "unavailable"}
+        grant = self.grant_status()
+        if grant:
+            return denied if grant == "denied" else {"status": "unavailable"}
+        if refresh_timeout:
+            completed = self._wait_for_refresh(refresh_timeout)
+            grant = self.grant_status()
+            if grant or not completed:
+                return denied if grant == "denied" else {"status": "unavailable"}
         now = datetime.now(self._zone)
-        if self._grant_path:
-            try:
-                if self._grant_path.stat().st_mtime_ns != self._grant_revision:
-                    return {"status": "unavailable"}
-            except OSError:
-                return {"status": "unavailable"}
         with self._lock:
-            self._schedule(now.date())
+            if not refresh_timeout:
+                self._schedule(now.date())
             snapshot = self._current
+            if snapshot.denied:
+                return denied
             if snapshot.updated_at is None or self._day != now.date():
                 return {"status": "unavailable"}
             age = now - snapshot.updated_at
@@ -120,7 +191,7 @@ class WorkspaceCalendarFeed:
 def configured_calendar_feed(state: Path, config):
     """Load the opt-in Stage 3 profile. The refresh grant stays on the Bridge."""
     from google.auth.transport.requests import AuthorizedSession
-    from workspace_tasks_mcp import GoogleTasksMcp, load_read_grant
+    from workspace_tasks_mcp import GoogleTasksMcp, InvalidWorkspaceGrantScope, parse_read_grant
 
     selection = config["workspace_calendar"]
     note_id = selection["note_id"]
@@ -128,6 +199,11 @@ def configured_calendar_feed(state: Path, config):
     if not isinstance(note_id, str) or not note_id or not isinstance(list_id, str) or not list_id:
         raise ValueError("The Workspace Calendar profile requires a paired Note and a Saved items list.")
     grant_path = state / "workspace-read-token.json"
-    credentials = load_read_grant(grant_path, "primary")
+    try:
+        raw, revision = _read_grant_file(grant_path)
+        credentials = parse_read_grant(raw, "primary")
+    except (FileNotFoundError, InvalidWorkspaceGrantScope) as error:
+        raise AccessRevoked("The Workspace read grant was removed or lacks the required scope.") from error
     return WorkspaceCalendarFeed(note_id, list_id, GoogleTasksMcp(AuthorizedSession(credentials)),
-                                 selection.get("zone", "Europe/Bratislava"), grant_path=grant_path)
+                                 selection.get("zone", "Europe/Bratislava"), grant_path=grant_path,
+                                 grant_revision=revision)

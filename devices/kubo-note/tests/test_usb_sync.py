@@ -64,7 +64,7 @@ class FakePala:
                 self.outbox = io.BytesIO(b"")
             else:
                 self.reply("OK" if args == [self.proof("host")] else "ERROR AUTH")
-        elif command in ("WORK-PROTOCOL", "CLOCK"):
+        elif command in ("WORK-PROTOCOL", "WORK-PREFERRED", "CLOCK", "WORKSPACE-REQUEST"):
             self.reply("ERROR COMMAND")
         elif command in ("NEXT", "SELECT"):
             self.reply("EMPTY" if self.empty else f"NOTE 42 {len(self.audio)}")
@@ -188,7 +188,7 @@ class UsbSyncTests(unittest.TestCase):
             patch("bridge.Bridge"),
             patch("pala_google.UsbGoogleDelivery"),
             patch.object(usb_sync, "_open_link", return_value=nullcontext(link)),
-            patch.object(usb_sync, "transfer_usb_clock", side_effect=lambda *_: events.append("clock")),
+            patch.object(usb_sync, "transfer_paired_clock", side_effect=lambda *_: events.append("clock")),
             patch.object(usb_sync, "_recorder_protocol", return_value=True),
             patch.object(usb_sync, "_drain_recorder_work", side_effect=drain),
         ):
@@ -208,16 +208,30 @@ class UsbSyncTests(unittest.TestCase):
                 self.reply("CLOCK-SAVED " + receipt)
                 return len(raw)
 
-        self.assertTrue(hasattr(usb_sync, "transfer_usb_clock"))
+        self.assertTrue(hasattr(usb_sync, "transfer_paired_clock"))
         with patch("usb_sync.time.time", return_value=1795649700.9):
             note = ClockNote()
-            self.assertTrue(usb_sync.transfer_usb_clock(note, (TOKEN,)))
+            self.assertTrue(usb_sync.transfer_paired_clock(note, (TOKEN,)))
             self.assertEqual(note.calls[-2], ("CLOCK", ["1795649700"]))
             self.assertEqual(note.calls[-1][0], "CLOSE")
             note.fail_commit = True
             with self.assertRaises(UsbSyncError):
-                usb_sync.transfer_usb_clock(note, (TOKEN,))
-            self.assertFalse(usb_sync.transfer_usb_clock(FakePala(), (TOKEN,)))
+                usb_sync.transfer_paired_clock(note, (TOKEN,))
+            self.assertFalse(usb_sync.transfer_paired_clock(FakePala(), (TOKEN,)))
+
+    def test_clock_save_failure_leaves_the_paired_link_available_for_sync(self):
+        class MissingRtc(FakePala):
+            def write(self, raw):
+                if raw.startswith(PREFIX + b"CLOCK "):
+                    self.reply("ERROR SAVE")
+                    return len(raw)
+                return super().write(raw)
+
+        note = MissingRtc()
+        self.assertFalse(usb_sync.sync_clock_for_recordings(note, (TOKEN,)))
+        self.assertEqual(note.calls[-1][0], "CLOSE")
+        usb_sync._paired_session(note, (TOKEN,))
+        self.assertEqual(note.calls[-1][0], "AUTH")
 
     def test_holiday_sync_verifies_signed_receipt_for_exact_dates(self):
         from holidays import holiday_snapshot
@@ -259,6 +273,68 @@ class UsbSyncTests(unittest.TestCase):
                               lambda *_: self.fail("ASR unavailable"), stop, self.fail,
                               refresh_attachment=status)
         self.assertEqual(refreshed, [("COM24", TOKEN)])
+
+    def test_idle_usb_home_probe_keeps_watching_for_a_later_manual_request(self):
+        class Note(FakePala):
+            request = 0
+
+            def write(self, raw):
+                if raw == PREFIX + b"HOME-REQUEST\n":
+                    self.reply(f"HOME {self.request}")
+                    return len(raw)
+                return super().write(raw)
+
+        paired = SimpleNamespace(vid=0x303A, pid=0x1001, serial_number="ABC", device="COM24")
+        note = Note()
+        seen = []
+
+        class Stop:
+            def is_set(self):
+                return note.request == 18
+
+            def wait(self, _seconds):
+                note.request = 18 if note.request else 17
+
+        def refresh(_port, token):
+            request = usb_sync.manual_home_request(note, token)
+            seen.append(request)
+            return request is not None
+
+        usb_sync.watch_paired(lambda: [paired], {"abc": TOKEN}, lambda: False, None,
+                              Stop(), self.fail, refresh_attachment=refresh)
+        self.assertEqual(seen, [0, 17])
+
+    def test_resumes_interrupted_work_before_older_items_once_per_scan(self):
+        from pala_google import DestinationUnavailable
+
+        class Note(FakePala):
+            recorder_owner = True
+
+            def write(self, raw):
+                command, *args = raw[len(PREFIX):].decode().strip().split()
+                if command == "WORK-PREFERRED":
+                    self.reply("WORK 43 TEXT")
+                elif command == "WORK-NEXT":
+                    next_note = next((note for note in (42, 43, 44) if note > int(args[0])), 0)
+                    self.reply(f"WORK {next_note} TEXT" if next_note else "EMPTY RECHECK")
+                elif command == "WORK-DEFER":
+                    self.reply("OK")
+                else:
+                    return super().write(raw)
+                return len(raw)
+
+        published = []
+
+        def read_text(_link, note, _stop):
+            published.append(note)
+            return b"transcript", "2026-11-19T23:15:00Z"
+
+        with patch("usb_sync._delivery_transcript", side_effect=read_text), patch(
+            "recorder_delivery.prepare_delivery", side_effect=DestinationUnavailable("unavailable")
+        ):
+            self.assertEqual(usb_sync._drain_recorder_work(Note(), TOKEN, SimpleNamespace(config={}, state=None),
+                                                         "abc", threading.Event(), None), (False, True))
+        self.assertEqual(published, [43, 42, 44])
 
     def test_watcher_waits_for_local_api_and_drains_once_per_paired_attachment(self):
         paired = SimpleNamespace(vid=0x303A, pid=0x1001, serial_number="ABC", device="COM24")

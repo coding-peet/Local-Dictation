@@ -4,8 +4,9 @@ from contextlib import contextmanager
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from pathlib import Path
 
 BRIDGE = Path(__file__).resolve().parents[1] / "mac-bridge"
@@ -14,11 +15,66 @@ sys.path.insert(0, str(BRIDGE))
 from bridge import Bridge
 from recorder_delivery import plan_digest, settle_task_actions
 from test_sync_replay import InterruptedNote, DEVICE
-from test_usb_sync import PREFIX, TOKEN
+from test_usb_sync import PREFIX, TOKEN, sample_wav
 import usb_sync
 
 
 class RecorderDeliveryTest(unittest.TestCase):
+    def test_workspace_scope_allows_audio_outside_the_delivery_pilot(self):
+        def queue(_link, command):
+            if command == "WORK-NEXT 0":
+                return ["WORK", "42", "AUDIO"]
+            return ["EMPTY"]
+
+        for binding in ({"note_id": DEVICE, "first_note": 50}, {"note_id": "other-note", "first_note": 1}):
+            for link_name in ("usb", "ble"):
+                with self.subTest(binding=binding, link=link_name):
+                    link = SimpleNamespace(transport=link_name, recorder_intake=True, recorder_owner=True)
+                    bridge = Mock(config={"workspace_tasks_delivery": binding}, state=Path("."))
+                    stop = threading.Event()
+                    with patch("usb_sync._exchange", side_effect=queue), \
+                            patch("usb_sync.sync_one", return_value=usb_sync.SyncedNote(42, 48, "processing")) as sync:
+                        self.assertEqual(usb_sync._drain_recorder_work(link, TOKEN, bridge, DEVICE, stop, None),
+                                         (True, False))
+                    self.assertEqual(sync.call_args.kwargs["note"], 42)
+                    self.assertIs(sync.call_args.kwargs["intake_segment"], bridge.intake_segment)
+
+    def test_empty_legacy_recorder_audio_gets_a_terminal_receipt(self):
+        wav = sample_wav()
+        for link_name in ("usb", "ble"):
+            with self.subTest(link=link_name):
+                link = SimpleNamespace(transport=link_name, recorder_owner=True)
+                recognize = Mock(return_value={"text": " "})
+                with patch("usb_sync._exchange", return_value=["NOTE", "42", str(len(wav))]), \
+                        patch("usb_sync._download_audio", return_value=wav), \
+                        patch("usb_sync._expect_ok") as send:
+                    result = usb_sync.sync_one(link, (TOKEN,), recognize, note=42, session_open=True)
+                self.assertEqual(result, usb_sync.SyncedNote(42, len(wav), "no-speech"))
+                self.assertEqual(send.call_args_list, [call(link, "NO-SPEECH")])
+
+    def test_truncated_legacy_wav_cannot_get_a_no_speech_receipt(self):
+        link = SimpleNamespace(recorder_owner=True)
+        recognize = Mock(return_value={"text": ""})
+        wav = sample_wav()
+        with patch("usb_sync._exchange", return_value=["NOTE", "42", str(len(wav))]), \
+                patch("usb_sync._download_audio", return_value=wav[:-1]), \
+                patch("usb_sync._expect_ok") as send:
+            with self.assertRaises(usb_sync.RecorderContentError):
+                usb_sync.sync_one(link, (TOKEN,), recognize, note=42, session_open=True)
+        recognize.assert_not_called()
+        send.assert_not_called()
+
+    def test_older_recorder_firmware_keeps_legacy_audio_without_a_terminal_receipt(self):
+        link = SimpleNamespace(recorder_owner=True)
+        wav = sample_wav()
+        unsupported = usb_sync.UsbSyncError("Pala reported PART.",
+                                            diagnostic=usb_sync.UsbFailure("firmware", FirmwareCode="PART"))
+        with patch("usb_sync._exchange", return_value=["NOTE", "42", str(len(wav))]), \
+                patch("usb_sync._download_audio", return_value=wav), \
+                patch("usb_sync._expect_ok", side_effect=unsupported):
+            with self.assertRaises(usb_sync.RecorderContentError):
+                usb_sync.sync_one(link, (TOKEN,), Mock(return_value={"text": ""}), note=42, session_open=True)
+
     def test_spoken_shopping_normalizes_ham_and_preserves_distinct_variants(self):
         from recorder_delivery import shopping_products
         self.assertEqual(shopping_products(["šunka", "šunku", "ŠUNKA", "údená šunka", "slanina"]),
@@ -68,6 +124,7 @@ class RecorderDeliveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch("bridge.codex", return_value=result) as model, \
                 patch("google_store.google_credentials", return_value=credentials), \
+                patch("google_store.verified_calendar", return_value=("fixture@example.test", "fixture@example.test")), \
                 patch("google_store.apply_google") as calendar, \
                 patch("recorder_delivery._api") as tasks:
             self.assertEqual(classify_transcript(text)[0], "calendar")

@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from urllib.parse import urlsplit
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mac-bridge"))
 
@@ -102,6 +102,15 @@ class DisplayPagesTests(unittest.TestCase):
 
 
 class IdleSleepSettingsTests(unittest.TestCase):
+    def test_activity_is_forwarded_to_the_same_note_with_the_session(self):
+        session = "a" * 48
+        transport = Mock(return_value=({"ok": True}, "BLE"))
+        route = SettingsRoute(transport, None)
+        result = route({"op": "settings.activity", "_target": "fixture-note", "session": session, "minutes": 99})
+        self.assertEqual(result, {"ok": True, "transport": "BLE"})
+        transport.assert_called_once_with({"op": "settings.activity", "_target": "fixture-note", "session": session})
+
+
     def test_custom_timeout_and_default_round_trip(self):
         for minutes in (0, 1, 99):
             operation = {"op": "sleep.save", "minutes": minutes}
@@ -212,6 +221,47 @@ class LoopbackSettingsTests(unittest.TestCase):
                                "bridge": "private"}, "BLE")
         self.assertEqual(reply["language"], "sk")
         self.assertNotIn("bridge", reply)
+
+    def test_passive_status_reflects_only_the_pages_device_without_opening_it(self):
+        port = [("COM5", "note-a", "fixture")]
+        self.server.route = Mock(return_value={"ok": True, "_selectedDevice": "note-a",
+                                               "device": {}, "transport": "USB"})
+        transport = SettingsTransport(lambda: port[0], Mock(side_effect=AssertionError),
+                                      threading.Lock(), threading.Event(), True)
+        transport.device = "note-a"
+        self.server.presence = transport.presence
+        headers = {"X-Pala-Settings": "1"}
+        status, body, _ = self.request("GET", API, headers)
+        self.assertEqual(status, 200)
+        page = json.loads(body)
+        self.assertTrue(page["capabilities"]["connectionStatus"])
+        status_path = API + "/status"
+        self.assertEqual(self.request("GET", status_path, headers)[0], 403)
+        headers["X-Pala-CSRF"] = page["csrf"]
+        self.assertEqual(self.request("GET", status_path, {**headers, "Origin": "https://example.invalid"})[0], 403)
+        def probe():
+            status, body, _ = self.request("GET", API + "/status", headers)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+        self.assertEqual(probe(), {"state": "usb-attached"})
+        port[0] = ("COM6", "note-b", "fixture-b")
+        self.assertEqual(probe(), {"state": "absent"})
+        port[0] = None
+        self.assertEqual(probe(), {"state": "absent"})
+        with patch("note_web.time.monotonic", return_value=float("inf")):
+            self.assertEqual(self.request("GET", API + "/status", headers)[0], 403)
+        self.server.route.assert_called_once()
+        transport.read_usb.assert_not_called()
+        with patch("note_transport.time.monotonic", return_value=100):
+            transport.observe_ble("note-a", True)
+            self.assertEqual(transport.presence("note-a", "BLE"), "ble-recent")
+            self.assertEqual(transport.presence("note-b", "BLE"), "unknown")
+            transport.observe_ble("note-a", False)
+            self.assertEqual(transport.presence("note-a", "BLE"), "not-seen")
+            transport.observe_ble("note-a", True)
+        with patch("note_transport.time.monotonic", return_value=131):
+            self.assertEqual(transport.presence("note-a", "BLE"), "not-seen")
+        self.assertTrue(transport.bluetooth.empty())
 
     def test_api_requires_loopback_host_exact_origin_and_nonce(self):
         self.assertEqual(self.request("GET", "/settings")[0], 200)
@@ -591,7 +641,7 @@ class WindowsPairingTests(unittest.IsolatedAsyncioTestCase):
 class ManagedWatcherSettingsTests(unittest.TestCase):
     def test_managed_bluetooth_drains_ordinary_backlog_before_weather(self):
         stop = threading.Event()
-        link = object()
+        link = FakePala()
         actions = []
         forecast = {"days": []}
 
@@ -611,6 +661,8 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "synthetic-profile"
+            self.enterContext(patch("usb_sync.sync_requested_workspace",
+                                    side_effect=lambda *_: actions.append("workspace")))
             with (patch("pair.STATE", state),
                   patch("bridge.Bridge") as bridge,
                   patch("bridge.managed_stop_event", return_value=stop),
@@ -618,6 +670,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                   patch("note_web.serve_settings"),
                   patch("note_transport.SettingsTransport.serve_bluetooth",
                         side_effect=lambda _device, _exchange, *, keep_open, archive_session: actions.append(("settings", keep_open))),
+                  patch("usb_sync.transfer_paired_clock", side_effect=lambda *_: actions.append("clock")),
                   patch("usb_sync.manual_home_request", return_value=0),
                   patch("usb_sync.transfer_note_name", side_effect=lambda *_: actions.append("metadata")),
                   patch("pala_google.home_dashboard_payload",
@@ -638,12 +691,12 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                 bridge.return_value.local_transcription_ready.side_effect = [True, False]
                 main()
 
-        self.assertEqual(actions, [("home", "h2,3,0,19:30"), ("settings", True), ("home", "h2,3,0,-"), "ordinary advertisement",
-                                   ("settings", False), "metadata", ("home", "h2,3,0,-"), "recording",
-                                   ("home", "h2,3,1,-"), "holidays",
+        self.assertEqual(actions, ["workspace", ("home", "h2,3,0,19:30"), ("settings", True), ("home", "h2,3,0,-"), "ordinary advertisement",
+                                   ("settings", False), "clock", "metadata", ("home", "h2,3,0,-"), "recording",
+                                   ("home", "h2,3,1,-"), "workspace", "holidays",
                                    "weather lookup", "weather transfer",
-                                   "ordinary advertisement while ASR is busy", ("settings", False),
-                                   "metadata", ("home", "h2,3,1,-"), "holidays", "weather lookup", "weather transfer"])
+                                   "ordinary advertisement while ASR is busy", ("settings", False), "clock",
+                                   "metadata", ("home", "h2,3,1,-"), "workspace", "holidays", "weather lookup", "weather transfer"])
         self.assertEqual(bridge.return_value.local_transcription_ready.call_count, 2)
 
     def test_managed_watcher_first_run_serves_page_until_its_owner_stops(self):

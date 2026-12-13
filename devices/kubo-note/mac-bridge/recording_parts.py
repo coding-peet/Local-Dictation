@@ -37,12 +37,27 @@ def delivery_text(state, device, note, text):
         raise ValueError("The archived transcript reference does not match this Note and recording.")
     try:
         with (Path(state) / "recording-transcripts" / name).open("rb") as source:
-            data = source.read(MAX_DELIVERY_BYTES + 1)
+            # Every accepted Note piece fits one wire message; the archive includes their separators.
+            limit = MAX_PARTS * (MAX_DELIVERY_BYTES + 1)
+            data = source.read(limit + 1)
     except OSError as error:
         raise ValueError("The full delivery transcript is unavailable on this Bridge.") from error
-    if len(data) > MAX_DELIVERY_BYTES:
-        raise ValueError("The complete transcript exceeds the 32000-byte delivery limit.")
+    if len(data) > limit or b"\x00" in data:
+        raise ValueError("The complete transcript exceeds the recording format or contains invalid text.")
     full = data.decode("utf-8")
+    if len(data) > MAX_DELIVERY_BYTES:
+        # A legacy wire preview identifies its prefix only. Verify its unseen tail
+        # against immutable, ordered ASR receipts before interpreting commands.
+        database = Path(state) / "recording-parts.sqlite"
+        if not database.is_file():
+            raise ValueError("The complete transcript exceeds the wire limit and has no saved part receipts.")
+        with contextlib.closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT idx,total,text FROM parts WHERE device=? AND note=? ORDER BY idx",
+                              (device.casefold(), note)).fetchall()
+        if (not rows or any(idx != position or total != len(rows)
+                            for position, (idx, total, _) in enumerate(rows))
+                or full != " ".join(piece for _, _, piece in rows if piece)):
+            raise ValueError("The full transcript does not match the saved part receipts.")
     if _compact_transcript(full, note, name) != text:
         raise ValueError("The full transcript does not match the saved preview.")
     return full

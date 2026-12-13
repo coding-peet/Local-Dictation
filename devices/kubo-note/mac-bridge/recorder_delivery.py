@@ -67,6 +67,18 @@ def note_title(body):
     raise DestinationUnavailable("The configured model returned an unusable title.", reason_code="provider_unavailable")
 
 
+def task_text_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def task_description(text, kind):
+    if task_text_units(text) <= 8192:
+        return text
+    if kind != "general":
+        raise DestinationUnavailable("The complete action exceeds the selected Tasks route limits.")
+    return text[:1400].rstrip() + "…\n\n[Full transcript in Web Companion.]"
+
+
 def shopping_products(products):
     named = {}
     for product in products:
@@ -227,9 +239,10 @@ class CalendarDelivery:
     state: object
     credentials: object
     kind: str = "calendar"
+    legacy_creator: str | None = None
 
     def settle(self, mode):
-        from google_store import apply_google
+        from google_store import CalendarInsertDenied, apply_google
 
         if mode not in ("write", "reconcile"):
             raise ValueError("Invalid recorder delivery mode.")
@@ -239,12 +252,74 @@ class CalendarDelivery:
             # A previous attempt may already have created this deterministic event.
             mode = "reconcile"
         try:
-            apply_google(self.config, self.state, self.action, "work1-" + self.digest,
-                         write=mode == "write", credentials=self.credentials)
+            options = {"credentials": self.credentials}
+            if self.legacy_creator is not None:
+                options["expected_creator"] = self.legacy_creator
+            key = "work1-" + self.digest
+            if mode == "write" and self.legacy_creator is not None:
+                # The old Bridge inserted before it had a durable write admission.
+                # Only a definitive missing event can advance an unchanged legacy claim.
+                try:
+                    apply_google(self.config, self.state, self.action, key, write=False, **options)
+                    return True
+                except Exception as error:
+                    if getattr(getattr(error, "resp", None), "status", None) != 404:
+                        raise
+            write = False
+            if mode == "write":
+                with closing(sqlite3.connect(self.state / "calendar-attempts.sqlite")) as db, db:
+                    write = db.execute("UPDATE calendar_claims SET consumed=1 WHERE digest=? AND consumed=0",
+                                       (self.digest,)).rowcount == 1
+            try:
+                apply_google(self.config, self.state, self.action, key, write=write, **options)
+            except CalendarInsertDenied:
+                if write:
+                    with closing(sqlite3.connect(self.state / "calendar-attempts.sqlite")) as db, db:
+                        db.execute("UPDATE calendar_claims SET consumed=0 WHERE digest=?", (self.digest,))
+                raise
             return True
         except Exception as error:
             print(f"Pala Calendar delivery pending ({type(error).__name__}).", file=sys.stderr, flush=True)
             return False
+
+
+def _calendar_claim(state, device, note, stable, old_digest, verify_legacy):
+    """Preserve the device's digest only with matching grant or existing event evidence."""
+    with closing(sqlite3.connect(state / "calendar-attempts.sqlite")) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS calendar_claims (
+            digest TEXT PRIMARY KEY, stable TEXT NOT NULL, consumed INTEGER NOT NULL)""")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recorder_attempts'").fetchone():
+            rows = db.execute("""SELECT a.digest,c.stable FROM recorder_attempts a
+                LEFT JOIN calendar_claims c ON c.digest=a.digest WHERE a.device=? AND a.note=?""",
+                (device.casefold(), note)).fetchall()
+        else:
+            rows = []
+        matched = [digest for digest, known in rows if known == stable]
+        if len(matched) == 1:
+            return matched[0]
+        if len(matched) > 1:
+            raise DestinationUnavailable("Multiple Calendar claims match.", reason_code="plan_conflict")
+
+        unbound = [digest for digest, known in rows if known is None]
+        digest = stable
+        consumed = False
+        if unbound:
+            if old_digest in unbound:
+                digest = old_digest
+            elif len(unbound) == 1 and re.fullmatch(r"[a-f0-9]{64}", unbound[0]):
+                digest = unbound[0]
+                try:
+                    verify_legacy(digest)
+                except Exception as error:
+                    raise DestinationUnavailable("The original Calendar event could not be verified.",
+                                                 reason_code="plan_conflict") from error
+                consumed = True  # A recovered event can only be read, even after a later deletion.
+            else:
+                raise DestinationUnavailable("The original Calendar claim is ambiguous.", reason_code="plan_conflict")
+        db.execute("INSERT OR IGNORE INTO calendar_claims VALUES (?,?,?)", (digest, stable, int(consumed)))
+        if db.execute("SELECT stable FROM calendar_claims WHERE digest=?", (digest,)).fetchone() != (stable,):
+            raise DestinationUnavailable("The original Calendar binding changed.", reason_code="plan_conflict")
+        return digest
 
 
 def attempt_owner(state, device, note, plan):
@@ -279,8 +354,8 @@ def prepare_delivery(state, config, device, note, captured, text, *, plan=None):
     from recording_parts import delivery_text
     try:
         text = delivery_text(state, device, note, text)
-    except ValueError as error:
-        raise DestinationUnavailable(str(error)) from error
+    except (ValueError, sqlite3.Error) as error:
+        raise DestinationUnavailable("The full delivery transcript could not be verified.") from error
     with _prepare_saved_delivery(state, config, device, note, captured, text, plan=plan) as result:
         yield result
 
@@ -295,8 +370,14 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
     if "workspace_tasks_delivery" in active:
         from workspace_tasks_delivery import prepare_workspace_delivery
 
+        description = text
+        if task_text_units(text) > 8192:
+            route, _ = classify_transcript(text)
+            if route == "general" and _SHOPPING_SHORT.fullmatch(canonical(text).translate(SLOVAK_FOLD)):
+                route = "shopping"
+            description = task_description(text, route)
         with prepare_workspace_delivery(state, active["workspace_tasks_delivery"], device, note,
-                                        captured, text, plan, plan_digest) as delivery:
+                                        captured, text, plan, plan_digest, description=description) as delivery:
             yield delivery
         return
     modern = plan is not None and plan != "LEGACY"
@@ -304,7 +385,7 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
         plan = None
     kind, entries = classify_transcript(text)
     if kind == "calendar":
-        from google_store import google_credentials
+        from google_store import apply_google, google_credentials, verified_calendar
 
         target = active.get("calendar")
         if not modern or not isinstance(target, str) or not target or active.get("destination") != "google":
@@ -314,12 +395,25 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
         event = _calendar_event(plan)
         try:
             credentials = google_credentials(state)
-            # Scope a claim for 'primary' to the current OAuth authorization.
-            identity = credentials.account or hashlib.sha256(credentials.refresh_token.encode()).hexdigest()
+            account, calendar = verified_calendar(credentials, target)
         except Exception as error:
             raise DestinationUnavailable("Google Calendar authorization is unavailable.", reason_code="account_unavailable") from error
-        digest = plan_digest(device, note, captured, text, identity, target, kind, plan, [zone.key, event])
-        yield CalendarDelivery(digest, plan, event, active, state, credentials)
+        details = [zone.key, event]
+        stable = plan_digest(device, note, captured, text, ["primary-calendar", account], calendar, kind, plan, details)
+        # Reproduce the historical scheme solely to recognize an existing attempt.
+        old_digest = None
+        if not credentials.account or credentials.account == account:
+            old_identity = credentials.account or hashlib.sha256(credentials.refresh_token.encode()).hexdigest()
+            old_digest = plan_digest(device, note, captured, text, old_identity, target, kind, plan, details)
+        resolved = {**active, "calendar": calendar}
+
+        def verify_legacy(digest):
+            apply_google(resolved, state, event, "work1-" + digest, write=False,
+                         credentials=credentials, expected_creator=account)
+
+        digest = _calendar_claim(state, device, note, stable, old_digest, verify_legacy)
+        yield CalendarDelivery(digest, plan, event, resolved, state, credentials,
+                               legacy_creator=account if digest != stable else None)
         return
     if modern and kind == "general":
         spoken = canonical(text)
@@ -357,18 +451,19 @@ def _prepare_saved_delivery(state, config, device, note, captured, text, *, plan
         if not isinstance(account, str) or not account or account == "@default":
             raise DestinationUnavailable("The authenticated Tasks account could not be identified.", reason_code="account_unavailable")
         _verify_task_list(api, target)
+        title_source = entries[0]
+        if not purchase:
+            entries = [task_description(body, kind) for body in entries]
         caption_required = modern and not purchase and bool(task_presentation(entries[0])[1])
-        if caption_required and len(entries[0]) > 8000:
-            raise DestinationUnavailable("The recording exceeds the selected Tasks route limits.")
         if modern and plan == "":
-            plan = _title_plan(note_title(entries[0]) if caption_required else None)
+            plan = _title_plan(note_title(title_source) if caption_required else None)
         caption = _plan_title(plan) if modern else None
         if caption_required != (caption is not None):
             raise ValueError("The saved title does not match the recorder route.")
         for body in entries:
             title, notes = ((body, "") if purchase else
                             (caption, body) if caption else task_presentation(body))
-            if not title.strip() or len(title) > 1024 or len(notes) > 8000:
+            if not title.strip() or task_text_units(title) > 1024 or task_text_units(notes) > 8192:
                 raise DestinationUnavailable("The recording exceeds the selected Tasks route limits.")
         digest = plan_digest(device, note, captured, text, account, target["id"], kind, plan, entries)
         yield Delivery(digest, kind, target["id"],

@@ -97,9 +97,11 @@ class TaskViewSnapshot:
     saved_items_truncated: bool = False
     calendar_truncated: bool = False
     saved_list_title: str = ""
+    denied: bool = False
 
 
 _UNAVAILABLE = TaskViewSnapshot("unavailable")
+_DENIED = TaskViewSnapshot("unavailable", denied=True)
 
 
 def _day(scheduled: date | datetime) -> date:
@@ -248,7 +250,7 @@ class TaskViews:
                 with self._state:
                     if generation == self._generation:
                         self._set_selection(None)
-                return _UNAVAILABLE
+                return _DENIED
             except ProviderOffline:
                 with self._state:
                     return self._offline() if generation == self._generation else _UNAVAILABLE

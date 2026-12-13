@@ -10,23 +10,44 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 
+CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
+CALENDAR_LIST_READ_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+
+
 def google_credentials(state, interactive=False, *, scopes=None,
-                       token_name="google-token.json", client_path=None):
+                       token_name="google-token.json", client_path=None, reauthorize=False):
+    if reauthorize and not interactive:
+        raise ValueError("Reauthorization requires an interactive sign-in.")
     from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
-    if scopes is None:
-        scopes = ["https://www.googleapis.com/auth/calendar.events.owned"]
+    login_scopes = [CALENDAR_EVENTS_SCOPE, CALENDAR_LIST_READ_SCOPE] if scopes is None else scopes
     path = state / token_name
 
     def load():
         try:
-            return Credentials.from_authorized_user_file(str(path), scopes)
+            # Calendar health checks also open this file. Keep the scopes the user
+            # actually granted across refreshes and request metadata only at consent.
+            saved_scopes = None if token_name == "google-token.json" else scopes
+            return Credentials.from_authorized_user_file(str(path), saved_scopes)
         except FileNotFoundError:
             return None
 
-    creds = load()
+    def sign_in():
+        config = client_path if client_path is not None else state / "google-client.json"
+        flow = InstalledAppFlow.from_client_secrets_file(str(config), login_scopes)
+        if reauthorize:
+            return flow.run_local_server(port=0, authorization_prompt_message=None,
+                                         timeout_seconds=240, prompt="consent select_account")
+        return flow.run_local_server(port=0)
+
+    # Keep the existing grant available while the user is in the browser.
+    new_grant = sign_in() if reauthorize else None
+    if reauthorize and (not new_grant.valid or not new_grant.refresh_token):
+        raise RuntimeError("Google did not grant offline access.")
+
+    creds = None if reauthorize else load()
     if creds and creds.valid:
         return creds
     if creds is None and not interactive:
@@ -36,8 +57,8 @@ def google_credentials(state, interactive=False, *, scopes=None,
     # SQLite releases the per-token lock automatically if its owner exits.
     with closing(sqlite3.connect(path.with_name(path.name + ".lock.sqlite"), timeout=30)) as lock:
         lock.execute("BEGIN IMMEDIATE")
-        creds = load()
-        if creds and creds.valid:
+        creds = new_grant if reauthorize else load()
+        if not reauthorize and creds and creds.valid:
             return creds
         if creds and creds.expired and creds.refresh_token:
             try:
@@ -48,12 +69,10 @@ def google_credentials(state, interactive=False, *, scopes=None,
                 if not interactive or not revoked or error.retryable:
                     raise
                 creds = None
-        if not creds or not creds.valid:
+        if not reauthorize and (not creds or not creds.valid):
             if not interactive:
                 raise RuntimeError("Spusť bridge.py --google-login.")
-            config = client_path if client_path is not None else state / "google-client.json"
-            flow = InstalledAppFlow.from_client_secrets_file(str(config), scopes)
-            creds = flow.run_local_server(port=0)
+            creds = sign_in()
 
         temp = None
         try:
@@ -78,7 +97,49 @@ def google_credentials(state, interactive=False, *, scopes=None,
         return creds
 
 
-def apply_google(config, state, action, key, *, write=True, credentials=None):
+def verified_calendar(credentials, selected):
+    """Resolve the signed-in account's primary calendar and the owned destination."""
+    from googleapiclient.discovery import build
+
+    with closing(build("calendar", "v3", credentials=credentials, cache_discovery=False)) as api:
+        if CALENDAR_LIST_READ_SCOPE in (credentials.scopes or ()):
+            def lookup(calendar):
+                return api.calendarList().get(calendarId=calendar, fields="id,primary,accessRole").execute()
+
+            primary = lookup("primary")
+            if primary.get("primary") is not True or primary.get("accessRole") != "owner":
+                raise ValueError("The primary calendar could not be verified.")
+            account = primary.get("id")
+            target = primary if selected in ("primary", account) else lookup(selected)
+            if target.get("accessRole") != "owner" or (selected != "primary" and target.get("id") != selected):
+                raise ValueError("The selected owned calendar could not be verified.")
+            calendar = target.get("id")
+        else:
+            # Early events-only grants cannot read CalendarList. Google marks the
+            # organizer as self when it is the calendar on which the event appears.
+            events = api.events()
+            page = events.list(calendarId="primary", maxResults=100,
+                               fields="accessRole,items(organizer(self,email))").execute()
+            organizers = {item["organizer"].get("email") for item in page.get("items", [])
+                          if (item.get("organizer") or {}).get("self") is True}
+            if page.get("accessRole") != "owner" or len(organizers) != 1:
+                raise ValueError("Sign in to Calendar again to verify the primary calendar.")
+            account, = organizers
+            calendar = account if selected == "primary" else selected
+            if calendar != account and events.list(calendarId=calendar, maxResults=1,
+                                                    fields="accessRole").execute().get("accessRole") != "owner":
+                raise ValueError("The selected owned calendar could not be verified.")
+        if not all(isinstance(value, str) and value.strip() == value and value and value != "primary"
+                   for value in (account, calendar)):
+            raise ValueError("Google did not identify a concrete calendar.")
+        return account, calendar
+
+
+class CalendarInsertDenied(RuntimeError):
+    """Google refused the insert itself, before there could be an event to read."""
+
+
+def apply_google(config, state, action, key, *, write=True, credentials=None, expected_creator=None):
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
 
@@ -96,12 +157,20 @@ def apply_google(config, state, action, key, *, write=True, credentials=None):
         try:
             events.insert(calendarId=config["calendar"], body=body).execute()
         except HttpError as err:
+            if err.resp.status in (401, 403, 429):
+                raise CalendarInsertDenied("Google refused the Calendar insert.") from err
             if err.resp.status != 409:
                 raise
     saved = events.get(calendarId=config["calendar"], eventId=body["id"]).execute()
     if (saved.get("id") != body["id"] or saved.get("summary") != action["title"] or
             saved.get("status") == "cancelled"):
         raise RuntimeError("Google Calendar did not confirm the saved event.")
+    if expected_creator is not None:
+        creator = saved.get("creator") or {}
+        organizer = saved.get("organizer") or {}
+        if (creator.get("email") != expected_creator or organizer.get("self") is not True
+                or organizer.get("email") != config["calendar"]):
+            raise RuntimeError("The original Calendar creator and destination could not be verified.")
     for field, key in (("start", "due"), ("end", "end")):
         value = datetime.fromisoformat(saved[field]["dateTime"])
         if value.tzinfo is None or value.astimezone(zone).replace(tzinfo=None) != datetime.fromisoformat(action[key]):

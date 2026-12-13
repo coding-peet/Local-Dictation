@@ -230,7 +230,8 @@ def processing_preferences(state):
     return {"mode": config["processing_mode"], "taskList": general.get("title", ""),
             "calendarId": config.get("calendar", ""),
             "tasksLoginConfigured": (state / "google-tasks-token.json").is_file(),
-            "calendarLoginConfigured": (state / "google-token.json").is_file()}
+            "calendarLoginConfigured": (state / "google-token.json").is_file(),
+            "workspaceLoginConfigured": (state / "workspace-read-token.json").is_file()}
 
 
 def save_processing_preferences(state, mode, task_list, calendar_id):
@@ -348,12 +349,13 @@ class PageGrant:
     language: str = "en"
     session: str | None = field(default=None, repr=False)
     archive_only: bool = False
+    settings_link: str | None = None
 
 
 class SettingsHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, route, page, *, archive=None):
+    def __init__(self, route, page, *, archive=None, presence=None):
         super().__init__(("127.0.0.1", 0), SettingsHandler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
@@ -364,6 +366,7 @@ class SettingsHTTPServer(ThreadingHTTPServer):
         self.nonce_lock = threading.Lock()
         self.target_key = secrets.token_bytes(32)
         self.route = route
+        self.presence = presence
         self.page = page
 
     def issue(self, store, value, lifetime):
@@ -463,6 +466,18 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._send(200, ARCHIVE_PAGE.read_bytes(), "text/html; charset=utf-8")
         elif self.path.startswith("/archive/file/"):
             self._archive_file()
+        elif self.path == API + "/status":
+            token = self.headers.get("X-Pala-CSRF", "")
+            grant = self.server.lookup(self.server.nonces, token)
+            if (not self._header("X-Pala-Settings", "1") or not self._header("X-Pala-CSRF", token)
+                    or not grant or grant.archive_only or not grant.settings_link or self.server.presence is None):
+                self._error(403, SettingsMessage.ErrRefreshPage)
+                return
+            try:
+                state = self.server.presence(grant.device, grant.settings_link)
+            except (OSError, ValueError, RuntimeError):
+                state = "unknown"
+            self._json(200, {"state": state})
         elif self.path == API:
             if self._header("X-Pala-Settings", "1"):
                 if "X-Pala-Archive-Target" in self.headers or "X-Pala-Archive-Transport" in self.headers:
@@ -666,8 +681,11 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 public["capabilities"] = dict(public["capabilities"])
                 public["capabilities"].pop("archive")
             link = public.get("transport") if archive_allowed else None
+            settings_link = public.get("transport") if self.server.presence and device and public.get("ok") else None
+            if settings_link:
+                public["capabilities"] = {**public.get("capabilities", {}), "connectionStatus": True}
             grant = PageGrant(device, link, public.get("device", {}).get("language", "en"),
-                              data.get("session") if link == "BLE" else None)
+                              data.get("session") if link == "BLE" else None, settings_link=settings_link)
             public["csrf"] = self.server.issue(self.server.nonces, grant, 900)
             if isinstance(device, str) and device:
                 public["targetKey"] = self._target_key(device)
@@ -683,12 +701,12 @@ class SettingsError(RuntimeError):
 
 
 @contextlib.contextmanager
-def serve_settings(state, owner, route, *, archive=None):
+def serve_settings(state, owner, route, *, archive=None, presence=None):
     """Run one browser endpoint for the life of its managed watcher."""
     if re.fullmatch(r"[0-9a-f]{32}", owner or "") is None:
         raise ValueError("The managed settings owner is invalid.")
     path = state / DISCOVERY
-    with SettingsHTTPServer(route, settings_page(), archive=archive) as server:
+    with SettingsHTTPServer(route, settings_page(), archive=archive, presence=presence) as server:
         worker = threading.Thread(target=server.serve_forever, name="pala-settings", daemon=True)
         worker.start()
         try:

@@ -82,7 +82,7 @@ def note_request(data):
         return {"op": op, "enabled": data["enabled"]}
     if op == "auth.policy" and type(data.get("required")) is bool:
         return {"op": op, "required": data["required"]}
-    if op in ("get", "trash.status", "auth.logout", "restart.status", "pair.enableBle"):
+    if op in ("get", "trash.status", "auth.logout", "restart.status", "pair.enableBle", "settings.activity"):
         return {"op": op}
     if op == "restart.request" and data.get("mode") in ("restart", "audit"):
         return {"op": op, "mode": data["mode"]}

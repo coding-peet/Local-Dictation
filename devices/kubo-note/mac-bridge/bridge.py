@@ -1036,12 +1036,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         bridge = self.server.bridge
         if self.path in ("/pala/workspace-calendar", "/pala/workspace-calendar?v=2"):
+            from workspace_calendar_feed import WORKSPACE_REFRESH_HEADER, WORKSPACE_REFRESH_SECONDS
+
             feed = getattr(bridge, "workspace_calendar", None)
             if feed is None:
                 self.send_error(404)
                 return
             device = paired_device(bridge, self.headers.get("Authorization", ""))
-            payload = feed.payload_for(device, include_saved=self.path.endswith("?v=2"))
+            include_saved = self.path.endswith("?v=2")
+            refresh = include_saved and self.headers.get(WORKSPACE_REFRESH_HEADER) == "1"
+            options = {"include_saved": include_saved}
+            if refresh:
+                options["refresh_timeout"] = WORKSPACE_REFRESH_SECONDS
+            payload = feed.payload_for(device, **options)
             if payload is None:
                 self.send_error(401)
                 return
@@ -1109,8 +1116,13 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.send_json(200, {"holidays": snapshot})
             else:
+                def send_readiness(status, payload):
+                    if self.headers.get("X-Pala-Clock") == "1":
+                        payload["utc"] = int(time.time())
+                    self.send_json(status, payload)
+
                 if self.headers.get("X-Pala-Home") == "1":
-                    self.send_json(200, {"ready": False})
+                    send_readiness(200, {"ready": False})
                     return
                 # Queued uploads only need the paired Bridge and its local storage.
                 intake = self.headers.get("X-Pala-Intake") == "1" and paired_device(
@@ -1159,7 +1171,7 @@ class Handler(BaseHTTPRequestHandler):
                         pending = DeliveryQueue(bridge.state).next_unconfirmed_note(device)
                         if pending:
                             reply["receipt"] = pending
-                self.send_json(status, reply)
+                send_readiness(status, reply)
             return
 
         path = bridge.state / "phone-token"
@@ -1245,14 +1257,10 @@ def serve_configured_bridge(config, stop, report):
 
     bridge = Bridge(STATE, config)
     if config.get("workspace_calendar"):
-        from workspace_calendar_feed import configured_calendar_feed
-        from workspace_tasks_mcp import McpReadError
+        from workspace_sync import PairedWorkspaceSnapshot
 
-        try:
-            bridge.workspace_calendar = configured_calendar_feed(STATE, config)
-            bridge.workspace_calendar.payload_for(bridge.workspace_calendar.note_id)
-        except (McpReadError, OSError, TypeError, KeyError, ValueError):
-            print("Workspace Calendar is unavailable. Check the dedicated read-only profile.", flush=True)
+        bridge.workspace_calendar = PairedWorkspaceSnapshot(STATE, config)
+        bridge.workspace_calendar.payload_for(bridge.workspace_calendar.note_id)
     home_codex_usage(STATE, config)
     if config.get("discovery_id"):
         serve(STATE, config, Handler, bridge, stop=stop,

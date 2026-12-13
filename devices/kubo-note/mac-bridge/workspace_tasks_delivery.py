@@ -111,10 +111,12 @@ def workspace_accepts_recording(binding, device, note):
 
 
 @contextmanager
-def prepare_workspace_delivery(state, binding, device, note, captured, text, plan, digest):
+def prepare_workspace_delivery(state, binding, device, note, captured, text, plan, digest, *, description=None):
     if not workspace_accepts_recording(binding, device, note):
         raise DestinationUnavailable('This recording is outside the selected Workspace Tasks route.')
-    if len(text.encode('utf-16-le')) // 2 > 8192:
+    if description is None:
+        description = text
+    if len(description.encode('utf-16-le')) // 2 > 8192:
         raise DestinationUnavailable('The complete transcript exceeds the Workspace Tasks description limit.')
     if plan not in (None, '', 'V2', 'LEGACY'):
         raise DestinationUnavailable('The recording already has a different delivery plan.', reason_code='plan_conflict')
@@ -123,7 +125,8 @@ def prepare_workspace_delivery(state, binding, device, note, captured, text, pla
     if not title:
         raise DestinationUnavailable('The transcript has no title text.')
     # Include the provider and account binding in the device-owned claim.
+    presentation = [title] if description == text else [title, description]
     claim = digest(device, note, captured, text, binding['account_list_id'], binding['list_id'],
-                   'workspace-tasks', selected_plan, [title])
+                   'workspace-tasks', selected_plan, presentation)
     with connected_tasks(state, binding) as client:
-        yield WorkspaceDelivery(claim, selected_plan, binding['list_id'], title, text, state, client)
+        yield WorkspaceDelivery(claim, selected_plan, binding['list_id'], title, description, state, client)

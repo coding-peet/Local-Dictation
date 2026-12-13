@@ -115,7 +115,7 @@ class WorkspaceTasksMcpTest(unittest.TestCase):
 
     def test_incomplete_or_wrong_scope_responses_fail_closed(self):
         for responses in (
-            [{**LISTS, "hasMoreItems": True}],
+            [{**LISTS, "hasMoreItems": True}, {**LISTS, "hasMoreItems": True}],
             [LISTS, {"tasks": [task("wrong-list", "other")]}],
             [LISTS, {"nextPageToken": "same"}, {"nextPageToken": "same"}],
             [Response({"jsonrpc": "2.0", "id": 999, "result": {"structuredContent": LISTS}})],

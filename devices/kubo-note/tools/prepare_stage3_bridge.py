@@ -15,7 +15,7 @@ appointment_dates ask_kubo bluetooth_sync bridge bridge_activity bridge_discover
 codex_usage google_docs google_store google_tasks holidays microsoft_store
 note_archive note_bluetooth_pair note_settings note_transport note_web pair pala_google
 pala_task_pilot provider_task_views recorder_delivery recording_parts speech_piper
-usb_sync weather workspace_calendar_feed workspace_tasks_delivery workspace_tasks_mcp
+usb_sync weather workspace_calendar_feed workspace_sync workspace_tasks_delivery workspace_tasks_mcp
 """.split()
 
 

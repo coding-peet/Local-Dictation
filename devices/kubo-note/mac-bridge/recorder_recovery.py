@@ -157,7 +157,7 @@ def main():
         if len(saved) != 2 or saved[0] != "PLAN" or saved[1] == "-":
             raise ValueError("The Note has no usable committed plan.")
     full = delivery_text(STATE, device, args.note, data.decode("utf-8"))
-    with prepare_delivery(STATE, config, device, args.note, captured, full, plan=saved[1]) as plan:
+    with prepare_delivery(STATE, config, device, args.note, captured, data.decode("utf-8"), plan=saved[1]) as plan:
         compact = not hmac.compare_digest(args.digest, plan.digest)
         if compact:
             if not args.acknowledge or PREVIEW_DELIMITER not in original:

@@ -31,6 +31,10 @@ class McpReadError(RuntimeError):
     """The provider result was invalid or did not cover the requested view."""
 
 
+class InvalidWorkspaceGrantScope(McpReadError):
+    """The local grant does not contain exactly the required read-only scopes."""
+
+
 def _object(value):
     if not isinstance(value, dict):
         raise McpReadError("Google returned a non-object response.")
@@ -215,6 +219,10 @@ class GoogleTasksMcp:
 
     def _lists(self):
         page = self._tool("list_task_lists", {"pageSize": _PAGE_SIZE})
+        # List discovery has no cursor. Request the full account limit only when
+        # Google truncates the default response. Never treat a partial catalog as complete.
+        if page.get("hasMoreItems") is True:
+            page = self._tool("list_task_lists", {"pageSize": 2000})
         if page.get("hasMoreItems", False) is not False:
             raise McpReadError("Google did not return all task lists and exposes no list page token.")
         known = set()
@@ -276,15 +284,35 @@ class GoogleTasksMcp:
             seen_tokens.add(token)
         raise McpReadError("Google Tasks pagination exceeded the Bridge read limit.")
 
-    def _events(self, selection):
-        args = {
+    @staticmethod
+    def _event_query(start, end, zone, page_size):
+        return {
             "calendarId": "primary",
-            "startTime": f"{selection.calendar_start.isoformat()}T00:00:00",
-            "endTime": f"{selection.calendar_end + timedelta(days=1):%Y-%m-%d}T00:00:00",
-            "timeZone": selection.zone.key,
-            "pageSize": 10,
+            "startTime": f"{start.isoformat()}T00:00:00",
+            "endTime": f"{end + timedelta(days=1):%Y-%m-%d}T00:00:00",
+            "timeZone": zone.key,
+            "pageSize": page_size,
             "orderBy": "startTime",
         }
+
+    def check_view_access(self, saved_list, zone):
+        # Consume the catalog to validate uniqueness. Read at most one row from
+        # each selected source, including empty sources, without following data pages.
+        if saved_list not in {ident for ident, _ in self._lists()}:
+            return False
+        tasks = self._tool("list_tasks", {"filter": {"taskListId": saved_list, "state": "ALL"}, "pageSize": 1})
+        for row in _array(tasks, "tasks"):
+            _string(row, "id", required=True)
+            if _string(row, "taskListId") not in ("", saved_list):
+                raise McpReadError("Google returned a task from a different list.")
+        today = datetime.now(zone).date()
+        events = self._tool("list_events", self._event_query(today, today, zone, 1))
+        for row in _array(events, "events"):
+            _string(row, "id", required=True)
+        return True
+
+    def _events(self, selection):
+        args = self._event_query(selection.calendar_start, selection.calendar_end, selection.zone, 10)
         token = ""
         seen_tokens = set()
         seen_ids = set()
@@ -336,33 +364,43 @@ def _scopes(calendar_id):
 
 
 def load_read_grant(path, calendar_id):
+    return parse_read_grant(path.read_bytes(), calendar_id)
+
+
+def parse_read_grant(raw, calendar_id):
     from google.oauth2.credentials import Credentials
 
     scopes = _scopes(calendar_id)
-    saved = _json(path.read_bytes())
+    saved = _json(raw)
     if set(saved.get("scopes", ())) != set(scopes):
-        raise McpReadError("Use an isolated Google grant with exactly the requested read-only scopes.")
+        raise InvalidWorkspaceGrantScope("Use an isolated Google grant with exactly the requested read-only scopes.")
     return Credentials.from_authorized_user_info(saved, scopes)
 
 
-def _read_grant(args):
-    if args.token_file:
-        return load_read_grant(args.token_file, args.calendar_id)
-    scopes = _scopes(args.calendar_id)
-
+def authorize_read_grant(oauth_client, calendar_id, *, renewable=False, login_hint=None):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    flow = InstalledAppFlow.from_client_secrets_file(str(args.oauth_client), scopes,
+    scopes = _scopes(calendar_id)
+    flow = InstalledAppFlow.from_client_secrets_file(str(oauth_client), scopes,
                                                       autogenerate_code_verifier=True)
-    options = ({"access_type": "offline", "prompt": "consent"}
-               if args.save_bridge_grant else {"access_type": "online"})
+    options = ({"access_type": "offline", "prompt": "consent select_account"}
+               if renewable else {"access_type": "online"})
+    if login_hint:
+        options["login_hint"] = login_hint
     credentials = flow.run_local_server(
-        host="127.0.0.1", port=0, timeout_seconds=180, login_hint=args.test_account,
+        host="127.0.0.1", port=0, timeout_seconds=180,
         include_granted_scopes="false", authorization_prompt_message=None, **options,
     )
     if set(credentials.granted_scopes or ()) != set(scopes):
         raise ValueError("Google granted a different scope set from the requested read-only grant.")
     return credentials
+
+
+def _read_grant(args):
+    if args.token_file:
+        return load_read_grant(args.token_file, args.calendar_id)
+    return authorize_read_grant(args.oauth_client, args.calendar_id,
+                                renewable=args.save_bridge_grant, login_hint=args.test_account)
 
 
 def _event_title_key(title):

@@ -76,6 +76,32 @@ class CredentialPersistenceTests(unittest.TestCase):
                 self.assertIs(google_credentials(state, interactive=True), fresh)
                 self.assertEqual(token.read_text(), "fresh grant")
 
+    def test_desktop_reauthorization_replaces_the_grant_only_after_offline_access(self):
+        from google_store import google_credentials
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            token = state / "google-token.json"
+            token.write_text("previous")
+            existing = Mock(valid=True)
+            incomplete = Mock(valid=True, refresh_token=None)
+            fresh = Mock(valid=True, refresh_token="new-refresh")
+            fresh.to_json.return_value = "fresh grant"
+            with patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=existing), \
+                    patch("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file") as create:
+                login = create.return_value.run_local_server
+                login.side_effect = [OSError("interrupted"), incomplete, fresh]
+                with self.assertRaises(OSError):
+                    google_credentials(state, interactive=True, reauthorize=True)
+                self.assertEqual(token.read_text(), "previous")
+                with self.assertRaisesRegex(RuntimeError, "offline access"):
+                    google_credentials(state, interactive=True, reauthorize=True)
+                self.assertEqual(token.read_text(), "previous")
+                self.assertIs(google_credentials(state, interactive=True, reauthorize=True), fresh)
+                self.assertEqual(token.read_text(), "fresh grant")
+                login.assert_called_with(port=0, authorization_prompt_message=None,
+                                         timeout_seconds=240, prompt="consent select_account")
+
     def test_background_or_transient_refresh_failure_never_launches_authorization(self):
         from google.auth.exceptions import RefreshError
         from google_store import google_credentials

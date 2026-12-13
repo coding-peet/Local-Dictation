@@ -54,7 +54,8 @@ class RecorderDateChoiceTests(unittest.TestCase):
                 _calendar_plan(self.text, self.captured, ZoneInfo("Europe/Bratislava"))
         credentials = Mock(account="fixture", refresh_token="fixture")
         with tempfile.TemporaryDirectory() as folder, patch("bridge.codex") as model, \
-                patch("google_store.google_credentials", return_value=credentials):
+                patch("google_store.google_credentials", return_value=credentials), \
+                patch("google_store.verified_calendar", return_value=("fixture@example.test", "fixture@example.test")):
             for choice in caught.exception.choices:
                 with prepare_delivery(Path(folder), self.config, "fixture", 1073874004,
                                       self.captured, self.text, plan=choice["plan"]) as first:
@@ -124,6 +125,15 @@ class PairedDateChoiceTests(unittest.TestCase):
     def test_timeout_keeps_the_original_recording_pending(self):
         with patch("usb_sync._exchange", side_effect=[["OK"], ["DATE-PENDING"]]):
             self.assertIsNone(usb_sync.transfer_recorder_date_choice(Mock(), 1073874004, self.choices))
+
+    def test_serial_date_choice_updates_retry_only_after_the_prompt(self):
+        firmware = Path(__file__).resolve().parents[1] / "pala_note/src/app/usb_sync.cpp"
+        section = firmware.read_text(encoding="utf8").split('if (command == "WORK-DATE-OPTION" ||', 1)[1]
+        section = section.split('if (command == "WORK-PLAN")', 1)[0]
+        chosen = section.index('selectRecorderCalendarDate(')
+        accepted = section.index('reply("DATE-SELECTED "')
+        self.assertIn('writeNoteQueueState(id, "organizing", nullptr, false, true)', section[chosen:accepted])
+        self.assertIn('writeNoteQueueState(id, "retry", "date_choice_required", true)', section[accepted:])
 
     def test_unknown_selected_plan_is_rejected(self):
         with patch("usb_sync._exchange", side_effect=[["OK"], ["DATE-SELECTED", "V2.foreign"]]):

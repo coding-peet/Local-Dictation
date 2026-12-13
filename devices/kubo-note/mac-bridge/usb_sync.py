@@ -65,6 +65,10 @@ REPLY_TYPES = {
     "HOME-REQUEST": ("HOME",),
     "HOME-SAVED": ("OK",),
     "HOME-RESULT": ("HOME-RESULT-SAVED",),
+    "WORKSPACE-REQUEST": ("WORKSPACE",),
+    "WORKSPACE-BEGIN": ("OK",),
+    "WORKSPACE-PUT": ("OK",),
+    "WORKSPACE-COMMIT": ("WORKSPACE-SAVED",),
     "WEATHER": ("OK",),
     "WEATHER-COMMIT": ("OK",),
     "WEATHER-READ": ("FORECAST",),
@@ -76,6 +80,7 @@ REPLY_TYPES = {
     "WORK-DATE": ("DATE-SELECTED", "DATE-PENDING"),
     "WORK-STATUS": ("STATUS",),
     "WORK-NEXT": ("WORK", "EMPTY"),
+    "WORK-PREFERRED": ("WORK", "EMPTY"),
     "WORK-CLAIM": ("CLAIMED", "RECONCILE", "CONFLICT"),
     "WORK-DONE": ("DELIVERED",),
     "ORGANIZE": ("OK",),
@@ -203,7 +208,7 @@ def _proof(token, role, host, device):
     return hmac.new(token.encode("ascii"), message, hashlib.sha256).hexdigest()
 
 
-def _exchange(port, command, *, read_block=None, accept_reply=None, reply_timeout=None):
+def _exchange(port, command, *, read_block=None, accept_reply=None, reply_timeout=None, stale_errors=()):
     verb = command.partition(" ")[0]
     safe_verb = verb if verb in REPLY_TYPES or verb in BLOCK_COMMANDS else None
     request = PREFIX + command.encode("ascii") + b"\n"
@@ -227,6 +232,9 @@ def _exchange(port, command, *, read_block=None, accept_reply=None, reply_timeou
                         raise UsbSyncError("Invalid USB reply.", diagnostic=UsbFailure("invalid-ascii")) from exc
                     if response[:1] == ["ERROR"]:
                         reason = response[1] if len(response) == 2 and response[1] in FIRMWARE_ERRORS else "UNKNOWN"
+                        if reason in stale_errors:
+                            line.clear()
+                            continue
                         raise UsbSyncError(f"Pala reported {reason}.",
                                            diagnostic=UsbFailure("firmware", FirmwareCode=reason))
                     if read_block is not None:
@@ -471,28 +479,29 @@ def _require_note(note):
         raise UsbSyncError("Choose a positive Pala note number.")
 
 
-def _paired_session(port, tokens, *, settings=False):
+def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
     usable = tuple(token for token in tokens
                    if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", token))
     if not usable:
         raise UsbSyncError("No device pairing token is available.")
-    if not settings or not isinstance(port, BufferedSerial):
+    if not (settings or manual_refresh) or not isinstance(port, BufferedSerial):
         return _authenticate(port, usable)
-    # After idle, the first USB HELLO can wake the recorder without returning
-    # a challenge. Retry only handshake timeouts, still on this exact handle.
-    # An AUTH timeout already attempted CLOSE in _authenticate. Every attempt
-    # starts with a new host nonce and verifies the peer before sending AUTH.
+    # The first HELLO can wake a recorder without returning a challenge.
+    # A reset can also clear a verified challenge before AUTH arrives.
+    # Reopen the handshake with a fresh nonce on this same USB connection.
     remaining_retries = {"HELLO", "AUTH"}
     hello_timeout = USB_SETTINGS_FIRST_HELLO_SECONDS
     while True:
         try:
             return _authenticate(port, usable, hello_timeout=hello_timeout,
                                  ack_timeout=USB_SETTINGS_ACK_SECONDS)
-        except UsbReplyTimeout as error:
-            command = _failure(error).Command
-            if command not in remaining_retries:
+        except UsbSyncError as error:
+            failure = _failure(error)
+            stale_challenge = (manual_refresh and failure.Command == "AUTH" and
+                               failure.FirmwareCode == "AUTH")
+            if failure.Command not in remaining_retries or not (isinstance(error, UsbReplyTimeout) or stale_challenge):
                 raise
-            remaining_retries.remove(command)
+            remaining_retries.remove(failure.Command)
             hello_timeout = USB_SETTINGS_HELLO_SECONDS
 
 
@@ -636,7 +645,7 @@ def read_saved(port, tokens, note):
             _expect_ok(port, "CLOSE")
 
 
-def transfer_usb_clock(port, tokens):
+def transfer_paired_clock(port, tokens):
     """Set UTC on a paired Note. Earlier firmware can still sync recordings."""
     token, host, device = _paired_session(port, tokens)
     try:
@@ -659,6 +668,20 @@ def transfer_usb_clock(port, tokens):
             _expect_ok(port, "CLOSE")
 
 
+# Retain the callable used by existing USB bench scripts.
+transfer_usb_clock = transfer_paired_clock
+
+
+def sync_clock_for_recordings(port, tokens):
+    try:
+        return transfer_paired_clock(port, tokens)
+    except UsbSyncError as error:
+        if _failure(error).FirmwareCode != "SAVE":
+            raise
+        print("Pala could not save the hardware clock. Continuing recording sync.", file=sys.stderr, flush=True)
+        return False
+
+
 def transfer_note_name(port, tokens, name):
     from bridge import valid_note_name
 
@@ -678,12 +701,24 @@ def transfer_note_name(port, tokens, name):
             _expect_ok(port, "CLOSE")
 
 
-def manual_home_request(port, token, completed=None, *, outcome=None):
-    if completed is not None and (type(completed) is not int or not 0 < completed <= 0xffffffff or
-                                  outcome not in ("full", "partial", "error", "failed")):
-        raise UsbSyncError("Invalid Home refresh result.")
-    token, host, device = _paired_session(port, (token,))
+@contextlib.contextmanager
+def _home_sync_session(port, tokens, session=None, *, manual_refresh=False):
+    if session is not None:
+        yield session
+        return
+    paired = _paired_session(port, tokens, manual_refresh=manual_refresh)
     try:
+        yield paired
+    finally:
+        with contextlib.suppress(OSError, UsbSyncError):
+            _expect_ok(port, "CLOSE")
+
+
+def manual_home_request(port, token, completed=None, *, outcome=None, session=None):
+    if completed is not None and (type(completed) is not int or not 0 < completed <= 0xffffffff or
+                                  outcome not in ("full", "partial", "error", "failed", "workspace")):
+        raise UsbSyncError("Invalid Home refresh result.")
+    with _home_sync_session(port, (token,), session, manual_refresh=True) as (token, host, device):
         if completed is not None:
             for status in (("failed", "error") if outcome == "failed" else (outcome,)):
                 value = f"{completed},{status}"
@@ -714,10 +749,72 @@ def manual_home_request(port, token, completed=None, *, outcome=None):
                 int(response[1]) > 0xffffffff):
             raise UsbSyncError("Invalid Home refresh request.")
         return int(response[1])
-    finally:
-        with contextlib.suppress(OSError, UsbSyncError):
-            _expect_ok(port, "CLOSE")
 
+def _workspace_request(port, token, host, device, *, recovering=False):
+    # Discard only the error a truncated PUT can leave ahead of this signed reply.
+    stale_errors = ("COMMAND", "SAVE") if recovering else ()
+    reply = _exchange(port, "WORKSPACE-REQUEST", stale_errors=stale_errors)
+    if (len(reply) != 3 or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", reply[1]) is None or
+            int(reply[1]) > 0xffffffff or
+            not hmac.compare_digest(reply[2], _proof(token, f"workspace {reply[1]}", host, device))):
+        raise UsbSyncError("Pala did not verify its Workspace request.")
+    return int(reply[1])
+
+
+def _write_workspace_snapshot(port, manifest, signature, snapshot, stop):
+    _expect_ok(port, f"WORKSPACE-BEGIN {manifest} {signature}")
+    chunk = getattr(port, "write_chunk", WRITE_CHUNK)
+    for offset in range(0, len(snapshot), chunk):
+        _check_stop(stop)
+        block = snapshot[offset:offset + chunk]
+        try:
+            _expect_ok(port, f"WORKSPACE-PUT {offset} {block.hex()}")
+        except UsbReplyTimeout as error:
+            _failure_context(error, Offset=offset, Length=len(block), TotalBytes=len(snapshot))
+            raise
+
+
+def sync_requested_workspace(port, token, read_snapshot, stop=None, *, session=None):
+    from workspace_sync import MAX_WORKSPACE_BYTES
+
+    with _home_sync_session(port, (token,), session) as (token, host, device):
+        try:
+            request = _workspace_request(port, token, host, device)
+        except UsbSyncError as error:
+            if _failure(error).FirmwareCode == "COMMAND":
+                return None
+            raise
+        if not request:
+            return None
+        _check_stop(stop)
+        snapshot = read_snapshot()
+        if not 0 < len(snapshot) <= MAX_WORKSPACE_BYTES:
+            raise UsbSyncError("Invalid Workspace transfer.")
+        digest = hashlib.sha256(snapshot).hexdigest()
+        manifest = f"{request},{len(snapshot)},{digest}"
+        signature = _proof(token, f"workspace-begin {manifest}", host, device)
+        try:
+            _write_workspace_snapshot(port, manifest, signature, snapshot, stop)
+        except UsbReplyTimeout as error:
+            if not isinstance(port, BufferedSerial) or _failure(error).Command != "WORKSPACE-PUT":
+                raise
+            _check_stop(stop)
+            # The Note may already have appended the block. Finish any torn input
+            # line and consume replies through a signed request before reopening
+            # the upload at offset zero in the same gesture.
+            if port.write(b"\n") != 1 or _workspace_request(port, token, host, device, recovering=True) != request:
+                raise
+            _check_stop(stop)
+            _write_workspace_snapshot(port, manifest, signature, snapshot, stop)
+        signature = _proof(token, f"workspace-commit {request}", host, device)
+        reply = _exchange(port, f"WORKSPACE-COMMIT {request} {signature}")
+        if len(reply) == 3:
+            receipt, signature = reply[1:]
+            for status in ("online", "offline", "unsupported"):
+                if receipt == f"{request},{digest},{status}" and hmac.compare_digest(
+                        signature, _proof(token, f"workspace-saved {receipt}", host, device)):
+                    return status
+        raise UsbSyncError("Pala did not verify the saved Workspace snapshot.")
 
 def _exchange_delivery(port, payload, token, host, device):
     signature = _proof(token, f"delivery {payload}", host, device)
@@ -727,21 +824,18 @@ def _exchange_delivery(port, payload, token, host, device):
         raise UsbSyncError("Pala did not verify the delivery counters.")
 
 
-def transfer_manual_home(port, token, request, update):
-    token, host, device = _paired_session(port, (token,))
-    try:
-        _exchange_delivery(port, f"m,{request},{update}", token, host, device)
-        return True
-    except UsbSyncError as error:
-        if _failure(error).FirmwareCode == "DELIVERY":
-            return False  # Firmware with only the routine dashboard format.
-        raise
-    finally:
-        with contextlib.suppress(OSError, UsbSyncError):
-            _expect_ok(port, "CLOSE")
+def transfer_manual_home(port, token, request, update, *, session=None):
+    with _home_sync_session(port, (token,), session) as (token, host, device):
+        try:
+            _exchange_delivery(port, f"m,{request},{update}", token, host, device)
+            return True
+        except UsbSyncError as error:
+            if _failure(error).FirmwareCode == "DELIVERY":
+                return False  # Firmware with only the routine dashboard format.
+            raise
 
 
-def transfer_delivery_counts(port, tokens, payload, *, dashboard=None):
+def transfer_delivery_counts(port, tokens, payload, *, dashboard=None, session=None):
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2},[0-9]{1,9},[0-9]{1,9}", payload) is None:
         raise UsbSyncError("Invalid Google delivery counters.")
     candidates = [payload]
@@ -769,8 +863,7 @@ def transfer_delivery_counts(port, tokens, payload, *, dashboard=None):
             candidates.insert(0, dashboard)
         else:
             raise UsbSyncError("Invalid Home dashboard.")
-    token, host, device = _paired_session(port, tokens)
-    try:
+    with _home_sync_session(port, tokens, session) as (token, host, device):
         for candidate in candidates:
             try:
                 _exchange_delivery(port, candidate, token, host, device)
@@ -779,10 +872,6 @@ def transfer_delivery_counts(port, tokens, payload, *, dashboard=None):
                     continue  # Older firmware accepts an earlier format.
                 raise
             return candidate
-    finally:
-        with contextlib.suppress(OSError, UsbSyncError):
-            _expect_ok(port, "CLOSE")
-
 
 def transfer_holidays(port, tokens, snapshot):
     token, host, device = _paired_session(port, tokens)
@@ -999,6 +1088,14 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
         _check_stop(stop)
         text = result.get("text") if isinstance(result, dict) else None
         data = text.strip().encode("utf-8") if isinstance(text, str) else b""
+        if isinstance(text, str) and not data and reply[0] == "NOTE" and getattr(port, "recorder_owner", False):
+            try:
+                _expect_ok(port, "NO-SPEECH")
+            except UsbSyncError as error:
+                if _failure(error).FirmwareCode not in ("COMMAND", "PART"):
+                    raise
+            else:
+                return SyncedNote(selected, audio_bytes, "no-speech")
         if not data or len(data) > MAX_TEXT_BYTES or b"\x00" in data:
             raise RecorderContentError("The local transcript is empty or exceeds the device limit.")
         acknowledge = (stage_transcript(selected, captured, data.decode("utf-8"))
@@ -1224,30 +1321,41 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
     from recorder_delivery import DateChoiceRequired, attempt_owner, prepare_delivery, settle_recorder_delivery
 
     after = only_note - 1 if only_note is not None else 0
-    if "workspace_tasks_delivery" in bridge.config:
-        binding = bridge.config["workspace_tasks_delivery"]
-        if not isinstance(binding, dict) or binding.get("note_id") != device:
-            return False, False
-        first = binding.get("first_note")
-        if type(first) is not int or not 0 < first <= 2147483647:
-            return False, False
-        if only_note is not None and only_note < first:
-            return False, False
-        after = max(after, first - 1)
     saved = False
+    check_preferred = not one and only_note is None and getattr(link, "recorder_owner", False)
+    preferred_note = 0
     while not stop.is_set():
-        work = _exchange(link, f"WORK-NEXT {after}")
-        if work in (["EMPTY"], ["EMPTY", "RECHECK"]):
-            return saved, work == ["EMPTY", "RECHECK"]
+        preferred = check_preferred
+        check_preferred = False
+        if preferred:
+            try:
+                work = _exchange(link, "WORK-PREFERRED")
+            except UsbSyncError as error:
+                if _failure(error).FirmwareCode != "COMMAND":
+                    raise
+                continue
+            if work == ["EMPTY"]:
+                continue
+        else:
+            work = _exchange(link, f"WORK-NEXT {after}")
+            if work in (["EMPTY"], ["EMPTY", "RECHECK"]):
+                return saved, work == ["EMPTY", "RECHECK"]
         if len(work) != 3 or work[0] != "WORK" or work[2] not in ("AUDIO", "TEXT"):
             raise UsbSyncError("Invalid recorder work item.")
         if not re.fullmatch(r"[1-9][0-9]{0,9}", work[1]):
             raise UsbSyncError("Invalid recorder note number.")
         note = int(work[1])
         _require_note(note)
-        if note <= after:
-            raise UsbSyncError("The recorder work cursor did not advance.")
-        after = note
+        if preferred:
+            if preferred_note and note != preferred_note:
+                raise UsbSyncError("Pala changed the interrupted recorder work item.")
+            preferred_note = note
+        else:
+            if note <= after:
+                raise UsbSyncError("The recorder work cursor did not advance.")
+            after = note
+            if note == preferred_note:
+                continue
         if only_note is not None and note != only_note:
             return saved, False
         try:
@@ -1318,7 +1426,10 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
             try:
                 if transfer_recorder_date_choice(link, note, question.choices) is not None:
                     # The Note durably saved its choice. Reopen this same work item.
-                    after = note - 1
+                    if preferred:
+                        check_preferred = True
+                    else:
+                        after = note - 1
                     continue
             except UsbSyncError as error:
                 if _failure(error).FirmwareCode != "COMMAND":
@@ -1622,7 +1733,7 @@ def main():
                 with usb_activity.step("weather" if args.weather_only else "settings"):
                     if not args.weather_only:
                         with paired_link(port, token) as link:
-                            transfer_usb_clock(link, (token,))
+                            sync_clock_for_recordings(link, (token,))
                             try:
                                 send_name(link, token)
                             except UsbSyncError as error:
@@ -1726,36 +1837,58 @@ def main():
                 stage = router.stager(device) if router is not None else None
                 return _drain_link(link, token, bridge, stop, stage, activity, device=device)
 
+            from workspace_sync import PairedWorkspaceSnapshot
+
+            workspace = PairedWorkspaceSnapshot(STATE, config)
+
+            def refresh_workspace(link, token, activity):
+                try:
+                    with activity.step("settings"):
+                        return sync_requested_workspace(link, token, lambda: workspace.read(token_device(token)), stop)
+                except (OSError, ValueError, UsbSyncError) as error:
+                    if activity is usb_activity:
+                        report_usb_failure(STATE, error)
+                    else:
+                        bluetooth_error(error)
+                    return "offline"
+
             def drain_usb(port, token):
                 with transfer_lock, paired_link(port, token) as link:
-                    return drain(link, token_device(token), token, usb_activity)
+                    recheck = drain(link, token_device(token), token, usb_activity)
+                    if not stop.is_set():
+                        refresh_workspace(link, token, usb_activity)
+                    return recheck
 
             def refresh_requested_home(link, token, activity):
-                request = manual_home_request(link, token)
-                if not request:
-                    return request
                 from pala_google import manual_home_response
 
+                with _home_sync_session(link, (token,), manual_refresh=True) as session:
+                    request = manual_home_request(link, token, session=session)
+                    if not request:
+                        return request
+                    with activity.step("settings"):
+                        device = token_device(token)
+                        queue = router.queue if router is not None else None
+                        workspace_status = sync_requested_workspace(
+                            link, token, lambda: workspace.read(device), stop, session=session)
+                        try:
+                            response = manual_home_response(STATE, config, device, queue=queue)
+                            outcome = "workspace" if workspace_status == "offline" else "full"
+                            if not transfer_manual_home(link, token, request, response.update, session=session):
+                                dashboard, outcome = response.dashboard, response.outcome
+                                legacy = home_delivery_payload(STATE, config, device, queue=queue)
+                                saved = transfer_delivery_counts(
+                                    link, (token,), legacy, dashboard=dashboard, session=session)
+                                if saved != dashboard:
+                                    retained = saved.startswith("h3,") or (saved.startswith("h2,") and
+                                                                           not saved.startswith("h2,-1,"))
+                                    outcome = "partial" if outcome == "full" and retained else "error"
+                        except (OSError, ValueError, UsbSyncError, sqlite3.Error):
+                            with contextlib.suppress(OSError, UsbSyncError):
+                                manual_home_request(link, token, completed=request, outcome="failed", session=session)
+                            raise
+                        manual_home_request(link, token, completed=request, outcome=outcome, session=session)
                 with activity.step("settings"):
-                    device = token_device(token)
-                    queue = router.queue if router is not None else None
-                    try:
-                        response = manual_home_response(STATE, config, device, queue=queue)
-                        outcome = "full"
-                        if not transfer_manual_home(link, token, request, response.update):
-                            dashboard, outcome = response.dashboard, response.outcome
-                            legacy = home_delivery_payload(STATE, config, device, queue=queue)
-                            saved = transfer_delivery_counts(link, (token,), legacy, dashboard=dashboard)
-                            if saved != dashboard:
-                                # h3 keeps one usage window. h2 can keep the Open count.
-                                retained = saved.startswith("h3,") or (saved.startswith("h2,") and
-                                                                       not saved.startswith("h2,-1,"))
-                                outcome = "partial" if outcome == "full" and retained else "error"
-                    except (OSError, ValueError, UsbSyncError, sqlite3.Error):
-                        with contextlib.suppress(OSError, UsbSyncError):
-                            manual_home_request(link, token, completed=request, outcome="failed")
-                        raise
-                    manual_home_request(link, token, completed=request, outcome=outcome)
                     send_holidays(link, (token,))
                     send_name(link, token)
                 with activity.step("weather"):
@@ -1779,6 +1912,7 @@ def main():
                 if transfer_lock.acquire(blocking=False):
                     try:
                         if delivery_only:
+                            refresh_workspace(link, token, bluetooth_activity)
                             with bluetooth_activity.step("settings"):
                                 refresh_home(4)
                             return
@@ -1793,6 +1927,7 @@ def main():
                             with bluetooth_activity.step("settings"):
                                 refresh_home(4)
                             return
+                        sync_clock_for_recordings(link, (token,))
                         manual = refresh_requested_home(link, token, bluetooth_activity)
                         previous_dashboard = None
                         if not manual:
@@ -1809,6 +1944,8 @@ def main():
                         if saved and not stop.is_set():
                             with bluetooth_activity.step("settings"):
                                 refresh_home(2, previous_dashboard)
+                        if (saved or not manual) and not stop.is_set():
+                            refresh_workspace(link, token, bluetooth_activity)
                         if manual or stop.is_set():
                             return
                         with bluetooth_activity.step("settings"):
@@ -1842,7 +1979,8 @@ def main():
                     bluetooth = start_bluetooth_watcher(
                         enrollments.tokens, stop, drain_bluetooth, bluetooth_error,
                         enrollments=enrollments.devices, pairing=pairing if web_owner else None, enroll=enroll,
-                        settings_pending=transport.wants_bluetooth if web_owner else None, pairing_lock=transfer_lock)
+                        settings_pending=transport.wants_bluetooth if web_owner else None, pairing_lock=transfer_lock,
+                        observed=transport.observe_ble if web_owner else None)
             try:
                 route = SettingsRoute(transport.request, pairing)
                 if web_owner:
@@ -1851,7 +1989,8 @@ def main():
                     def archive_session(target, cancelled):
                         return transport.archive_session(target, cancelled, open_archive_usb)
 
-                    web = serve_settings(STATE, web_owner, route, archive=NoteArchive(archive_session, transport.archive_bluetooth))
+                    web = serve_settings(STATE, web_owner, route, archive=NoteArchive(archive_session, transport.archive_bluetooth),
+                                         presence=transport.presence)
                 else:
                     web = contextlib.nullcontext()
                 with web:
@@ -1876,7 +2015,7 @@ def main():
         selected_tokens = (token,)
         stage = router.stager(device, staged) if router is not None else None
         with paired_link(args.port, token) as link:
-            transfer_usb_clock(link, selected_tokens)
+            sync_clock_for_recordings(link, selected_tokens)
             _paired_session(link, selected_tokens)
             try:
                 if _recorder_protocol(link, intake=_supports_intake(bridge, device)):

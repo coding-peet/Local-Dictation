@@ -251,7 +251,7 @@ async def _enroll_bluetooth(device, job, client_type, broker, enroll, transfer_l
 
 
 async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pairing=None,
-                          enroll=None, settings_pending=None, pairing_lock=None):
+                          enroll=None, settings_pending=None, pairing_lock=None, observed=None):
     from bleak import BleakClient, BleakScanner
 
     def available():
@@ -289,8 +289,7 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
                         found.set_result((device, None, None, job, settings_window, False))
                         return
                     peer = peers.get(tag[1:])
-                    if peer and (settings_pending is None or not settings_pending(peer[0])):
-                        peer = None
+
                 else:
                     peer = peers.get(tag[1:] if delivery_only else tag)
             elif SERVICE in data.service_uuids:
@@ -298,6 +297,10 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
             else:
                 peer = None
             if peer:
+                if observed is not None:
+                    observed(peer[0], settings_window)
+                if settings_window and (settings_pending is None or not settings_pending(peer[0])):
+                    return
                 found.set_result((device, *peer, None, settings_window, delivery_only))
 
         try:
@@ -335,6 +338,8 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
                 else:
                     await asyncio.to_thread(drain, link, device_id, token, settings_window)
         except Exception as error:
+            if observed is not None and device_id is not None:
+                observed(device_id, False)
             if not stop.is_set():
                 on_error(error)
                 await asyncio.to_thread(stop.wait, 1)

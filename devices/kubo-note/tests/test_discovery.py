@@ -129,6 +129,20 @@ class DiscoveryTests(unittest.TestCase):
                 request.send_error.assert_called_once_with(status)
                 request.send_json.assert_not_called()
 
+    def test_paired_wifi_home_and_recorder_probe_can_synchronize_the_clock(self):
+        config = {"token": "legacy", "device_tokens": {"note": "fixture"}}
+        backend = SimpleNamespace(config=config, state=Path("unused"), local_transcription_status=lambda: 200)
+        for home in (False, True):
+            with self.subTest(home=home):
+                headers = {"Authorization": "Bearer fixture", "X-Pala-Clock": "1"}
+                if home:
+                    headers["X-Pala-Home"] = "1"
+                handler = SimpleNamespace(server=SimpleNamespace(bridge=backend), path="/pala/ready",
+                                          headers=headers, send_json=Mock(), send_error=Mock())
+                with patch("bridge.time.time", return_value=1795649700.9):
+                    bridge.Handler.do_GET(handler)
+                self.assertEqual(handler.send_json.call_args.args[1]["utc"], 1795649700)
+
     def test_wifi_home_probe_does_not_check_transcription(self):
         config = {"token": "legacy-token", "device_tokens": {"device-a": "unit-a"}}
         unavailable = Mock(side_effect=AssertionError("The Home request must not check ASR"))

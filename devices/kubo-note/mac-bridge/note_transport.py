@@ -32,7 +32,26 @@ class SettingsTransport:
         self.known_devices = known_devices
         self.bluetooth = queue.Queue(maxsize=1)
         self.device = None
+        self.last_ble_seen = None
         self.usb_settings_waiting = threading.Event()
+
+    def observe_ble(self, device, settings_window):
+        device = device.casefold()
+        if self.device == device:
+            self.last_ble_seen = (device, time.monotonic()) if settings_window else None
+
+    def presence(self, device, link):
+        if self.stop.is_set() or not device or device != self.device:
+            return "unknown"
+        if link == "USB":
+            port = self.connected_usb()
+            return "usb-attached" if port and port[1].casefold() == device else "absent"
+        if link == "BLE":
+            seen = self.last_ble_seen
+            if seen and seen[0] == device and time.monotonic() - seen[1] < 30:
+                return "ble-recent"
+            return "not-seen"
+        return "unknown"
 
     def _exchange(self, body, device, exchange):
         device = device.casefold()
@@ -197,6 +216,7 @@ class SettingsTransport:
                         active.close()
                         archive_exchange = None
                         request.result = self._exchange(request.body, device, exchange)
+                        self.observe_ble(device, True)
                         if keep_open:
                             deadline = time.monotonic() + 20
                 except SettingsError as error:

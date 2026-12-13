@@ -128,6 +128,7 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(accepted=accepted.local_name):
                 stop = asyncio.Event()
                 found = []
+                observations = []
                 state = {"pending": False, "pairing_calls": 0}
                 def claim_pairing():
                     state["pairing_calls"] += 1
@@ -184,12 +185,14 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
                         {"fixture": self.token}, stop, drain, fail,
                         enrollments=lambda: {"fixture": {"advertiser": enrolled_tag.hex(), "token": self.token}},
                         pairing=SimpleNamespace(claim_ble=claim_pairing),
-                        settings_pending=lambda device: state["pending"] and device == "fixture")
+                        settings_pending=lambda device: state["pending"] and device == "fixture",
+                        observed=lambda device, eligible: observations.append((device, eligible)))
                     await asyncio.wait_for(watcher, timeout=2)
                 # Only the physical "P" advertisements (including the unknown Note above)
                 # may claim a pairing job. "S" is for an existing, pending peer only.
                 self.assertEqual(state["pairing_calls"], 1 + (accepted.service_data.get(SERVICE) == b"P" + enrolled_tag))
                 settings_window = accepted.service_data.get(SERVICE, b"") in (b"P" + enrolled_tag, b"S" + enrolled_tag)
+                self.assertEqual(observations, [("fixture", True), ("fixture", settings_window)])
                 self.assertEqual(found, [
                     ("paired-device", {"timeout": 18 if settings_window else 6, "services": [SERVICE],
                                        "winrt": {"use_cached_services": False}}),
