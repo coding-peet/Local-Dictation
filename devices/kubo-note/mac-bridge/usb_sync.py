@@ -36,6 +36,9 @@ ATTACHMENT_RETRY_SECONDS = 15
 USB_HELLO_TIMEOUT_SECONDS = 35
 USB_SETTINGS_FIRST_HELLO_SECONDS = 0.45
 USB_SETTINGS_HELLO_SECONDS = 3
+# Returning to Home after a manual refresh can take nearly four seconds.
+# Only the second HELLO for a manual Home request can wait longer.
+USB_MANUAL_HELLO_SECONDS = 5
 USB_SETTINGS_ACK_SECONDS = 3
 MAX_REPLY = 2200
 REPLY_TYPES = {
@@ -535,7 +538,9 @@ def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
             if failure.Command not in remaining_retries or not (isinstance(error, UsbReplyTimeout) or stale_challenge):
                 raise
             remaining_retries.remove(failure.Command)
-            hello_timeout = USB_SETTINGS_HELLO_SECONDS
+            hello_timeout = (USB_MANUAL_HELLO_SECONDS
+                             if manual_refresh and failure.Command == "HELLO"
+                             else USB_SETTINGS_HELLO_SECONDS)
 
 
 def config_exchange(port, data):
@@ -826,19 +831,29 @@ def sync_requested_workspace(port, token, read_snapshot, stop=None, *, session=N
         digest = hashlib.sha256(snapshot).hexdigest()
         manifest = f"{request},{len(snapshot)},{digest}"
         signature = _proof(token, f"workspace-begin {manifest}", host, device)
-        try:
-            _write_workspace_snapshot(port, manifest, signature, snapshot, stop)
-        except UsbReplyTimeout as error:
-            if not isinstance(port, BufferedSerial) or _failure(error).Command != "WORKSPACE-PUT":
-                raise
-            _check_stop(stop)
-            # The Note may already have appended the block. Finish any torn input
-            # line and consume replies through a signed request before reopening
-            # the upload at offset zero in the same gesture.
-            if port.write(b"\n") != 1 or _workspace_request(port, token, host, device, recovering=True) != request:
-                raise
-            _check_stop(stop)
-            _write_workspace_snapshot(port, manifest, signature, snapshot, stop)
+        for attempt in range(2):
+            try:
+                _write_workspace_snapshot(port, manifest, signature, snapshot, stop)
+                break
+            except (OSError, UsbSyncError) as error:
+                failure = _failure(error)
+                if (not isinstance(port, BufferedSerial) or failure.Command != "WORKSPACE-PUT" or
+                        failure.Category not in ("timeout", "short-write", "io")):
+                    raise
+                # Even on the final attempt, end torn input before CLOSE. A late
+                # PUT acknowledgement cannot stand in for the signed reply.
+                try:
+                    ended = port.write(b"\n") == 1
+                except OSError:
+                    ended = False  # Preserve the failed PUT on a disconnected port.
+                if not ended:
+                    raise
+                _check_stop(stop)
+                current = _workspace_request(port, token, host, device, recovering=True)
+                if attempt or not isinstance(error, UsbReplyTimeout) or current != request:
+                    raise
+                # Restart from zero only once, with the same snapshot and request.
+                _check_stop(stop)
         signature = _proof(token, f"workspace-commit {request}", host, device)
         reply = _exchange(port, f"WORKSPACE-COMMIT {request} {signature}")
         if len(reply) == 3:

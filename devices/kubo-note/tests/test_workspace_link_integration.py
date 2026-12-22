@@ -90,6 +90,41 @@ class InterruptedSerialPeer(SerialPeer):
         return written
 
 
+class TornLinePeer(SerialPeer):
+    """Keep the Note's partial USB input and queued replies across host writes."""
+
+    def __init__(self, short_write):
+        super().__init__()
+        self.short_write = short_write
+        self.pending = b""
+        self.active = False
+
+    def reply(self, text):
+        unread = self.outbox.read()
+        super().reply(text)
+        self.outbox = io.BytesIO(unread + self.outbox.getvalue())
+
+    def write(self, data):
+        if data.startswith(PREFIX + b"WORKSPACE-PUT 96 "):
+            # Even a truncated PUT can produce a late OK once the LF arrives.
+            self.pending = data[:-3]
+            return len(self.pending) if self.short_write else len(data)
+        frame, self.pending = self.pending + data, b""
+        if PREFIX in frame[len(PREFIX):]:
+            self.reply("ERROR SAVE")  # CLOSE was swallowed by the incomplete PUT.
+        elif frame.startswith(PREFIX + b"HELLO ") and self.active:
+            self.reply("ERROR BUSY")
+        else:
+            if frame.startswith(PREFIX + b"WORKSPACE-BEGIN "):
+                self.received.clear()
+            super().write(frame)
+            if frame.startswith(PREFIX + b"AUTH "):
+                self.active = True
+            elif frame == PREFIX + b"CLOSE\n":
+                self.active = False
+        return len(data)
+
+
 class WorkspaceLinkTests(unittest.TestCase):
     def test_watched_usb_recovers_an_expired_challenge_before_clock_only_once(self):
         for failures in (1, 2):
@@ -117,6 +152,40 @@ class WorkspaceLinkTests(unittest.TestCase):
                 hellos = [args[0] for verb, args in note.calls if verb == "HELLO"]
                 self.assertEqual(len(set(hellos)), 2)
                 self.assertEqual([verb for verb, _ in note.calls].count("HOME-REQUEST"), 1)
+
+    def test_only_manual_usb_waits_for_the_late_post_refresh_challenge(self):
+        # The bench first answered 3.93 s after CLOSE. Keep the shorter
+        # deadline for other polls sharing the transport lock with BLE.
+        for manual, visible_at, succeeds in ((True, 3.93, True), (False, 3.93, False), (True, 6, False)):
+            with self.subTest(manual=manual, visible_at=visible_at):
+                note = SerialPeer()
+                link = BufferedSerial(note)
+                link.watched = True
+                read = link.read_until
+                now = 0.0
+
+                def delayed_read(terminator, limit):
+                    nonlocal now
+                    if now < visible_at:
+                        now += 0.05
+                        return b""
+                    return read(terminator, limit)
+
+                def clock():
+                    nonlocal now
+                    now += 0.0001
+                    return now
+
+                with patch.object(link, "read_until", delayed_read), patch("usb_sync.time.monotonic", clock):
+                    if succeeds:
+                        self.assertTrue(usb_sync.manual_home_request(link, TOKEN))
+                    else:
+                        with self.assertRaises(usb_sync.UsbReplyTimeout):
+                            usb_sync._paired_session(link, (TOKEN,), manual_refresh=manual)
+                verbs = [verb for verb, _ in note.calls]
+                self.assertEqual(verbs.count("HELLO"), 2)
+                self.assertEqual(verbs.count("AUTH"), int(succeeds))
+                self.assertEqual(verbs.count("HOME-REQUEST"), int(succeeds))
 
     def test_usb_manual_refresh_does_not_retry_an_unverified_challenge(self):
         note = SerialPeer()
@@ -167,6 +236,50 @@ class WorkspaceLinkTests(unittest.TestCase):
                 self.assertTrue(all(begin == begins[0] for begin in begins))
                 commits = [args for verb, args in note.calls if verb == "WORKSPACE-COMMIT"]
                 self.assertEqual(len(commits), int(fault not in ("superseded", "persistent")))
+
+    def test_usb_closes_after_the_last_torn_put_before_the_next_hello(self):
+        for short_write in (False, True):
+            ticks = iter(step / 200 for step in range(10000))
+            with self.subTest(short_write=short_write), patch("usb_sync.time.monotonic", side_effect=ticks.__next__):
+                note = TornLinePeer(short_write)
+                link = BufferedSerial(note)
+                with self.assertRaises(usb_sync.UsbSyncError) as caught:
+                    sync_requested_workspace(link, TOKEN, lambda: b"x" * 256)
+                self.assertEqual(caught.exception.diagnostic.Category, "short-write" if short_write else "timeout")
+                self.assertIsNone(note.saved)
+                self.assertTrue(usb_sync.manual_home_request(link, TOKEN))
+                commands = [verb for verb, _ in note.calls]
+                self.assertEqual(commands.count("WORKSPACE-BEGIN"), 1 if short_write else 2)
+                self.assertNotIn("WORKSPACE-COMMIT", commands)
+                first_close = commands.index("CLOSE")
+                self.assertEqual(commands[first_close - 1:first_close + 2], ["WORKSPACE-REQUEST", "CLOSE", "HELLO"])
+                self.assertFalse(note.active or link.buffer or note.in_waiting)
+
+    def test_late_put_ack_cannot_authorize_a_restart_without_a_signed_request(self):
+        class MissingReply(TornLinePeer):
+            def write(self, data):
+                if self.received and data == PREFIX + b"WORKSPACE-REQUEST\n":
+                    return len(data)  # Leave only the preceding OK in the receive queue.
+                return super().write(data)
+
+        ticks = iter(step / 200 for step in range(10000))
+        note = MissingReply(short_write=False)
+        with patch("usb_sync.time.monotonic", side_effect=ticks.__next__), self.assertRaises(usb_sync.UsbReplyTimeout):
+            sync_requested_workspace(BufferedSerial(note), TOKEN, lambda: b"x" * 256)
+        self.assertEqual(sum(verb == "WORKSPACE-BEGIN" for verb, _ in note.calls), 1)
+        self.assertFalse(note.active)
+        self.assertIsNone(note.saved)
+
+    def test_non_usb_timeout_never_sends_serial_recovery_bytes(self):
+        note = InterruptedSerialPeer("lost-chunk")
+        note.write_chunk = 96
+        ticks = iter(step / 200 for step in range(10000))
+        with patch("usb_sync.time.monotonic", side_effect=ticks.__next__), patch.object(
+                note, "write", wraps=note.write) as write, self.assertRaises(usb_sync.UsbReplyTimeout):
+            sync_requested_workspace(note, TOKEN, lambda: b"x" * 256)
+        self.assertNotIn(b"\n", [call.args[0] for call in write.call_args_list])
+        self.assertEqual(sum(verb == "WORKSPACE-BEGIN" for verb, _ in note.calls), 1)
+        self.assertIsNone(note.saved)
 
     def usb(self, source, receipt):
         note = SerialPeer(receipt_status=receipt)
