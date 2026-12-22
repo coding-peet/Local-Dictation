@@ -118,6 +118,34 @@ class SettingsHandshakeTests(unittest.TestCase):
         self.assertEqual(len(note.commands), 1)
         self.assertLess(self.now, 6)
 
+    def test_watcher_releases_usb_quickly_and_only_retries_the_handshake(self):
+        from usb_sync import transfer_paired_clock
+
+        note = SleepyUsbNote(lose_hello=1, lose_auth=1)
+        note.watched = True
+        # The fixture declines CLOCK on legacy firmware. Losing a handshake
+        # response may retry authentication, never the application command.
+        self.assertFalse(transfer_paired_clock(note, (TOKEN,)))
+        self.assertEqual([cmd for cmd, _ in note.calls],
+                         ["HELLO", "HELLO", "AUTH", "CLOSE", "HELLO", "AUTH", "CLOCK", "CLOSE"])
+        self.assertEqual(len({args[0] for cmd, args in note.calls if cmd == "HELLO"}), 3)
+        self.assertLess(self.now, 6)
+
+        for key in (TOKEN, "different-paired-note-token"):
+            self.now = 0
+            note = SleepyUsbNote(lose_hello=9 if key == TOKEN else 0)
+            note.watched = True
+            with self.assertRaises(UsbSyncError):
+                transfer_paired_clock(note, (key,))
+            self.assertEqual([cmd for cmd, _ in note.calls], ["HELLO", "HELLO"] if key == TOKEN else ["HELLO"])
+            self.assertLess(self.now, 4)
+
+        # A one-shot recovery command can still wait for slow initial storage.
+        self.now = 0
+        with self.assertRaises(UsbReplyTimeout):
+            transfer_paired_clock(SleepyUsbNote(lose_hello=9), (TOKEN,))
+        self.assertGreaterEqual(self.now, 35)
+
     def test_settings_retry_waits_for_a_slow_waking_note(self):
         note = SleepyUsbNote(lose_hello=1)
         read = note.read_until

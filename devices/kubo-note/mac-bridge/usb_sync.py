@@ -1,4 +1,4 @@
-"""Synchronize recordings and the configured forecast with a paired Pala."""
+"""Synchronize recordings and the configured forecast with a paired Kubo Note."""
 import argparse
 import contextlib
 from datetime import datetime, timezone
@@ -149,15 +149,20 @@ def _usb_phase(phase):
 
 
 def report_usb_failure(state, error):
+    _report_transport_failure(state, error, "usb")
+
+
+def _report_transport_failure(state, error, transport):
     from note_web import atomic_write
 
     fields = {key: value for key, value in vars(_failure(error)).items() if value is not None}
     fields.update(Pid=os.getpid(), UpdatedAt=datetime.now(timezone.utc).isoformat())
     # Keep a single latest record. Never persist messages, raw frames, or payloads.
     with contextlib.suppress(OSError):
-        atomic_write(state / "usb-sync-last-error.json", fields)
+        atomic_write(state / f"{transport}-sync-last-error.json", fields)
     with contextlib.suppress(OSError):
-        print("Pala USB failure " + json.dumps(fields, separators=(",", ":")), file=sys.stderr, flush=True)
+        print(f"Kubo Note {transport.upper()} failure " + json.dumps(fields, separators=(",", ":")),
+              file=sys.stderr, flush=True)
 
 
 class UsbReplyTimeout(UsbSyncError):
@@ -177,6 +182,8 @@ class SyncedNote:
 
 class BufferedSerial:
     """Read queued serial bytes in batches and retain subsequent frames."""
+
+    watched = False
 
     def __init__(self, port):
         self.port = port
@@ -235,7 +242,7 @@ def _exchange(port, command, *, read_block=None, accept_reply=None, reply_timeou
                         if reason in stale_errors:
                             line.clear()
                             continue
-                        raise UsbSyncError(f"Pala reported {reason}.",
+                        raise UsbSyncError(f"Kubo Note reported {reason}.",
                                            diagnostic=UsbFailure("firmware", FirmwareCode=reason))
                     if read_block is not None:
                         if _matches_audio_block(response, *read_block):
@@ -274,7 +281,7 @@ def _matches_audio_block(reply, offset, length):
 
 def _expect_ok(port, command, *, reply_timeout=None):
     if _exchange(port, command, reply_timeout=reply_timeout) != ["OK"]:
-        raise UsbSyncError("Pala did not acknowledge the USB command.")
+        raise UsbSyncError("Kubo Note did not acknowledge the USB command.")
 
 
 def _authenticate(port, tokens, *, hello_timeout=None, ack_timeout=None):
@@ -288,13 +295,13 @@ def _authenticate(port, tokens, *, hello_timeout=None, ack_timeout=None):
         nonlocal token, rejected
         if (len(reply) != 3 or not re.fullmatch(r"[0-9a-f]{32}", reply[1])
                 or not re.fullmatch(r"[0-9a-f]{64}", reply[2])):
-            rejected = "Invalid challenge from Pala."
+            rejected = "Invalid challenge from Kubo Note."
             return False
         device, proof = reply[1:]
         token = next((key for key in tokens
                       if hmac.compare_digest(proof, _proof(key, "device", host, device))), None)
         if token is None:
-            rejected = "This Pala is not paired with this Bridge."
+            rejected = "This Kubo Note is not paired with this Bridge."
         return token is not None
 
     # On USB the recorder can finish a long storage or display step after a
@@ -320,7 +327,7 @@ def _authenticate(port, tokens, *, hello_timeout=None, ack_timeout=None):
 
 def _check_stop(stop):
     if stop is not None and stop.is_set():
-        raise InterruptedError("Pala USB sync stopped.")
+        raise InterruptedError("Kubo Note USB sync stopped.")
 
 
 DEFER_REASONS = frozenset({"date_choice_required", "destination_unavailable", "account_unavailable", "processing_disabled",
@@ -334,9 +341,31 @@ def read_delivery_journal(link, token):
     _paired_session(link, (token,), settings=True)
     rows = []
     before = 0
+    # Reading an immutable cursor is safe to repeat. A late response can
+    # otherwise displace the next row. Never resend a write or a BLE frame.
+    retries = 2 if isinstance(link, BufferedSerial) else 0
+    delayed = []
     try:
         for _ in range(32):
-            result = _exchange(link, f"JOURNAL {before}")
+            repeated = 0
+
+            def accept(row):
+                if row in delayed:
+                    delayed.remove(row)
+                    return False
+                return True
+
+            while True:
+                try:
+                    result = _exchange(link, f"JOURNAL {before}", accept_reply=accept if delayed else None)
+                    break
+                except UsbReplyTimeout:
+                    if retries == 0:
+                        raise
+                    retries -= 1
+                    repeated += 1
+            if repeated and result[:1] == ["JOURNAL-ROW"]:
+                delayed.extend([result] * repeated)
             if result == ["JOURNAL-END"]:
                 break
             if (len(result) != 7 or result[0] != "JOURNAL-ROW"
@@ -424,7 +453,7 @@ def _download_blocks(port, command, size, stop=None):
             except UsbReplyTimeout as error:
                 if attempt == READ_ATTEMPTS:
                     _failure_context(error, Offset=offset, Length=length, Attempt=attempt, TotalBytes=size)
-                    raise UsbSyncError(f"Pala did not return {command} data at byte {offset}.",
+                    raise UsbSyncError(f"Kubo Note did not return {command} data at byte {offset}.",
                                        diagnostic=_failure(error)) from error
             except (OSError, UsbSyncError) as error:
                 _failure_context(error, Offset=offset, Length=length, Attempt=attempt, TotalBytes=size)
@@ -444,7 +473,7 @@ def _download_audio(port, size, stop):
         else:
             if (len(response) != 2 or not re.fullmatch(r"[1-9][0-9]{0,3}", response[1])
                     or int(response[1]) > port.audio_block_limit):
-                raise UsbSyncError("Invalid Pala BLE audio block limit.")
+                raise UsbSyncError("Invalid Kubo Note BLE audio block limit.")
             block_limit = min(int(response[1]), port.preferred_audio_block_size)
             audio = bytearray()
             while len(audio) < size:
@@ -452,7 +481,7 @@ def _download_audio(port, size, stop):
                 length = min(block_limit, size - len(audio))
                 block = port.read_audio_block(len(audio), length)
                 if len(block) != length:
-                    raise UsbSyncError("Incomplete Pala BLE audio block.")
+                    raise UsbSyncError("Incomplete Kubo Note BLE audio block.")
                 audio.extend(block)
             return bytes(audio)
     return _download_blocks(port, "READ", size, stop)
@@ -476,7 +505,7 @@ def _download(port, size, stop):
 
 def _require_note(note):
     if type(note) is not int or not 0 < note <= 2_147_483_647:
-        raise UsbSyncError("Choose a positive Pala note number.")
+        raise UsbSyncError("Choose a positive Kubo Note recording number.")
 
 
 def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
@@ -484,7 +513,9 @@ def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
                    if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", token))
     if not usable:
         raise UsbSyncError("No device pairing token is available.")
-    if not (settings or manual_refresh) or not isinstance(port, BufferedSerial):
+    # The watcher shares its transfer lock with Bluetooth and retries on
+    # later polls. Reserve the long initial storage wait for one-shot USB.
+    if not isinstance(port, BufferedSerial) or not (settings or manual_refresh or port.watched):
         return _authenticate(port, usable)
     # The first HELLO can wake a recorder without returning a challenge.
     # A reset can also clear a verified challenge before AUTH arrives.
@@ -601,7 +632,7 @@ def _export_transcript(port, note, stop=None, *, full=False):
     reply = _exchange(port, f"EXPORT {note}" + (" FULL" if full else ""))
     if (len(reply) != 4 or reply[:2] != ["TRANSCRIPT", str(note)]
             or not re.fullmatch(r"[0-9]{1,5}", reply[2])):
-        raise UsbSyncError("Pala returned an invalid saved-transcript header.")
+        raise UsbSyncError("Kubo Note returned an invalid saved-transcript header.")
     size = int(reply[2])
     if not 0 < size <= MAX_TEXT_BYTES:
         raise RecorderContentError("The stored transcript has an unsupported size.")
@@ -678,7 +709,7 @@ def sync_clock_for_recordings(port, tokens):
     except UsbSyncError as error:
         if _failure(error).FirmwareCode != "SAVE":
             raise
-        print("Pala could not save the hardware clock. Continuing recording sync.", file=sys.stderr, flush=True)
+        print("Kubo Note could not save the hardware clock. Continuing recording sync.", file=sys.stderr, flush=True)
         return False
 
 
@@ -694,7 +725,7 @@ def transfer_note_name(port, tokens, name):
         response = _exchange(port, f"NAME {payload} {signature}")
         proof = _proof(token, f"name-saved {payload}", host, device)
         if len(response) != 3 or response[1] != payload or not hmac.compare_digest(response[2], proof):
-            raise UsbSyncError("Pala did not verify the saved display name.")
+            raise UsbSyncError("Kubo Note did not verify the saved display name.")
         return name
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
@@ -737,7 +768,7 @@ def manual_home_request(port, token, completed=None, *, outcome=None, session=No
                     return None
                 proof = _proof(token, f"home-result-saved {value}", host, device)
                 if len(response) != 3 or response[1] != value or not hmac.compare_digest(response[2], proof):
-                    raise UsbSyncError("Pala did not verify the Home refresh result.")
+                    raise UsbSyncError("Kubo Note did not verify the Home refresh result.")
                 return completed
         try:
             response = _exchange(port, "HOME-REQUEST")
@@ -757,7 +788,7 @@ def _workspace_request(port, token, host, device, *, recovering=False):
     if (len(reply) != 3 or re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", reply[1]) is None or
             int(reply[1]) > 0xffffffff or
             not hmac.compare_digest(reply[2], _proof(token, f"workspace {reply[1]}", host, device))):
-        raise UsbSyncError("Pala did not verify its Workspace request.")
+        raise UsbSyncError("Kubo Note did not verify its Workspace request.")
     return int(reply[1])
 
 
@@ -814,14 +845,14 @@ def sync_requested_workspace(port, token, read_snapshot, stop=None, *, session=N
                 if receipt == f"{request},{digest},{status}" and hmac.compare_digest(
                         signature, _proof(token, f"workspace-saved {receipt}", host, device)):
                     return status
-        raise UsbSyncError("Pala did not verify the saved Workspace snapshot.")
+        raise UsbSyncError("Kubo Note did not verify the saved Workspace snapshot.")
 
 def _exchange_delivery(port, payload, token, host, device):
     signature = _proof(token, f"delivery {payload}", host, device)
     response = _exchange(port, f"DELIVERY {payload} {signature}")
     proof = _proof(token, f"delivery-saved {payload}", host, device)
     if len(response) != 3 or response[1] != payload or not hmac.compare_digest(response[2], proof):
-        raise UsbSyncError("Pala did not verify the delivery counters.")
+        raise UsbSyncError("Kubo Note did not verify the delivery counters.")
 
 
 def transfer_manual_home(port, token, request, update, *, session=None):
@@ -880,7 +911,7 @@ def transfer_holidays(port, tokens, snapshot):
         response = _exchange(port, f"HOLIDAYS {snapshot} {signature}")
         expected = _proof(token, f"holidays-saved {snapshot}", host, device)
         if len(response) != 2 or not hmac.compare_digest(response[1], expected):
-            raise UsbSyncError("Pala did not verify the saved holiday calendar.")
+            raise UsbSyncError("Kubo Note did not verify the saved holiday calendar.")
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
             _expect_ok(port, "CLOSE")
@@ -890,7 +921,7 @@ def transfer_forecast(port, tokens, forecast):
     """Send one forecast and independently verify SD bytes and today's selected values."""
     data = json.dumps(forecast, ensure_ascii=False, allow_nan=False).encode("utf-8")
     if not 0 < len(data) <= MAX_FORECAST_BYTES:
-        raise UsbSyncError("The forecast exceeds the Pala cache limit.")
+        raise UsbSyncError("The forecast exceeds the Kubo Note cache limit.")
 
     _paired_session(port, tokens)
     try:
@@ -904,10 +935,10 @@ def transfer_forecast(port, tokens, forecast):
         reply = _exchange(port, "WEATHER-READ")
         if (len(reply) not in (3, 6) or re.fullmatch(r"[1-9][0-9]{0,3}", reply[1]) is None
                 or int(reply[1]) > MAX_FORECAST_BYTES):
-            raise UsbSyncError("Pala reported an unexpected weather cache size.")
+            raise UsbSyncError("Kubo Note reported an unexpected weather cache size.")
         size = int(reply[1])
         if forecast["days"] and size != len(data):
-            raise UsbSyncError("Pala reported an unexpected weather cache size.")
+            raise UsbSyncError("Kubo Note reported an unexpected weather cache size.")
         stored = _download_blocks(port, "READWEATHER", size)
         if not forecast["days"]:
             # The device can retain an earlier control or a same-location offline forecast.
@@ -922,14 +953,14 @@ def transfer_forecast(port, tokens, forecast):
                     return None
                 if location and isinstance(days, list) and days:
                     return None
-            raise UsbSyncError("Pala did not verify the updated weather location.")
+            raise UsbSyncError("Kubo Note did not verify the updated weather location.")
         if stored != data:
             raise UsbSyncError("The stored forecast differs from the sent forecast.")
         if reply[2:] == ["-"]:
-            raise UsbSyncError("Pala saved the forecast, but its display date has no matching entry.")
+            raise UsbSyncError("Kubo Note saved the forecast, but its display date has no matching entry.")
         today = next((day for day in forecast["days"] if day["date"] == reply[2]), None)
         if today is None or reply[3:] != [str(today[key]) for key in ("minimum", "maximum", "code")]:
-            raise UsbSyncError("Pala's current weather differs from the expected values.")
+            raise UsbSyncError("Kubo Note's current weather differs from the expected values.")
         return today
     finally:
         with contextlib.suppress(OSError, UsbSyncError):
@@ -940,7 +971,7 @@ def _captured(value):
     if value == "-":
         return None
     if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is None:
-        raise UsbSyncError("Pala returned an invalid recording timestamp.")
+        raise UsbSyncError("Kubo Note returned an invalid recording timestamp.")
     return value
 
 
@@ -948,11 +979,11 @@ def _recording_time(port):
     try:
         reply = _exchange(port, "META")
     except UsbSyncError as error:
-        if str(error) == "Pala reported COMMAND.":
+        if str(error) == "Kubo Note reported COMMAND.":
             return None  # The original USB firmware has no metadata command.
         raise
     if len(reply) != 2 or reply[0] != "META":
-        raise UsbSyncError("Pala returned invalid recording metadata.")
+        raise UsbSyncError("Kubo Note returned invalid recording metadata.")
     return _captured(reply[1])
 
 
@@ -1007,7 +1038,7 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
             raise UsbSyncError("Invalid recording selection.")
         selected, size = map(int, reply[1:3])
         if not 0 < selected <= 2_147_483_647 or (note is not None and selected != note):
-            raise UsbSyncError("Pala selected a different note.")
+            raise UsbSyncError("Kubo Note selected a different note.")
         captured = _recording_time(port) if stage_transcript is not None else None
         audio_bytes = 0
         if not intake and legacy_ready is not None and not legacy_ready():
@@ -1125,7 +1156,7 @@ def sync_one(port, tokens, transcribe_local, *, note=None, stop=None, stage_tran
                     raise
             else:
                 if receipt != ["SAVED", str(selected)]:
-                    raise UsbSyncError("Pala did not confirm saving the transcript.")
+                    raise UsbSyncError("Kubo Note did not confirm saving the transcript.")
         if acknowledge is not None:
             acknowledge()
         return SyncedNote(selected,audio_bytes)
@@ -1150,7 +1181,7 @@ def paired_port(ports, port_name, tokens):
         if (port.device.casefold() == port_name.casefold()
                 and (port.vid, port.pid) == (0x303A, 0x1001) and identity in paired):
             return paired[identity]
-    raise UsbSyncError("The selected port does not identify a paired Pala.")
+    raise UsbSyncError("The selected port does not identify a paired Kubo Note.")
 
 
 def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, flush=None,
@@ -1234,7 +1265,7 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
 
 
 @contextlib.contextmanager
-def _open_link(port_name, peer_id=None):
+def _open_link(port_name, peer_id=None, *, watched=False):
     import serial
 
     with serial.Serial(baudrate=115200, timeout=0.035, write_timeout=3) as port:
@@ -1243,6 +1274,7 @@ def _open_link(port_name, peer_id=None):
         port.port = port_name
         port.open()
         link = BufferedSerial(port)
+        link.watched = watched
         link.peer_id = peer_id
         yield link
 
@@ -1253,7 +1285,8 @@ def _transcribe_when_ready(bridge, stop, activity, audio):
         with activity_step(activity, "waiting"):
             while not bridge.local_transcription_ready():
                 if time.monotonic() >= deadline:
-                    raise UsbSyncError("Local Dictation stayed unavailable or busy.")
+                    raise UsbSyncError("Local Dictation stayed unavailable or busy.",
+                                       diagnostic=UsbFailure("local-asr", Phase="waiting"))
                 stop.wait(1)
                 _check_stop(stop)
     _check_stop(stop)
@@ -1348,7 +1381,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
         _require_note(note)
         if preferred:
             if preferred_note and note != preferred_note:
-                raise UsbSyncError("Pala changed the interrupted recorder work item.")
+                raise UsbSyncError("Kubo Note changed the interrupted recorder work item.")
             preferred_note = note
         else:
             if note <= after:
@@ -1376,7 +1409,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                     if one:
                         return saved, True
                     continue
-                print(f"Pala saved the transcript of note {result.note}.", flush=True)
+                print(f"Kubo Note saved the transcript of note {result.note}.", flush=True)
                 saved = True
             _check_stop(stop)
             data, captured = _delivery_transcript(link, note, stop)
@@ -1386,7 +1419,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                           or fault.FirmwareCode in ("NOTE", "PART", "READ", "TEXT"))
             if not item_error or only_note is not None or one:
                 raise
-            print(f"Pala recording {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
+            print(f"Kubo Note recording {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
                   file=sys.stderr, flush=True)
             continue
         try:
@@ -1419,7 +1452,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
                     continue
                 _check_stop(stop)
                 if _exchange(link, f"WORK-DONE {note} {plan.digest}") != ["DELIVERED", str(note)]:
-                    raise UsbSyncError("Pala did not confirm the delivery receipt.")
+                    raise UsbSyncError("Kubo Note did not confirm the delivery receipt.")
                 saved = True
         except DateChoiceRequired as question:
             _report_deferred(link, note, "date_choice_required")
@@ -1441,7 +1474,7 @@ def _drain_recorder_work(link, token, bridge, device, stop, activity, *, only_no
             if (one or only_note is not None
                     or not (isinstance(error, ValueError) or fault.FirmwareCode == "SAVE")):
                 raise
-            print(f"Pala delivery {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
+            print(f"Kubo Note delivery {note} remains pending ({fault.FirmwareCode or 'invalid content'}).",
                   file=sys.stderr, flush=True)
         if one:
             return saved, False
@@ -1469,7 +1502,7 @@ def _drain_link(link, token, bridge, stop, stage_transcript=None, activity=None,
                           device=device, cached_segment=getattr(bridge,"cached_segment",None), segmented=getattr(bridge,"transcribe_segment",None), replay=bridge.replay_transcription)
         if result is None:
             return link.recheck_when_empty
-        print(f"Pala saved the transcript of note {result.note}.", flush=True)
+        print(f"Kubo Note saved the transcript of note {result.note}.", flush=True)
     return False
 
 
@@ -1546,7 +1579,7 @@ def drain_bluetooth_backlog(link, token, bridge, device, stop, stage_transcript=
                                       note=note, stop=stop, stage_transcript=retain_transcript if process else stage_transcript,
                                       activity=activity, session_open=True, organize=process,
                                       cached_segment=getattr(bridge,"cached_segment",None), segmented=getattr(bridge,"transcribe_segment",None), replay=bridge.replay_transcription, device=device)
-                    print(f"Pala saved the transcript of note {result.note}.", flush=True)
+                    print(f"Kubo Note saved the transcript of note {result.note}.", flush=True)
                     saved = True
                 elif not process:
                     raise UsbSyncError("The Bluetooth backlog requested disabled Kubo processing.")
@@ -1569,9 +1602,9 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--port", help="Connected Pala USB port, for example COM24.")
+    mode.add_argument("--port", help="Connected Kubo Note USB port, for example COM24.")
     mode.add_argument("--bluetooth", metavar="SERIAL", help="Read diagnostics from this paired Bluetooth Note.")
-    mode.add_argument("--watch", action="store_true", help="Synchronize when a paired Pala appears.")
+    mode.add_argument("--watch", action="store_true", help="Synchronize when a paired Kubo Note appears.")
     parser.add_argument("--note", type=int, help="Select a specific pending note number.")
     metadata = parser.add_mutually_exclusive_group()
     metadata.add_argument("--journal", action="store_true", help="Read recent Note diagnostic events as JSON.")
@@ -1609,7 +1642,7 @@ def main():
 
         def paired_link(port, token):
             peer = next((entry["id"] for entry in enrollments.devices().values() if entry["token"] == token), None)
-            return _open_link(port, peer)
+            return _open_link(port, peer, watched=True) if args.watch else _open_link(port, peer)
 
         def token_device(token):
             return next((device for device, value in enrollments.tokens().items() if value == token), None)
@@ -1619,8 +1652,16 @@ def main():
             return local_dictation_note_name(local_dictation_settings())
 
         def send_name(link, token):
-            transfer_note_name(link, (token,), configured_name())
-            print("Pala verified the saved display name.", flush=True)
+            try:
+                transfer_note_name(link, (token,), configured_name())
+            except UsbSyncError as error:
+                failure = _failure(error)
+                # A Note with a locally managed name rejects remote renames. Keep
+                # syncing other fields, but surface explicit --name-only failures.
+                if args.watch and failure.Command == "NAME" and failure.FirmwareCode == "COMMAND":
+                    return
+                raise
+            print("Kubo Note verified the saved display name.", flush=True)
 
         def send_holidays(link, paired_tokens):
             from weather import LOCATION_ZONE
@@ -1630,7 +1671,7 @@ def main():
             try:
                 transfer_holidays(link, paired_tokens, snapshot)
             except UsbSyncError as error:
-                if str(error) != "Pala reported COMMAND.":
+                if str(error) != "Kubo Note reported COMMAND.":
                     raise
 
         if args.journal:
@@ -1663,7 +1704,7 @@ def main():
             dashboard = home_dashboard_payload(STATE, config, device, version=4)
             with paired_link(args.port, token) as link:
                 transfer_delivery_counts(link, (token,), payload, dashboard=dashboard)
-            print("Pala verified the Google delivery counters.", flush=True)
+            print("Kubo Note verified the Google delivery counters.", flush=True)
             return
         if args.weather_only or args.watch:
             from serial.tools.list_ports import comports
@@ -1685,7 +1726,7 @@ def main():
                 try:
                     transfer_delivery_counts(link, (token,), payload, dashboard=dashboard)
                 except UsbSyncError as error:
-                    if str(error) != "Pala reported COMMAND.":
+                    if str(error) != "Kubo Note reported COMMAND.":
                         raise
                     return None
                 return dashboard
@@ -1719,14 +1760,14 @@ def main():
                     today = transfer_forecast(link, (token,), forecast)
                 except UsbSyncError as error:
                     response = str(error)
-                    if args.watch and (response == "Pala reported COMMAND." or
-                                       (not forecast["days"] and response == "Pala reported WEATHER.")):
+                    if args.watch and (response == "Kubo Note reported COMMAND." or
+                                       (not forecast["days"] and response == "Kubo Note reported WEATHER.")):
                         return
                     raise
                 if today is None:
-                    print("Pala verified the weather location state.", flush=True)
+                    print("Kubo Note verified the weather location state.", flush=True)
                 else:
-                    print(f"Pala verified weather for {today['date']}: "
+                    print(f"Kubo Note verified weather for {today['date']}: "
                           f"{today['minimum']} / {today['maximum']} C (code {today['code']}).", flush=True)
 
             def prepare_usb(port, token):
@@ -1734,11 +1775,7 @@ def main():
                     if not args.weather_only:
                         with paired_link(port, token) as link:
                             sync_clock_for_recordings(link, (token,))
-                            try:
-                                send_name(link, token)
-                            except UsbSyncError as error:
-                                if str(error) != "Pala reported COMMAND.":
-                                    raise
+                            send_name(link, token)
                             send_delivery(link, token)
                             send_holidays(link, (token,))
                     forecast = weather.get()
@@ -1753,7 +1790,7 @@ def main():
                 if args.watch:
                     stop = managed_stop_event(sys.stdin.buffer) if args.managed else threading.Event()
                     watch_paired(comports, tokens, lambda: False, lambda *_: None, stop,
-                                 lambda error: print(f"Pala weather sync interrupted ({type(error).__name__}).",
+                                 lambda error: print(f"Kubo Note weather sync interrupted ({type(error).__name__}).",
                                                      file=sys.stderr, flush=True),
                                  prepare_attachment=prepare_usb, preparation_revision=metadata_revision)
                 else:
@@ -1928,26 +1965,33 @@ def main():
                                 refresh_home(4)
                             return
                         sync_clock_for_recordings(link, (token,))
-                        manual = refresh_requested_home(link, token, bluetooth_activity)
-                        previous_dashboard = None
-                        if not manual:
-                            with bluetooth_activity.step("settings"):
-                                try:
-                                    send_name(link, token)
-                                except (UsbSyncError, ValueError) as error:
-                                    if str(error) != "Pala reported COMMAND.":
-                                        bluetooth_error(error)
-                                previous_dashboard = refresh_home(4)
+                        # Only recording windows reach this point. Get the recorder work
+                        # before optional Workspace, usage, name or weather requests can
+                        # consume the session or fail. A manual Home-only window returns
+                        # EMPTY without starting a recording schedule on the Note.
                         stage = router.stager(device) if router is not None else None
                         retain = router.stager(device, route=False) if router is not None else None
-                        saved = drain_bluetooth_backlog(link, token, bridge, device, stop, stage, bluetooth_activity, retain)
-                        if saved and not stop.is_set():
-                            with bluetooth_activity.step("settings"):
-                                refresh_home(2, previous_dashboard)
-                        if (saved or not manual) and not stop.is_set():
-                            refresh_workspace(link, token, bluetooth_activity)
-                        if manual or stop.is_set():
+                        try:
+                            drain_bluetooth_backlog(link, token, bridge, device, stop, stage, bluetooth_activity, retain)
+                        except (RuntimeError, ValueError, sqlite3.Error) as error:
+                            # A local processing error should not suppress Home. A
+                            # transport failure, on the other hand, needs a new session.
+                            if isinstance(error, UsbSyncError):
+                                failure = _failure(error)
+                                if failure.FirmwareCode not in ("BUSY", "STORAGE") and failure.Category != "local-asr":
+                                    raise
+                            bluetooth_error(error)
+                        if stop.is_set() or refresh_requested_home(link, token, bluetooth_activity):
                             return
+                        with bluetooth_activity.step("settings"):
+                            try:
+                                send_name(link, token)
+                            except (UsbSyncError, ValueError) as error:
+                                bluetooth_error(error)
+                            refresh_home(4)
+                        if stop.is_set():
+                            return
+                        refresh_workspace(link, token, bluetooth_activity)
                         with bluetooth_activity.step("settings"):
                             try:
                                 send_holidays(link, (token,))
@@ -1969,11 +2013,12 @@ def main():
                 try:
                     from bluetooth_sync import MissingNoteGatt, start_bluetooth_watcher
                 except ImportError as error:
-                    print(f"Pala Bluetooth sync unavailable ({type(error).__name__}).", file=sys.stderr, flush=True)
+                    print(f"Kubo Note Bluetooth sync unavailable ({type(error).__name__}).", file=sys.stderr, flush=True)
                 else:
                     def bluetooth_error(error):
+                        _report_transport_failure(STATE, error, "bluetooth")
                         detail = str(error) if isinstance(error, MissingNoteGatt) else type(error).__name__
-                        print(f"Pala Bluetooth sync unavailable or interrupted ({detail}).",
+                        print(f"Kubo Note Bluetooth sync unavailable or interrupted ({detail}).",
                               file=sys.stderr, flush=True)
 
                     bluetooth = start_bluetooth_watcher(
@@ -2021,7 +2066,7 @@ def main():
                 if _recorder_protocol(link, intake=_supports_intake(bridge, device)):
                     changed, _ = _drain_recorder_work(link, token, bridge, device, stop, usb_activity,
                                                       only_note=args.note, one=True)
-                    print("Pala recorder work updated." if changed else "No runnable Pala recorder work.")
+                    print("Kubo Note recorder work updated." if changed else "No runnable Kubo Note recorder work.")
                     return
             finally:
                 with contextlib.suppress(OSError, UsbSyncError):
@@ -2042,9 +2087,9 @@ def main():
     except (OSError, ValueError, UsbSyncError) as exc:
         sys.exit(str(exc))
     if result is None:
-        print("No pending recording is available on Pala.")
+        print("No pending recording is available on Kubo Note.")
     else:
-        print(f"Pala saved the transcript of note {result.note} ({result.audio_bytes} WAV bytes).")
+        print(f"Kubo Note saved the transcript of note {result.note} ({result.audio_bytes} WAV bytes).")
 
 
 if __name__ == "__main__":

@@ -132,7 +132,7 @@ class ManualHomePala(ReceiptPala):
 
 class ManualHomeTests(unittest.TestCase):
     def test_watcher_delivers_the_manual_reply_over_usb_and_bluetooth(self):
-        from usb_sync import main
+        from usb_sync import main, UsbFailure
 
         sample = "h4,17,2,19:32,1795000900,-1,0,29,1795000200"
         usage_only = sample.replace("h4,17,", "h4,-1,")
@@ -153,6 +153,13 @@ class ManualHomeTests(unittest.TestCase):
         for transport, dashboard, freshness, update, manual, maximum, bad_ack, failure, expected, frames in cases:
             with self.subTest(transport=transport, freshness=freshness, manual=manual, maximum=maximum,
                               bad_ack=bad_ack, failure=failure):
+                recording_calls = []
+
+                def drain_recordings(*_args):
+                    recording_calls.append(True)
+                    if freshness == "error":
+                        raise RuntimeError("local ASR unavailable")
+
                 device = ManualHomePala(supports_manual=manual, maximum=maximum,
                                         bad_ack=bad_ack, manual_error=failure)
                 stop = threading.Event()
@@ -165,6 +172,11 @@ class ManualHomeTests(unittest.TestCase):
                     if transport == "usb":
                         refresh_attachment("fixture-port", TOKEN)
 
+                # A locally managed Note rejects remote renames. That must not abort
+                # weather refresh or change the manual result already acknowledged.
+                local_name = transport == "ble" and freshness == "error"
+                refused = UsbSyncError("Note manages its own name",
+                                       diagnostic=UsbFailure("firmware", Command="NAME", FirmwareCode="COMMAND"))
                 # A subsequently failing display-name operation cannot change the manual result.
                 with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
                     fresh = stack.enter_context(patch(
@@ -177,12 +189,13 @@ class ManualHomeTests(unittest.TestCase):
                         patch("note_web.serve_settings"),
                         patch("note_transport.SettingsTransport.serve_bluetooth", return_value=False),
                         patch("usb_sync._open_link", return_value=contextlib.nullcontext(device)),
-                        patch("usb_sync.drain_bluetooth_backlog", return_value=False),
+                        patch("usb_sync.drain_bluetooth_backlog", side_effect=drain_recordings),
                         patch("pala_google.manual_home_dashboard", return_value=(dashboard, freshness)),
                         patch("pala_google.home_dashboard_payload", side_effect=AssertionError("second lookup")),
                         patch("pala_google.home_delivery_payload", return_value="2026-12-02,2,0"),
                         patch("usb_sync.transfer_holidays"),
-                        patch("usb_sync.transfer_note_name", side_effect=OSError("unavailable name")),
+                        patch("usb_sync.transfer_note_name",
+                              side_effect=refused if local_name else OSError("unavailable name")),
                         patch("usb_sync.watch_paired", side_effect=run_usb),
                         patch("bluetooth_sync.start_bluetooth_watcher", side_effect=run_ble),
                         patch.object(sys, "platform", "win32"),
@@ -190,14 +203,18 @@ class ManualHomeTests(unittest.TestCase):
                         patch.dict(os.environ, PALA_NOTE_SETTINGS_OWNER="a" * 32),
                     ):
                         stack.enter_context(dependency)
+                    forecast = stack.enter_context(patch("weather.ForecastCache.get", return_value=None))
                     config = {"device_tokens": {"fixture-note": TOKEN}}
                     Path(folder, "config.json").write_text(json.dumps(config), encoding="utf-8")
                     try:
                         main()
                     except SystemExit as error:
-                        self.assertIn(str(error), ("unavailable name", "Pala did not verify the delivery counters.",
-                                                   "Pala reported SAVE."))
+                        self.assertIn(str(error), ("unavailable name", "Kubo Note did not verify the delivery counters.",
+                                                   "Kubo Note reported SAVE."))
                 self.assertEqual([args[0] for command, args in device.calls if command == "DELIVERY"], frames)
+                if local_name:
+                    forecast.assert_called_once_with()
+                self.assertEqual(recording_calls, [True] if transport == "ble" else [])
                 self.assertEqual(device.results, [f"17,{expected}"])
                 self.assertEqual(fresh.call_count, 1)
                 self.assertEqual(fresh.call_args.args[2], "fixture-note")

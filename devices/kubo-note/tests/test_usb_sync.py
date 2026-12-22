@@ -446,7 +446,7 @@ class UsbSyncTests(unittest.TestCase):
                 return super().write(frame)
 
         port = FailedSecondBlock()
-        with self.assertRaisesRegex(UsbSyncError, "Pala reported READ") as failed:
+        with self.assertRaisesRegex(UsbSyncError, "Kubo Note reported READ") as failed:
             sync_one(port, (TOKEN,), self.fail)
 
         with tempfile.TemporaryDirectory() as folder:

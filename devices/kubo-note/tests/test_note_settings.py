@@ -344,7 +344,7 @@ class NoteSettingsTests(unittest.TestCase):
 
     def test_host_preferences_are_rejected_before_contacting_the_note(self):
         route = SettingsRoute(self.fail, None)
-        for op in ("bridge.save", "bridge.processing.save", "bridge.processing.check"):
+        for op in ("bridge.save", "bridge.processing.save", "bridge.processing.check", "bridge.processing.codex.check"):
             with self.subTest(op=op), self.assertRaises(SettingsError):
                 route({"op": op})
 
@@ -674,7 +674,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                   patch("usb_sync.manual_home_request", return_value=0),
                   patch("usb_sync.transfer_note_name", side_effect=lambda *_: actions.append("metadata")),
                   patch("pala_google.home_dashboard_payload",
-                        side_effect=["h2,3,0,19:30", "h2,3,0,-", "h2,3,0,-", "h2,3,1,-", "h2,3,1,-"]),
+                        side_effect=["h2,3,0,19:30", "h2,3,0,-", "h2,3,1,-", "h2,3,1,-"]),
                   patch("usb_sync.transfer_delivery_counts",
                         side_effect=lambda *_, dashboard: actions.append(("home", dashboard))),
                   patch("usb_sync.transfer_holidays", side_effect=lambda *_: actions.append("holidays")),
@@ -692,7 +692,7 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                 main()
 
         self.assertEqual(actions, ["workspace", ("home", "h2,3,0,19:30"), ("settings", True), ("home", "h2,3,0,-"), "ordinary advertisement",
-                                   ("settings", False), "clock", "metadata", ("home", "h2,3,0,-"), "recording",
+                                   ("settings", False), "clock", "recording", "metadata",
                                    ("home", "h2,3,1,-"), "workspace", "holidays",
                                    "weather lookup", "weather transfer",
                                    "ordinary advertisement while ASR is busy", ("settings", False), "clock",

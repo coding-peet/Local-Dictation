@@ -62,6 +62,37 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
                 usb_sync.read_delivery_journal(note, TOKEN)
             self.assertEqual(note.calls[-1][0], "CLOSE")
 
+    def test_lost_usb_row_reuses_the_cursor_and_discards_only_its_late_duplicate(self):
+        row = lambda seq: f"JOURNAL-ROW {seq} 0 42 ble delivery account_unavailable".split()
+        replies = iter([row(4), usb_sync.UsbReplyTimeout("late"), row(3), row(3), row(2), ["JOURNAL-END"]])
+        cursors = []
+
+        def exchange(_port, command, **options):
+            if command == "CLOSE":
+                return ["OK"]
+            cursors.append(command)
+            while True:
+                result = next(replies)
+                if isinstance(result, Exception):
+                    raise result
+                accept = options.get("accept_reply")
+                if not accept or accept(result):
+                    return result
+
+        with patch.object(usb_sync, "_paired_session"), patch.object(usb_sync, "_exchange", side_effect=exchange):
+            rows = usb_sync.read_delivery_journal(usb_sync.BufferedSerial(None), TOKEN)
+        self.assertEqual([item["sequence"] for item in rows], [4, 3, 2])
+        self.assertEqual(cursors, ["JOURNAL 0", "JOURNAL 4", "JOURNAL 4", "JOURNAL 3", "JOURNAL 2"])
+
+    def test_journal_retries_are_bounded_and_do_not_repeat_ble_commands(self):
+        for link, count in ((usb_sync.BufferedSerial(None), 3), (object(), 1)):
+            with self.subTest(count=count), patch.object(usb_sync, "_paired_session"), \
+                    patch.object(usb_sync, "_expect_ok"), \
+                    patch.object(usb_sync, "_exchange", side_effect=usb_sync.UsbReplyTimeout("lost")) as exchange:
+                with self.assertRaises(usb_sync.UsbReplyTimeout):
+                    usb_sync.read_delivery_journal(link, TOKEN)
+                self.assertEqual(exchange.call_count, count)
+
     def test_one_read_is_bounded_even_if_a_peer_keeps_returning_rows(self):
         note = JournalNote(f"JOURNAL-ROW {seq} 0 42 wifi delivery retry" for seq in range(100, 0, -1))
         self.assertEqual(len(usb_sync.read_delivery_journal(note, TOKEN)), 32)
@@ -69,7 +100,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
 
     def test_defer_allows_fixed_reasons_only_and_handles_older_note(self):
         link = SimpleNamespace(recorder_owner=True)
-        unsupported = usb_sync.UsbSyncError("Pala reported COMMAND.",
+        unsupported = usb_sync.UsbSyncError("Kubo Note reported COMMAND.",
                                              diagnostic=usb_sync.UsbFailure("firmware", FirmwareCode="COMMAND"))
         with patch.object(usb_sync, "_expect_ok", side_effect=[None, unsupported]) as send:
             usb_sync._report_deferred(link, 42, "private service reply")

@@ -1,4 +1,4 @@
-"""Discover and mutually authenticate a paired Pala before transporting encrypted frames."""
+"""Discover and mutually authenticate a paired Kubo Note before transporting encrypted frames."""
 import asyncio
 import hashlib
 import hmac
@@ -59,7 +59,7 @@ def require_note_gatt(client):
 class BleFrames:
     def __init__(self, key, *, host):
         if len(key) != KEY_BYTES:
-            raise ValueError("Invalid Pala BLE session key.")
+            raise ValueError("Invalid Kubo Note BLE session key.")
         self.cipher = AESGCM(key)
         self.send_direction = int(not host)
         self.read_direction = int(host)
@@ -72,14 +72,14 @@ class BleFrames:
 
     def seal(self, plaintext):
         if not 0 < len(plaintext) <= MAX_PACKET - TAG_BYTES:
-            raise ValueError("Pala BLE command exceeds the frame limit.")
+            raise ValueError("Kubo Note BLE command exceeds the frame limit.")
         packet = self.cipher.encrypt(self.nonce(self.send_direction, self.sent), plaintext, None)
         self.sent += 1
         return packet
 
     def open(self, packet, *, max_packet=MAX_PACKET):
         if not TAG_BYTES < len(packet) <= max_packet:
-            raise ValueError("Invalid Pala BLE frame length.")
+            raise ValueError("Invalid Kubo Note BLE frame length.")
         plaintext = self.cipher.decrypt(self.nonce(self.read_direction, self.received), packet, None)
         self.received += 1
         return plaintext
@@ -106,12 +106,12 @@ class BleLink:
 
     async def initialize(self, token):
         if self.handshake_started:
-            raise OSError("The Pala BLE connection has already attempted authentication.")
+            raise OSError("The Kubo Note BLE connection has already attempted authentication.")
         self.handshake_started = True
         try:
             capability = bytes(await self.client.read_gatt_char(CAPABILITY, use_cached=False))
             if len(capability) != 1 + NONCE_BYTES or capability[:1] != PALA_VERSION:
-                raise ValueError("Pala does not support the required BLE authentication protocol.")
+                raise ValueError("Kubo Note does not support the required BLE authentication protocol.")
             bridge_nonce = secrets.token_bytes(NONCE_BYTES)
             keys = HKDF(algorithm=hashes.SHA256(), length=2 * KEY_BYTES,
                         salt=capability[1:] + bridge_nonce, info=KEY_INFO).derive(token.encode("ascii"))
@@ -122,7 +122,7 @@ class BleLink:
             proof = await self._request(BRIDGE_HELLO + bridge_nonce + bridge_proof)
             expected = PALA_VERSION + hmac.digest(auth_key, b"pala" + transcript, "sha256")
             if len(proof) != len(expected) or not hmac.compare_digest(proof, expected):
-                raise ValueError("Pala BLE authentication failed.")
+                raise ValueError("Kubo Note BLE authentication failed.")
             self.frames = BleFrames(session_key, host=True)
         except (Exception, asyncio.CancelledError):
             self.failed = True
@@ -168,19 +168,19 @@ class BleLink:
             await self._write_packet(self.frames.seal(request))
             await self.ready.wait()
             if len(self.audio_packet) != expected_size:
-                raise ValueError("Incomplete Pala BLE audio block.")
+                raise ValueError("Incomplete Kubo Note BLE audio block.")
             reply = self.frames.open(bytes(self.audio_packet), max_packet=expected_size)
             if int.from_bytes(reply[:AUDIO_OFFSET_BYTES], "big") != offset:
-                raise ValueError("The Pala BLE audio block has the wrong offset.")
+                raise ValueError("The Kubo Note BLE audio block has the wrong offset.")
             return reply[AUDIO_OFFSET_BYTES:]
         finally:
             self.audio_packet = None
 
     def _require_active(self):
         if self.failed:
-            raise OSError("The Pala BLE session has ended.")
+            raise OSError("The Kubo Note BLE session has ended.")
         if self.frames is None:
-            raise OSError("Pala BLE authentication is incomplete.")
+            raise OSError("Kubo Note BLE authentication is incomplete.")
 
     def _wait(self, operation):
         request = asyncio.run_coroutine_threadsafe(operation, self.loop)
@@ -190,7 +190,7 @@ class BleLink:
             self.failed = True
             if isinstance(error, FutureTimeout):
                 request.cancel()
-            raise OSError("The Pala BLE exchange was interrupted.") from error
+            raise OSError("The Kubo Note BLE exchange was interrupted.") from error
 
     def write(self, data):
         self._require_active()
@@ -200,7 +200,7 @@ class BleLink:
     def read_audio_block(self, offset, length):
         self._require_active()
         if not 0 <= offset <= 0xffffffff or not 0 < length <= self.audio_block_limit:
-            raise ValueError("Invalid Pala BLE audio block request.")
+            raise ValueError("Invalid Kubo Note BLE audio block request.")
         return self._wait(self._read_audio_block(offset, length))
 
     def read_until(self, terminator, limit):
@@ -353,6 +353,6 @@ def start_bluetooth_watcher(tokens, stop, drain, on_error, **settings):
             if not stop.is_set():
                 on_error(error)
 
-    thread = threading.Thread(target=run, name="Pala Bluetooth sync", daemon=True)
+    thread = threading.Thread(target=run, name="Kubo Note Bluetooth sync", daemon=True)
     thread.start()
     return thread

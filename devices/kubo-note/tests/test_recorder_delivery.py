@@ -67,7 +67,7 @@ class RecorderDeliveryTest(unittest.TestCase):
     def test_older_recorder_firmware_keeps_legacy_audio_without_a_terminal_receipt(self):
         link = SimpleNamespace(recorder_owner=True)
         wav = sample_wav()
-        unsupported = usb_sync.UsbSyncError("Pala reported PART.",
+        unsupported = usb_sync.UsbSyncError("Kubo Note reported PART.",
                                             diagnostic=usb_sync.UsbFailure("firmware", FirmwareCode="PART"))
         with patch("usb_sync._exchange", return_value=["NOTE", "42", str(len(wav))]), \
                 patch("usb_sync._download_audio", return_value=wav), \
@@ -471,6 +471,60 @@ class RecorderWorkerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(card.delivered, [42, 43])
         self.assertEqual(recognized, [42, 43])
         self.assertEqual(writes, [42, 43])
+
+    async def test_ble_three_transcripts_survive_revoked_grant_then_deliver_once(self):
+        from pala_google import DestinationUnavailable
+        from test_bluetooth_sync import GattPeer, BleLink
+
+        card = RecorderNote(None, modern=True)
+        card.queue = [42, 43, 44]
+        recognized, attempts, writes = [], [], []
+        authorized = False
+
+        def recognize(audio):
+            note = int.from_bytes(audio[-2:], "little")
+            recognized.append(note)
+            return {"text": f"Test recording {note}"}
+
+        @contextmanager
+        def adapter(state, config, device, note, captured, text, *, plan=None):
+            attempts.append(note)
+            self.assertEqual(text, f"Test recording {note}")
+            if not authorized:
+                raise DestinationUnavailable("Rejected grant", reason_code="account_unavailable")
+
+            def settle(mode):
+                self.assertEqual(mode, "write")
+                writes.append(note)
+                return True
+
+            yield SimpleNamespace(plan="V2", settle=settle,
+                                  digest=plan_digest(device, note, captured, text, "account", "list", "general", plan))
+
+        def exchange(frame):
+            card.write(frame)
+            card.read_until()
+            return card.read_until()
+
+        async def sync():
+            link = BleLink(GattPeer(TOKEN, b"B" * 16, mtu=247, command=exchange), asyncio.get_running_loop())
+            await link.initialize(TOKEN)
+            await asyncio.to_thread(usb_sync.drain_bluetooth_backlog, link, TOKEN, bridge, DEVICE, threading.Event())
+
+        with tempfile.TemporaryDirectory() as tmp, patch("recorder_delivery.prepare_delivery", adapter):
+            bridge = Bridge(Path(tmp), {"processing_mode": "kubo"})
+            bridge.local_transcription_ready = lambda: True
+            bridge.transcribe_local = recognize
+            await sync()
+            self.assertEqual(card.commits, card.queue)
+            self.assertEqual(attempts, card.queue)
+            self.assertEqual((card.delivered, writes), ([], []))
+            authorized = True
+            await sync()
+            await sync()
+            self.assertEqual(recognized, [42, 43, 44])
+            self.assertEqual(card.delivered, [42, 43, 44])
+            self.assertEqual(writes, [42, 43, 44])
 
     async def test_reconnect_commits_a_then_b_over_usb_and_ble(self):
         for transport in ("USB", "BLE"):
