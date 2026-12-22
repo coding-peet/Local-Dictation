@@ -167,6 +167,41 @@ class AsyncIntakeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(note.downloads, [0, 0])
             delivery.assert_not_called()
 
+    def test_ble_recording_survives_short_usb_lock_contention(self):
+        import json
+
+        stop = threading.Event()
+        link = FakePala()
+
+        def run_ble(_tokens, _stop, drain, _error, *, pairing_lock, **_options):
+            # USB owns the shared transport lock when the paired BLE link is ready.
+            pairing_lock.acquire()
+            release = threading.Timer(0.08, pairing_lock.release)
+            release.start()
+            try:
+                drain(link, "fixture-note", TOKEN, False)
+            finally:
+                release.join()
+            self.assertFalse(pairing_lock.locked())
+
+        def drain_once(*_args):
+            stop.set()
+
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "config.json").write_text(json.dumps({"device_tokens": {"fixture-note": TOKEN}}))
+            with (patch("pair.STATE", Path(folder)),
+                  patch("bridge.managed_stop_event", return_value=stop),
+                  patch.object(Bridge, "_start_recording_worker"),
+                  patch.object(usb_sync, "drain_bluetooth_backlog", side_effect=drain_once) as drain,
+                  patch("bluetooth_sync.start_bluetooth_watcher", side_effect=run_ble),
+                  patch.object(usb_sync, "watch_paired"),
+                  patch.object(sys, "platform", "win32"),
+                  patch.object(sys, "argv", ["usb_sync.py", "--watch", "--managed"]),
+                  patch.dict("os.environ", PALA_NOTE_SETTINGS_OWNER="")):
+                usb_sync.main()
+            drain.assert_called_once()
+            self.assertIs(drain.call_args.args[0], link)
+
     def test_managed_usb_watcher_accepts_recording_while_recognizer_is_busy(self):
         from contextlib import nullcontext
         from unittest.mock import Mock

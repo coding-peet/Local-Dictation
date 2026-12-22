@@ -405,6 +405,56 @@ class UsbSyncTests(unittest.TestCase):
         usb_sync.watch_paired(lambda: [paired], {"abc": TOKEN}, lambda: True, check, stop, self.fail)
         self.assertEqual(synced, [("COM24", TOKEN, cycle) for cycle in range(3)])
 
+    def test_failed_usb_handshake_yields_until_next_poll_without_blocking_other_work(self):
+        ports = [SimpleNamespace(vid=0x303A, pid=0x1001, serial_number=key, device=key) for key in ("abc", "def")]
+
+        class Stop:
+            cycle = 0
+
+            def is_set(self):
+                return self.cycle == 2
+
+            def wait(self, _seconds):
+                self.cycle += 1
+
+        for phase in ("home", "prepare"):
+            with self.subTest(phase=phase):
+                stop = Stop()
+                seen, errors = [], []
+
+                def visit(task, port):
+                    seen.append((stop.cycle, port, task))
+                    if stop.cycle == 0 and port == "abc" and task == phase:
+                        raise usb_sync.UsbReplyTimeout("no reply", diagnostic=usb_sync.UsbFailure(
+                            "timeout", Command="HELLO"))
+                    return task == "home"
+
+                usb_sync.watch_paired(lambda: ports, {"abc": TOKEN, "def": TOKEN}, lambda: True,
+                                      lambda p, t: visit("drain", p), stop, errors.append,
+                                      flush=lambda: visit("flush", ""),
+                                      prepare_attachment=lambda p, t: visit("prepare", p),
+                                      refresh_attachment=lambda p, t: visit("home", p))
+                self.assertEqual(len(errors), 1)
+                self.assertEqual([task for i, p, task in seen if i == 0 and p == "abc"],
+                                 ["home"] if phase == "home" else ["home", "prepare"])
+                self.assertIn((0, "def", "drain"), seen)
+                self.assertIn((0, "", "flush"), seen)
+                self.assertEqual([task for i, p, task in seen if i == 1 and p == "abc"],
+                                 ["home", "prepare", "drain"])
+
+    def test_local_home_error_does_not_prevent_usb_recordings(self):
+        port = SimpleNamespace(vid=0x303A, pid=0x1001, serial_number="abc", device="COM24")
+        stop, errors, received = threading.Event(), [], []
+
+        def unavailable(*_args):
+            raise OSError("local source unavailable")
+
+        usb_sync.watch_paired(lambda: [port], {"abc": TOKEN}, lambda: True,
+                              lambda p, t: received.append(p), stop, errors.append, flush=stop.set,
+                              refresh_attachment=unavailable)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(received, ["COM24"])
+
     def test_watcher_retries_transient_handshake_failures_without_replugging(self):
         paired = SimpleNamespace(vid=0x303A, pid=0x1001, serial_number="ABC", device="COM24")
         attempts = []
@@ -535,6 +585,29 @@ class UsbSyncTests(unittest.TestCase):
         self.assertEqual(port.read_until(b"\n", 16), b"first\n")
         self.assertEqual(port.read_until(b"\n", 16), b"second\n")
         self.assertEqual(link.read_sizes, [13])
+
+    def test_usb_control_drain_delimiters_do_not_replay_a_transfer(self):
+        class DrainedNote(FakePala):
+            def reply(self, text):
+                pending = self.outbox.read()
+                self.outbox = io.BytesIO(pending + b"\n" + PREFIX + text.encode() + b"\n\n")
+
+            @property
+            def in_waiting(self):
+                return min(64, len(self.outbox.getbuffer()) - self.outbox.tell())
+
+            def read(self, size):
+                return self.outbox.read(size)
+
+        note = DrainedNote()
+        text = "Local transcript " * 24
+        result = sync_one(usb_sync.BufferedSerial(note), [TOKEN], lambda audio: {"text": text.strip()}, note=42)
+        self.assertEqual(result.note, 42)
+        self.assertEqual(note.text.decode(), text.strip())
+        commands = [name for name, _ in note.calls]
+        for verb in ("HELLO", "AUTH", "COMMIT", "CLOSE"):
+            self.assertEqual(commands.count(verb), 1)
+        self.assertGreater(commands.count("PUT"), 1)
 
     def test_local_transcript_returns_to_the_requested_note(self):
         device = FakePala()

@@ -8,6 +8,7 @@ import struct
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import asynccontextmanager
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -104,6 +105,24 @@ class BleLink:
         self.handshake_started = False
         self.failed = False
 
+    @classmethod
+    @asynccontextmanager
+    async def connect(cls, client_type, device, **options):
+        loop = asyncio.get_running_loop()
+
+        # Keep each callback bound to its own session, even after a reconnect.
+        def disconnected(_client):
+            loop.call_soon_threadsafe(link._on_disconnect)
+
+        client = client_type(device, disconnected_callback=disconnected, **options)
+        link = cls(client, loop)
+        async with client:
+            yield link
+
+    def _on_disconnect(self):
+        self.failed = True
+        self.ready.set()
+
     async def initialize(self, token):
         if self.handshake_started:
             raise OSError("The Kubo Note BLE connection has already attempted authentication.")
@@ -142,16 +161,18 @@ class BleLink:
         fragment_size = min(243, max(19, self.client.mtu_size - 4))
         return min(self.audio_block_limit, MAX_AUDIO_NOTIFICATIONS * fragment_size - AUDIO_OFFSET_BYTES - TAG_BYTES)
 
-    async def _write_packet(self, packet):
+    async def _send_and_wait(self, packet):
+        self.ready.clear()
         framed = len(packet).to_bytes(2, "big") + packet
         chunk_size = min(MAX_PACKET, max(20, self.client.mtu_size - 3))
         for offset in range(0, len(framed), chunk_size):
+            self._require_connected()
             await self.client.write_gatt_char(REQUEST, framed[offset:offset + chunk_size], response=True)
+        await self.ready.wait()
+        self._require_connected()
 
     async def _request(self, packet):
-        self.ready.clear()
-        await self._write_packet(packet)
-        await self.ready.wait()
+        await self._send_and_wait(packet)
         return await self.client.read_gatt_char(RESPONSE, use_cached=False)
 
     async def _exchange(self, data):
@@ -162,11 +183,9 @@ class BleLink:
         expected_size = AUDIO_OFFSET_BYTES + length + TAG_BYTES
         self.audio_packet = bytearray()
         self.audio_packet_size = expected_size
-        self.ready.clear()
         try:
             request = struct.pack("!BIH", AUDIO_REQUEST, offset, length)
-            await self._write_packet(self.frames.seal(request))
-            await self.ready.wait()
+            await self._send_and_wait(self.frames.seal(request))
             if len(self.audio_packet) != expected_size:
                 raise ValueError("Incomplete Kubo Note BLE audio block.")
             reply = self.frames.open(bytes(self.audio_packet), max_packet=expected_size)
@@ -176,9 +195,12 @@ class BleLink:
         finally:
             self.audio_packet = None
 
-    def _require_active(self):
+    def _require_connected(self):
         if self.failed:
             raise OSError("The Kubo Note BLE session has ended.")
+
+    def _require_active(self):
+        self._require_connected()
         if self.frames is None:
             raise OSError("Kubo Note BLE authentication is incomplete.")
 
@@ -225,9 +247,8 @@ async def _enroll_bluetooth(device, job, client_type, broker, enroll, transfer_l
         if not job.pending():
             return
         loop = asyncio.get_running_loop()
-        async with client_type(device, timeout=6) as client:
-            link = BleLink(client, loop)
-            await asyncio.wait_for(client.start_notify(SIGNAL, link._on_ready), 6)
+        async with BleLink.connect(client_type, device, timeout=6) as link:
+            await asyncio.wait_for(link.client.start_notify(SIGNAL, link._on_ready), 6)
 
             def exchange(data):
                 packet = encode_request(data)
@@ -268,8 +289,10 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
     if not callable(tokens) and not available()[0] and pairing is None:
         return
     loop = asyncio.get_running_loop()
-    scan_error = None
-    while not stop.is_set():
+
+    async def scan():
+        # A scanner may still dispatch an advertisement after it stops. Never let
+        # that callback select the peer or transport mode for a later scan.
         found = loop.create_future()
 
         def discover(device, data):
@@ -305,12 +328,30 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
 
         try:
             async with BleakScanner(detection_callback=discover):
-                scan_error = None
                 while not stop.is_set() and not found.done():
                     await asyncio.wait((found,), timeout=1)
-                if stop.is_set():
-                    return
-                device, device_id, token, job, settings_window, delivery_only = found.result()
+                if not stop.is_set():
+                    return found.result()
+        except (Exception, asyncio.CancelledError):
+            # A scanner shutdown failure must not strand the pairing request
+            # claimed by discover() until its 90-second deadline.
+            if found.done() and not found.cancelled():
+                _, _, _, job, _, _ = found.result()
+                if job is not None:
+                    from note_web import SettingsMessage
+                    job.finish(SettingsMessage.ErrBluetoothEnrollmentFailed)
+            raise
+        finally:
+            found.cancel()
+
+    scan_error = None
+    while not stop.is_set():
+        try:
+            match = await scan()
+            if match is None:
+                return
+            device, device_id, token, job, settings_window, delivery_only = match
+            scan_error = None
         except Exception as error:
             if scan_error is not type(error):
                 on_error(error)
@@ -328,10 +369,9 @@ async def watch_bluetooth(tokens, stop, drain, on_error, *, enrollments=None, pa
             # A single WinRT GATT operation can wait seven seconds on an unreachable peer.
             connect_timeout = SETTINGS_GATT_TIMEOUT if settings_window else 6
             handshake_timeout = SETTINGS_HANDSHAKE_TIMEOUT if settings_window else 6
-            async with BleakClient(device, timeout=connect_timeout, services=[SERVICE],
-                                   winrt={"use_cached_services": False}) as client:
-                require_note_gatt(client)
-                link = BleLink(client, loop)
+            async with BleLink.connect(BleakClient, device, timeout=connect_timeout, services=[SERVICE],
+                                       winrt={"use_cached_services": False}) as link:
+                require_note_gatt(link.client)
                 await asyncio.wait_for(link.initialize(token), timeout=handshake_timeout)
                 if delivery_only:
                     await asyncio.to_thread(drain, link, device_id, token, False, delivery_only=True)

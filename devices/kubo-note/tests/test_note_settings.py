@@ -490,6 +490,31 @@ class NoteSettingsTests(unittest.TestCase):
         self.assertEqual(requests, [{"op": "get"}, {"op": "get"}])
         self.assertTrue(second.done.is_set())
 
+    def test_disconnected_settings_window_leaves_next_request_for_reconnect(self):
+        stop, disconnected = threading.Event(), threading.Event()
+        transport = SettingsTransport(lambda: None, None, threading.Lock(), stop, True)
+        first = BluetoothRequest({"op": "get"})
+        second = BluetoothRequest({"op": "get"})
+        transport.bluetooth.put_nowait(first)
+        calls = []
+
+        def exchange(_body):
+            calls.append("old")
+            if len(calls) == 1:
+                disconnected.set()
+                transport.bluetooth.put_nowait(second)
+            else:
+                stop.set()
+            return {"ok": True}
+
+        transport.serve_bluetooth("note1", exchange, keep_open=True, disconnected=disconnected.is_set)
+        self.assertTrue(first.done.is_set())
+        self.assertFalse(second.done.is_set())
+        self.assertTrue(transport.wants_bluetooth("note1"))
+        transport.serve_bluetooth("note1", lambda _: calls.append("new") or {"ok": True})
+        self.assertTrue(second.done.is_set())
+        self.assertEqual(calls, ["old", "new"])
+
     def test_pair_status_preserves_independent_legacy_credentials_and_cert_chunks(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
@@ -646,8 +671,17 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
         forecast = {"days": []}
 
         def start_bluetooth(_tokens, _stop, drain, _error, **_options):
+            link.failed = False
             drain(link, "fixture-note", TOKEN, False, delivery_only=True)
             drain(link, "fixture-note", TOKEN, True)
+            # If GATT closes while waiting for the next settings request,
+            # do not start a slow Home lookup on the dead connection.
+            with patch("note_transport.SettingsTransport.serve_bluetooth",
+                       side_effect=lambda *a, **kw: setattr(link, "failed", True)):
+                before = list(actions)
+                drain(link, "fixture-note", TOKEN, True)
+                self.assertEqual(actions, before)
+            link.failed = False
             actions.append("ordinary advertisement")
             drain(link, "fixture-note", TOKEN, False)
             actions.append("ordinary advertisement while ASR is busy")
@@ -669,7 +703,8 @@ class ManagedWatcherSettingsTests(unittest.TestCase):
                   patch("bridge.local_dictation_settings", return_value={}),
                   patch("note_web.serve_settings"),
                   patch("note_transport.SettingsTransport.serve_bluetooth",
-                        side_effect=lambda _device, _exchange, *, keep_open, archive_session: actions.append(("settings", keep_open))),
+                        side_effect=lambda _device, _exchange, *, keep_open, archive_session, disconnected=None:
+                            actions.append(("settings", keep_open))),
                   patch("usb_sync.transfer_paired_clock", side_effect=lambda *_: actions.append("clock")),
                   patch("usb_sync.manual_home_request", return_value=0),
                   patch("usb_sync.transfer_note_name", side_effect=lambda *_: actions.append("metadata")),

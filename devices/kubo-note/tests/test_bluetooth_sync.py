@@ -163,6 +163,7 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
                     def __init__(self, device, **options):
                         super().__init__(BluetoothSyncTests.token, BluetoothSyncTests.challenge)
                         self.device = device
+                        self.disconnect = options.pop("disconnected_callback")
                         self.options = options
 
                     async def __aenter__(self):
@@ -199,6 +200,129 @@ class BluetoothSyncTests(unittest.IsolatedAsyncioTestCase):
                     ("fixture", self.token, settings_window,
                      accepted.service_data.get(SERVICE, b"") == b"D" + enrolled_tag),
                 ])
+
+    async def test_scanner_shutdown_error_releases_claimed_pairing_for_retry(self):
+        from note_settings import PairingBroker
+        from note_web import SettingsMessage
+
+        pairing = PairingBroker(None, True, lambda: "Test Bridge")
+        request = {"op": "pair.start", "transport": "ble"}
+        ticket = pairing.route(request)["ticket"]
+        errors = []
+
+        class Scanner:
+            def __init__(self, *, detection_callback):
+                self.detect = detection_callback
+
+            async def __aenter__(self):
+                self.detect("fixture", SimpleNamespace(service_data={SERVICE: b"P123456"}))
+
+            async def __aexit__(self, *_exception):
+                raise OSError("scanner shutdown failed")
+
+        stop = SimpleNamespace(is_set=lambda: bool(errors), wait=lambda _: False)
+        with patch.dict(sys.modules, bleak=SimpleNamespace(BleakScanner=Scanner, BleakClient=self.fail)):
+            await watch_bluetooth({}, stop, self.fail, errors.append, pairing=pairing)
+        self.assertEqual(len(errors), 1)
+        result = pairing.route({"op": "pair.status", "ticket": ticket})
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["error"], SettingsMessage.ErrBluetoothEnrollmentFailed)
+        self.assertEqual(pairing.route(request)["state"], "pending")
+
+    async def test_old_scan_cannot_replace_the_next_recording_advertisement_with_delivery(self):
+        tag = identity(self.token)
+        scans = []
+        sessions = []
+
+        class Scanner:
+            def __init__(self, *, detection_callback):
+                scans.append(detection_callback)
+
+            async def __aenter__(self):
+                if len(scans) == 2:
+                    scans[0]("stale", SimpleNamespace(service_data={SERVICE: b"D" + tag}))
+                scans[-1]("live", SimpleNamespace(service_data={SERVICE: tag}))
+
+            async def __aexit__(self, *_exception):
+                pass
+
+        class Client(GattPeer):
+            def __init__(self, device, **options):
+                super().__init__(BluetoothSyncTests.token, BluetoothSyncTests.challenge)
+                self.device = device
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exception):
+                pass
+
+        def drain(link, *_args, delivery_only=False):
+            sessions.append((link.client.device, delivery_only))
+
+        stop = SimpleNamespace(is_set=lambda: len(sessions) >= 2)
+        with patch.dict(sys.modules, bleak=SimpleNamespace(BleakScanner=Scanner, BleakClient=Client)):
+            watcher = watch_bluetooth({"fixture": self.token}, stop, drain, self.fail)
+            await asyncio.wait_for(watcher, timeout=2)
+        self.assertEqual(sessions, [("live", False), ("live", False)])
+
+    async def test_disconnect_wakes_pending_read_and_late_disconnect_does_not_end_new_session(self):
+        tag = identity(self.token)
+        for interrupted in ("handshake", "command", "audio"):
+            with self.subTest(interrupted=interrupted):
+                connections = []
+                errors = []
+                replies = []
+
+                class Scanner:
+                    def __init__(self, *, detection_callback):
+                        self.detect = detection_callback
+
+                    async def __aenter__(self):
+                        self.detect("fixture", SimpleNamespace(service_data={SERVICE: tag}))
+
+                    async def __aexit__(self, *_exception):
+                        pass
+
+                class Client(GattPeer):
+                    def __init__(self, device, **options):
+                        super().__init__(BluetoothSyncTests.token, BluetoothSyncTests.challenge)
+                        self.disconnect = options.get("disconnected_callback", lambda _: None)
+                        if not connections:
+                            if interrupted == "handshake":
+                                self.proof = self.drop
+                            else:
+                                self.command = self.drop
+                        connections.append(self)
+
+                    def drop(self, *_args):
+                        if interrupted == "audio":
+                            self.notify(None, b"\x02partial")
+                        asyncio.get_running_loop().call_soon(self.disconnect, self)
+
+                    async def __aenter__(self):
+                        return self
+
+                    async def __aexit__(self, *_exception):
+                        pass
+
+                def drain(link, *_args):
+                    if len(connections) == 1 and interrupted == "audio":
+                        link.read_audio_block(0, 100)
+                    else:
+                        if len(connections) > 1:
+                            connections[0].disconnect(connections[0])
+                        link.write(b"KUBO_USB_V1 HELLO\n")
+                        replies.append(link.read_until(b"OK\n", 128))
+
+                stop = SimpleNamespace(is_set=lambda: bool(replies) or len(errors) > 1, wait=lambda _: False)
+                with patch.dict(sys.modules, bleak=SimpleNamespace(BleakScanner=Scanner, BleakClient=Client)):
+                    watcher = watch_bluetooth({"fixture": self.token}, stop, drain, errors.append)
+                    await asyncio.wait_for(watcher, timeout=2)
+                self.assertEqual(len(errors), 1)
+                self.assertIsInstance(errors[0], OSError)
+                self.assertEqual(replies, [b"\nKUBO_USB_V1 OK\n"])
+                self.assertEqual(len(connections), 2)
 
     async def test_incomplete_gatt_reports_expected_endpoints_without_handshake(self):
         from bluetooth_sync import MissingNoteGatt, require_note_gatt

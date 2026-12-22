@@ -520,6 +520,8 @@ def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
     # The first HELLO can wake a recorder without returning a challenge.
     # A reset can also clear a verified challenge before AUTH arrives.
     # Reopen the handshake with a fresh nonce on this same USB connection.
+    # Retry only the handshake. Replaying the caller's first command here
+    # could duplicate a write whose acknowledgement was lost.
     remaining_retries = {"HELLO", "AUTH"}
     hello_timeout = USB_SETTINGS_FIRST_HELLO_SECONDS
     while True:
@@ -528,7 +530,7 @@ def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
                                  ack_timeout=USB_SETTINGS_ACK_SECONDS)
         except UsbSyncError as error:
             failure = _failure(error)
-            stale_challenge = (manual_refresh and failure.Command == "AUTH" and
+            stale_challenge = ((manual_refresh or port.watched) and failure.Command == "AUTH" and
                                failure.FirmwareCode == "AUTH")
             if failure.Command not in remaining_retries or not (isinstance(error, UsbReplyTimeout) or stale_challenge):
                 raise
@@ -1226,6 +1228,12 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
                 except (UsbSyncError, OSError, ValueError, sqlite3.OperationalError) as error:
                     if not stop.is_set():
                         on_error(error)
+                    # HELLO/AUTH already spent the wake retry on this handle.
+                    # Yield the shared link until the next poll of this Note.
+                    if _failure(error).Command in ("HELLO", "AUTH"):
+                        continue
+            if stop.is_set():
+                break
             if prepare_attachment is not None and preparations.get(key, 0) < ATTACHMENT_ATTEMPTS:
                 try:
                     prepare_attachment(key[0], token)
@@ -1233,6 +1241,8 @@ def watch_paired(list_ports, tokens, is_ready, sync_attachment, stop, on_error, 
                     preparations[key] = preparations.get(key, 0) + 1
                     if not stop.is_set():
                         on_error(error)
+                    if _failure(error).Command in ("HELLO", "AUTH"):
+                        continue
                 else:
                     preparations[key] = ATTACHMENT_ATTEMPTS
             if stop.is_set():
@@ -1946,8 +1956,16 @@ def main():
                         bluetooth_error(error)
                         return None
 
-                if transfer_lock.acquire(blocking=False):
+                # A short USB probe may still own the lock when GATT is ready.
+                # Allow the same one-second handoff as pairing, well inside
+                # the recorder's idle timeout. Never run two transfers at once.
+                def disconnected():
+                    return getattr(link, "failed", False)
+
+                if transfer_lock.acquire(timeout=1):
                     try:
+                        if stop.is_set() or disconnected():
+                            return
                         if delivery_only:
                             refresh_workspace(link, token, bluetooth_activity)
                             with bluetooth_activity.step("settings"):
@@ -1956,8 +1974,9 @@ def main():
                         if web_owner:
                             archive_served = transport.serve_bluetooth(
                                 device, lambda request: paired_config(link, token, request), keep_open=settings_window,
-                                archive_session=lambda: paired_archive_session(link, token))
-                            if settings_window and archive_served:
+                                archive_session=lambda: paired_archive_session(link, token),
+                                disconnected=disconnected)
+                            if stop.is_set() or disconnected() or (settings_window and archive_served):
                                 return
                         if settings_window:
                             # Serve the local menu before any potentially slow Home data source.

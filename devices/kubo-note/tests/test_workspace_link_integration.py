@@ -91,6 +91,22 @@ class InterruptedSerialPeer(SerialPeer):
 
 
 class WorkspaceLinkTests(unittest.TestCase):
+    def test_watched_usb_recovers_an_expired_challenge_before_clock_only_once(self):
+        for failures in (1, 2):
+            with self.subTest(failures=failures):
+                note = RestartedHandshakePeer(["expired"] * failures)
+                link = BufferedSerial(note)
+                link.watched = True
+                if failures == 1:
+                    # The legacy fixture declines CLOCK. It must still be sent once.
+                    self.assertFalse(usb_sync.transfer_paired_clock(link, (TOKEN,)))
+                else:
+                    with self.assertRaisesRegex(usb_sync.UsbSyncError, "reported AUTH"):
+                        usb_sync.transfer_paired_clock(link, (TOKEN,))
+                commands = [verb for verb, _ in note.calls]
+                self.assertEqual(commands, ["HELLO", "AUTH"] * 2 + (["CLOCK", "CLOSE"] if failures == 1 else []))
+                self.assertEqual(len({args[0] for verb, args in note.calls if verb == "HELLO"}), 2)
+
     def test_usb_manual_refresh_renegotiates_once_after_a_lost_or_expired_auth(self):
         for fault in ("expired", "lost-ack"):
             with self.subTest(fault=fault):

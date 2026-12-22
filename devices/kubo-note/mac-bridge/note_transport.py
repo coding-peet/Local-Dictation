@@ -159,19 +159,28 @@ class SettingsTransport:
             body = self.bluetooth.queue[0].body
             return body["op"] == "get" or body.get("_target", self.device) == device.casefold()
 
-    def serve_bluetooth(self, device, exchange, *, keep_open=False, archive_session=None):
+    def serve_bluetooth(self, device, exchange, *, keep_open=False, archive_session=None,
+                        disconnected=lambda: False):
         deadline = time.monotonic() + .2
         archive_exchange = None
         archive_served = False
         with contextlib.ExitStack() as active:
-            while not self.stop.is_set():
-                remaining = min(.5, deadline - time.monotonic())
+            while not self.stop.is_set() and not disconnected():
+                remaining = min(.2, deadline - time.monotonic())
                 if (remaining <= 0 or self.usb_settings_waiting.is_set()
                         or (not self.bluetooth.empty() and not self.wants_bluetooth(device))):
                     self.usb_settings_waiting.clear()
                     return archive_served
+                # Wait without claiming work. A lost GATT connection during
+                # this wait must leave the next request for the new session.
+                with self.bluetooth.not_empty:
+                    if not self.bluetooth.queue:
+                        self.bluetooth.not_empty.wait(remaining)
+                        continue
+                if disconnected() or self.stop.is_set():
+                    return archive_served
                 try:
-                    request = self.bluetooth.get(timeout=remaining)
+                    request = self.bluetooth.get_nowait()
                 except queue.Empty:
                     continue
                 if request.cancelled:
