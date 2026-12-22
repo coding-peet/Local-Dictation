@@ -2,7 +2,7 @@
 #include "owner_trace.h"
 #include "home_bridge_status.h"
 #include "home_almanac.h"
-#include "bridge_client.h"
+#include "bridge_http_get.h"
 #include "storage_commit.h"
 #include "settings.h"
 
@@ -147,18 +147,9 @@ bool refreshHomeNoteName() {
   if (palaNoteNameLocallyManaged()) return false;
   ProviderClient client;
   client.setHandshakeTimeout(2);
-  HTTPClient http;
-  http.setConnectTimeout(1500);
-  http.setTimeout(2000);
-  const String url = client.url("/pala/name");
-  if (url.isEmpty() || !http.begin(client, url)) return false;
-  http.addHeader("Authorization", "Bearer " + client.bridge().token);
-  const int status = http.GET();
-  const int length = http.getSize();
   String payload;
-  if (status == HTTP_CODE_OK && length > 0 && length <= 64) payload = http.getString();
-  http.end();
-  if (!payload.length() || payload.length() != static_cast<size_t>(length)) return false;
+  if (pairedBridgeGet(client, "/pala/name", {}, {HTTP_CODE_OK}, 2000, 64, payload) != HTTP_CODE_OK ||
+      !payload.length()) return false;
   JsonDocument document;
   if (deserializeJson(document, payload) || !document["name"].is<const char*>()) return false;
   const String name = document["name"].as<String>();
@@ -175,20 +166,9 @@ bool refreshHomeForecast() {
 #if PALA_BRIDGE_DISCOVERY
   ProviderClient client;
   client.setHandshakeTimeout(2);
-  HTTPClient http;
-  http.setConnectTimeout(1500);
-  http.setTimeout(5500);
-  const String url = client.url("/pala/weather");
-  if (url.isEmpty() || !http.begin(client, url)) return false;
-  http.addHeader("Authorization", "Bearer " + client.bridge().token);
-  const int status = http.GET();
-  const int length = http.getSize();
   String payload;
-  if (status == HTTP_CODE_OK && length > 0 && length <= static_cast<int>(kHomeForecastMaxBytes)) {
-    payload = http.getString();
-  }
-  http.end();
-  if (length <= 0 || payload.length() != static_cast<size_t>(length)) return false;
+  if (pairedBridgeGet(client, "/pala/weather", {}, {HTTP_CODE_OK}, 5500, kHomeForecastMaxBytes, payload) != HTTP_CODE_OK ||
+      !payload.length()) return false;
   const auto saved = storeHomeForecast(payload);
   if (saved != HomeForecastWrite::Rejected) homeBridgeStatus.verified(HomeBridgeLink::Wifi);
   return saved == HomeForecastWrite::Updated;

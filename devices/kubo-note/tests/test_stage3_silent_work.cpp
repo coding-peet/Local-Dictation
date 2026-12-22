@@ -1,6 +1,7 @@
 #define RTC_DATA_ATTR
 #define PALA_STAGE3 1
 #define PALA_BRIDGE_DISCOVERY 1
+#define PALA_WORKSPACE_CALENDAR 1
 #define NOTES_DIR "/notes"
 
 #include "archive_month_job.h"
@@ -70,7 +71,15 @@ void delay(uint32_t ms) { homeNow += ms; }
 uint32_t wifiFollowupBudget(uint32_t requested) {
   return std::min(requested, homeNow < homeDeadline ? homeDeadline - homeNow : 0);
 }
-bool recordingRequestedDuringSync() { return false; }
+bool recPending = false;
+bool recordingRequestedDuringSync() { return recPending; }
+bool workspaceCalendarFresh() { return true; }
+bool manualWorkspaceRefreshFailed() { return false; }
+void requestManualWorkspaceRefresh() {}
+void requestWorkspaceCalendarRefresh() {}
+namespace delivery_journal {
+bool needsAccount(int) { return false; }
+}
 struct ProviderClient {
   struct Peer { String host = "home.local", token = "test"; uint16_t port = 8443; } peer;
   String response, request;
@@ -168,7 +177,26 @@ bool manualHomeFeedbackNeedsRedraw();
 
 namespace manual_poll {
 struct RecordingWindow {};
-enum class BacklogLink { Deferred, Usb };
+enum class BacklogLink { Deferred, Usb, Bluetooth, Wifi };
+void showManualProbe(BacklogLink) {}
+bool usbSyncChallengePending() { return false; }
+constexpr uint32_t BACKGROUND_IDLE_MS = 5000;
+bool backlogRequested = false, backlogSyncActive = false;
+uint32_t nextHomeWeatherCheckAt = 0;
+int64_t retryHomeWeatherAfter = 0;
+struct { bool pressLatched = false; } upperButton, lowerButton;
+bool bothButtonsUp() { return true; }
+String localDayKey() { return "2026-12-22"; }
+bool homeForecastNeedsRefresh(const String&, int64_t) { return true; }
+bool homeHolidaysNeedRefresh(int) { return true; }
+bool homeNoteNameNeedsRefresh() { return true; }
+bool homeDeliveryNeedsRefresh(uint32_t) { return true; }
+bool homeDeliveryNeedsFollowup(uint32_t) { return false; }
+void homeDeliveryRefreshAttempted(uint32_t) {}
+bool workspaceCalendarRefreshPending() { return true; }
+bool recordingSyncAllowed() { return true; }
+bool queuedAudio = false;
+bool hasQueuedAudio() { return queuedAudio; }
 struct { BacklogLink link = BacklogLink::Deferred; bool manualConnecting = false; int total = 0; } backlogScreen;
 bool slept = false;
 void retainSyncQueueRecovery() {}
@@ -176,6 +204,22 @@ void enterUltraSleep() { slept = true; }
 enum class WifiBacklog { Unavailable, Ready };
 bool usbDataConnected = false, wifiEnabled = false, bleEnabled = false, wifiReady = false;
 bool preferBle = false;
+WifiBacklog wifiPeer = WifiBacklog::Ready;
+enum class WorkspaceCalendarWrite { Rejected, Offline, Online };
+int workspaceQueries = 0, optionalQueries = 0, idleQueries = 0, peerQueries = 0;
+bool recDuringProbe = false;
+uint32_t workspaceDelay = 0;
+void setWifiFollowupDeadline(uint32_t start, uint32_t budget) {
+  homeDeadline = budget ? start + budget : 0;
+}
+WorkspaceCalendarWrite refreshWorkspaceCalendar() {
+  ++workspaceQueries;
+  assert(homeDeadline && wifiFollowupBudget(12001) <= 12000);
+  delay(std::min(workspaceDelay, wifiFollowupBudget(UINT32_MAX)));
+  return WorkspaceCalendarWrite::Online;
+}
+void markWorkspaceCalendarOffline() {}
+
 uint32_t lastActivityMs = 0;
 int wifiQueries = 0, bleStarts = 0;
 HomeRefreshResult wifiResult = HomeRefreshResult::Full;
@@ -189,16 +233,21 @@ bool palaPreferBluetooth() { return preferBle; }
 int notePeerCount() { return 1; }
 bool startBluetoothSync() { ++bleStarts; return true; }
 bool connectConfiguredWifi(int, int) { return wifiReady; }
-WifiBacklog pairedWifiBacklog(bool) { return WifiBacklog::Ready; }
-bool refreshHomeDelivery(bool manual, HomeRefreshResult* result = nullptr) {
-  assert(manual);
+WifiBacklog pairedWifiBacklog(bool home) {
+  assert(home);
+  ++peerQueries;
+  if (recDuringProbe) recPending = true;
+  return wifiPeer;
+}
+bool refreshHomeDelivery(bool manual = false, HomeRefreshResult* result = nullptr) {
+  if (!manual) { ++idleQueries; return false; }
   ++wifiQueries;
   if (result) *result = wifiResult;
   return false;  // Data may be freshly verified and unchanged.
 }
-void refreshHomeForecast() {}
-void refreshHomeHolidays() {}
-void refreshHomeNoteName() {}
+bool refreshHomeForecast() { ++optionalQueries; return false; }
+bool refreshHomeHolidays() { ++optionalQueries; return false; }
+bool refreshHomeNoteName() { ++optionalQueries; return false; }
 void stopWifi() {}
 void resetBridgeAddressCache() {}
 void renderReadyHome() { backlogScreen = {}; paintHomeRow(); }
@@ -219,6 +268,7 @@ void checkManualPoll() {
   lastActivityMs = homeNow;
   pollManualHomeRefresh(60000);
   assert(wifiQueries == 1 && !manualHomeRefreshRequest());
+  assert(workspaceQueries == 1 && optionalQueries == 3 && !homeDeadline);
   paintHomeRow();
   assert(painted.label == TextId::HomeRefreshed);
 
@@ -227,11 +277,44 @@ void checkManualPoll() {
   requestManualHomeRefresh();
   pollManualHomeRefresh(60000);
   assert(manualHomeRefreshRequest() && bleStarts == 1);
+  // A valid /ready followed by a failed /home must yield directly to BLE.
+  assert(workspaceQueries == 1 && optionalQueries == 3 && !homeDeadline);
   homeNow += 35001; // No peer returned an authenticated receipt.
   pollManualHomeRefresh(60000);
   assert(!manualHomeRefreshRequest());
   paintHomeRow();
   assert(painted.label == TextId::HomeRefreshError);
+
+  // REC during the readiness probe must cancel before a Home or Workspace GET.
+  recDuringProbe = true;
+  requestManualHomeRefresh();
+  assert(pollManualHomeRefresh(60000));
+  assert(manualHomeRefreshRequest() && wifiQueries == 2 && !homeRefreshTriedWifi);
+  assert(workspaceQueries == 1 && optionalQueries == 3 && !homeDeadline);
+  recPending = recDuringProbe = false;
+  wifiResult = HomeRefreshResult::Full;
+  workspaceDelay = 9000;
+  lastActivityMs = homeNow;
+  assert(!pollManualHomeRefresh(60000));
+  assert(!manualHomeRefreshRequest() && workspaceQueries == 2 && optionalQueries == 3 && !homeDeadline);
+  assert(homeNow - lastActivityMs == 8500);
+  workspaceDelay = 0;
+
+  // A Wi-Fi association by itself must not authorize idle metadata requests.
+  wifiPeer = WifiBacklog::Unavailable;
+  peerQueries = workspaceQueries = optionalQueries = 0;
+  queuedAudio = true;
+  refreshHomeMetadataWhenIdle(60000);
+  assert(!peerQueries && !idleQueries && !workspaceQueries && !optionalQueries);
+  queuedAudio = false;
+  homeNow += 15000;
+  refreshHomeMetadataWhenIdle(60000);
+  assert(peerQueries == 1 && !idleQueries && !workspaceQueries && !optionalQueries && !homeDeadline);
+  wifiPeer = WifiBacklog::Ready;
+  retryHomeWeatherAfter = 0;
+  homeNow += 15000;
+  refreshHomeMetadataWhenIdle(60000);
+  assert(peerQueries == 2 && idleQueries == 1 && workspaceQueries == 1 && optionalQueries == 3 && !homeDeadline);
 
   wifiReady = bleEnabled = false;
   requestManualHomeRefresh();

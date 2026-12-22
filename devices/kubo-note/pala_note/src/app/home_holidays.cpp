@@ -2,7 +2,7 @@
 #include "owner_trace.h"
 #include "holiday_calendar.h"
 #include "home_bridge_status.h"
-#include "bridge_client.h"
+#include "bridge_http_get.h"
 #include "settings.h"
 
 #if PALA_BRIDGE_DISCOVERY
@@ -41,20 +41,9 @@ bool refreshHomeHolidays() {
 #if PALA_BRIDGE_DISCOVERY
   ProviderClient client;
   client.setHandshakeTimeout(2);
-  HTTPClient http;
-  http.setConnectTimeout(1500);
-  http.setTimeout(2000);
-  const String url = client.url("/pala/holidays");
-  if (url.isEmpty() || !http.begin(client, url)) return false;
-  http.addHeader("Authorization", "Bearer " + client.bridge().token);
-  const int response = http.GET();
-  const int length = http.getSize();
   String payload;
-  if (response == HTTP_CODE_OK && length > 0 &&
-      length <= static_cast<int>(kHolidaySnapshotMaxBytes + 32)) payload = http.getString();
-  http.end();
-  if (length <= 0 || payload.length() != static_cast<size_t>(length)) return false;
-
+  if (pairedBridgeGet(client, "/pala/holidays", {}, {HTTP_CODE_OK}, 2000, kHolidaySnapshotMaxBytes + 32, payload) != HTTP_CODE_OK ||
+      !payload.length()) return false;
   JsonDocument document;
   if (deserializeJson(document, payload) || !document["holidays"].is<const char*>()) return false;
   bool changed = false;

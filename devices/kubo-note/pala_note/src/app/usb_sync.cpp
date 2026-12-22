@@ -14,7 +14,9 @@ namespace {
 constexpr const char* kPrefix = "KUBO_USB_V1 ";
 
 void sendSerial(const String& frame) {
-  queueUsbFrame(Serial, reinterpret_cast<const uint8_t*>(frame.c_str()), frame.length());
+  // On the ESP32-S3 even a short control reply can stay queued until
+  // the next write. Give it the same drain and empty line as a DATA block.
+  writeUsbDataFrame(Serial, reinterpret_cast<const uint8_t*>(frame.c_str()), frame.length());
 }
 
 BluetoothSyncReply sendReply = sendSerial;
@@ -22,15 +24,7 @@ BluetoothSyncReply sendReply = sendSerial;
 void reply(const String& message) {
   // A leading delimiter lets the host recover from a previously truncated frame.
   const String frame = String("\n") + kPrefix + message + "\n";
-  bool readbackFrame = message.startsWith("DATA ");
-#if PALA_STAGE2_BENCH
-  readbackFrame |= message.startsWith("BENCH TRACE1 ");
-#endif
-  if (sendReply == sendSerial && readbackFrame) {
-    writeUsbDataFrame(Serial, reinterpret_cast<const uint8_t*>(frame.c_str()), frame.length());
-  } else {
-    sendReply(frame);
-  }
+  sendReply(frame);
 }
 }
 

@@ -49,6 +49,14 @@ class RecorderFirstWiring(unittest.TestCase):
         self.assertIn("usbSyncChallengePending()", wifi_probe)
         self.assertIn("::recordingRequestedDuringSync()", wifi_probe)
 
+    def test_optional_home_requests_share_the_interruptible_wifi_reader(self):
+        # The host fixture exercises cancellation, slow reads and the shared deadline.
+        for file, path in (("home_weather.cpp", "weather"), ("home_weather.cpp", "name"),
+                           ("home_holidays.cpp", "holidays")):
+            with self.subTest(path=path):
+                source = (APP / file).read_text(encoding="utf-8")
+                self.assertIn(f'pairedBridgeGet(client, "/pala/{path}"', source)
+
     def test_usb_idle_poll_stays_armed_for_later_manual_sync(self):
         source = (APP / "usb_sync.cpp").read_text(encoding="utf-8")
         work = source.split('if (command == "WORK-NEXT"', 1)[1].split("SyncQueueEntry selected;", 1)[0]

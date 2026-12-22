@@ -53,6 +53,7 @@ extern "C" {
 #include "src/app/tasks.h"
 #include "src/app/ui.h"
 #include "src/app/usb_sync.h"
+#include "src/app/usb_data_frame.h"
 #if PALA_USB_CARD_SERVICE
 #include "src/app/usb_card_service.h"
 #include "src/app/usb_storage_boot.h"
@@ -410,7 +411,7 @@ void handleUsbSetup() {
       usbSetupLine = "";
       discardUsbLine = false;
     } else if (c != '\r' && !discardUsbLine) {
-      if (usbSetupLine.length() < 720) usbSetupLine += c;
+      if (usbSetupLine.length() < kUsbMaxLineBytes) usbSetupLine += c;
       else { usbSetupLine = ""; discardUsbLine = true; }
     }
   }
@@ -2286,7 +2287,7 @@ bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {
   // A passive check may use the remaining Home time. It never starts a
   // recording sync, resets activity or opens USB/BLE for fresh uploads.
   const auto canStart = [&] {
-    return millis() - lastActivityMs < sleep.homeMs && !::sleepInputPending();
+    return millis() - lastActivityMs < sleep.homeMs && !::sleepInputPending() && !::recordingRequestedDuringSync();
   };
   const auto before = syncQueueKindFor(note);
   const bool delivery = before == SyncQueueKind::Organization;
@@ -2296,15 +2297,19 @@ bool pollAcceptedWifiWork(const IdleSleepPolicy& sleep) {
   const bool associated = canStart() && connectConfiguredWifi(8, std::min<uint32_t>(4500, sleep.homeMs - idleAge));
   if ((!associated || notePeerCount() == 0) && canStart())
     delivery_journal::record(note, "wifi", "sync", "bridge_unavailable");
-  if (associated && canStart() && pairedWifiBacklog(false, !delivery, delivery ? note : 0, note) == WifiBacklog::Ready &&
-      canStart()) {
+  const auto readiness = associated && canStart()
+      ? pairedWifiBacklog(false, !delivery, delivery ? note : 0, note) : WifiBacklog::Unavailable;
+  if (readiness == WifiBacklog::Ready && canStart()) {
     mayFile = !delivery && !wifiBridgeTranscriptionOnly();
     palaSetBackgroundNetworkMode(true);
     processed = processPendingNotes(note, 1, true);
     palaSetBackgroundNetworkMode(false);
   }
 #if PALA_WORKSPACE_CALENDAR
-  if (workspaceCalendarRefreshPending() && canStart() && !::recordingRequestedDuringSync())
+  // An ASR-busy peer can still serve Workspace. Without a verified peer
+  // preserve the pending request for the next available transport.
+  if ((readiness == WifiBacklog::Ready || readiness == WifiBacklog::Busy) &&
+      workspaceCalendarRefreshPending() && canStart())
     refreshWorkspaceCalendar();
 #endif
   setWifiFollowupDeadline(0, 0);
@@ -2373,38 +2378,47 @@ bool pollManualHomeRefresh(uint32_t homeSleepMs) {
       homeRefreshTriedWifi = false;
       return true;
     }
-    if (connectConfiguredWifi(8, 4500) && !::recordingRequestedDuringSync() &&
-        pairedWifiBacklog(true) != WifiBacklog::Unavailable) {
+    // The panel wait, association and HTTP requests share the gesture and sleep deadlines.
+    const uint32_t wifiStarted = millis();
+    const uint32_t idleAge = wifiStarted - lastActivityMs;
+    const uint32_t probeAge = wifiStarted - homeRefreshStartedAt;
+    if (idleAge >= homeSleepMs || probeAge >= 35000) {
+      completeManualHomeRefresh(request);
+      return false;
+    }
+    const uint32_t budget = std::min<uint32_t>(homeSleepMs - idleAge, 35000 - probeAge);
+    setWifiFollowupDeadline(wifiStarted, budget);
+    const auto canContinue = [] {
+      return !::recordingRequestedDuringSync() && wifiFollowupBudget(1500) == 1500;
+    };
+    if (canContinue() && connectConfiguredWifi(8, wifiFollowupBudget(4500)) && canContinue() &&
+        pairedWifiBacklog(true) != WifiBacklog::Unavailable && canContinue()) {
       HomeRefreshResult result = HomeRefreshResult::Error;
       refreshHomeDelivery(true, &result);
-      if (request != manualHomeRefreshRequest()) {
-        stopWifi();
-        resetBridgeAddressCache();
-        return false;
-      }
+      // A paired /ready alone cannot complete Home. Leave Workspace pending
+      // for the next transport instead of spending its time on optional GETs.
+      if (request == manualHomeRefreshRequest() && result != HomeRefreshResult::Error &&
+          !::recordingRequestedDuringSync()) {
+        const uint32_t remaining = wifiFollowupBudget(8500);
+        if (remaining) setWifiFollowupDeadline(millis(), remaining);
 #if PALA_WORKSPACE_CALENDAR
-      if (!::recordingRequestedDuringSync()) {
-        const uint32_t workspaceStarted = millis();
-        const uint32_t idleAge = workspaceStarted - lastActivityMs;
-        if (idleAge < homeSleepMs) {
-          setWifiFollowupDeadline(workspaceStarted, std::min<uint32_t>(8500, homeSleepMs - idleAge));
+        if (canContinue()) {
           const auto workspace = refreshWorkspaceCalendar();
-          setWifiFollowupDeadline(0, 0);
-          if (result != HomeRefreshResult::Error &&
-              (workspace == WorkspaceCalendarWrite::Offline || workspace == WorkspaceCalendarWrite::Rejected))
+          if (workspace == WorkspaceCalendarWrite::Offline || workspace == WorkspaceCalendarWrite::Rejected)
             result = HomeRefreshResult::WorkspaceOffline;
-        } else if (result != HomeRefreshResult::Error) {
+        } else {
           markWorkspaceCalendarOffline();
           result = HomeRefreshResult::WorkspaceOffline;
         }
-      }
 #endif
-      if (result != HomeRefreshResult::Error && !::recordingRequestedDuringSync())
-        completeManualHomeRefresh(request, result);
-      if (!::recordingRequestedDuringSync()) refreshHomeForecast();
-      if (!::recordingRequestedDuringSync()) refreshHomeHolidays();
-      if (!::recordingRequestedDuringSync()) refreshHomeNoteName();
+        if (!::recordingRequestedDuringSync() && completeManualHomeRefresh(request, result)) {
+          if (canContinue()) refreshHomeForecast();
+          if (canContinue()) refreshHomeHolidays();
+          if (canContinue()) refreshHomeNoteName();
+        }
+      }
     }
+    setWifiFollowupDeadline(0, 0);
     stopWifi();
     resetBridgeAddressCache();
     if (request != manualHomeRefreshRequest()) return false;
@@ -2423,9 +2437,10 @@ void refreshHomeMetadataWhenIdle(uint32_t homeSleepMs) {
 #if PALA_BRIDGE_DISCOVERY
   RecordingWindow microphone;
   const uint32_t now = millis();
+  constexpr uint32_t metadataBudgetMs = 12000;
+  const uint32_t idleAge = now - lastActivityMs;
   if (!palaWifiEnabled() || !palaHasWifi() || backlogRequested || backlogSyncActive ||
-      now - lastActivityMs < BACKGROUND_IDLE_MS ||
-      now - lastActivityMs >= homeSleepMs - 12000 ||
+      idleAge < BACKGROUND_IDLE_MS || idleAge >= homeSleepMs || homeSleepMs - idleAge <= metadataBudgetMs ||
       (nextHomeWeatherCheckAt && static_cast<int32_t>(now - nextHomeWeatherCheckAt) < 0) ||
       !bothButtonsUp() || upperButton.pressLatched || lowerButton.pressLatched) return;
   nextHomeWeatherCheckAt = now + 15000;
@@ -2448,15 +2463,26 @@ void refreshHomeMetadataWhenIdle(uint32_t homeSleepMs) {
   if (routineDue) retryHomeWeatherAfter = utc + 300;
   if (deliveryDue) homeDeliveryRefreshAttempted(now);
   bool updated = false;
-  if (connectConfiguredWifi(8, 4500)) {
-    if (routineDue && nameDue) updated = refreshHomeNoteName();
-    if (routineDue && weatherDue) updated = refreshHomeForecast() || updated;
-    if (deliveryFollowup || deliveryDue) updated = refreshHomeDelivery() || updated;
-    if (deliveryDue || (routineDue && holidayDue)) updated = refreshHomeHolidays() || updated;
+  // Association does not prove a paired Bridge is reachable. Bound all
+  // metadata to one idle window and give pending delivery/Workspace priority.
+  setWifiFollowupDeadline(now, metadataBudgetMs);
+  const auto canContinue = [] {
+    return !::recordingRequestedDuringSync() && wifiFollowupBudget(1500) == 1500;
+  };
+  if (canContinue() && connectConfiguredWifi(8, 4500) && canContinue() &&
+      pairedWifiBacklog(true) != WifiBacklog::Unavailable) {
+    if ((deliveryFollowup || deliveryDue) && canContinue()) updated = refreshHomeDelivery();
 #if PALA_WORKSPACE_CALENDAR
-    if (workspaceDue && !::recordingRequestedDuringSync()) refreshWorkspaceCalendar();
+    if (workspaceDue && canContinue()) refreshWorkspaceCalendar();
 #endif
+    if (routineDue && nameDue && canContinue()) updated = refreshHomeNoteName() || updated;
+    if (routineDue && weatherDue && canContinue()) updated = refreshHomeForecast() || updated;
+    if ((deliveryDue || (routineDue && holidayDue)) && canContinue()) updated = refreshHomeHolidays() || updated;
   }
+#if PALA_WORKSPACE_CALENDAR
+  else if (workspaceDue && !::recordingRequestedDuringSync()) markWorkspaceCalendarOffline();
+#endif
+  setWifiFollowupDeadline(0, 0);
   stopWifi();
   if (updated && bothButtonsUp() && !upperButton.pressLatched && !lowerButton.pressLatched) renderReadyHome();
 #endif
@@ -3068,6 +3094,9 @@ void setup() {
   latchLowerEdge();
   interrupts();
 #if (PALA_WAV_TIMING || PALA_STAGE3) && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+  // HWCDC drops the tail of a burst when its 256-byte RX queue fills.
+  // Allow one full line with CRLF plus a queued probe while the panel is busy.
+  Serial.setRxBufferSize(kUsbMaxLineBytes + 2 + 256);
   // Fit a full archive reply or the post-capture trace burst in native USB TX.
   Serial.setTxBufferSize(4096);
 #endif

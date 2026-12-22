@@ -91,11 +91,37 @@ static void testText(const std::string& wav) {
 namespace {
 using String = std::string;
 
+// HWCDC drops bytes once its RX queue fills. The panel or SD can hold the
+// consumer until a whole command arrives, including the final delimiter.
+constexpr size_t usbCapacityAtBegin() {
+  struct Port {
+    size_t rx = 0, capacity = 0;
+    constexpr void setTxBufferSize(size_t) {}
+    constexpr void setRxBufferSize(size_t n) { rx = n; }
+    constexpr void begin(unsigned) { capacity = rx ? rx : 256; }
+  } Serial;
+#define PALA_STAGE3 1
+#define ARDUINO_USB_MODE 1
+#define ARDUINO_USB_CDC_ON_BOOT 1
+#include "archive_usb_begin_actual.inc"
+#undef ARDUINO_USB_CDC_ON_BOOT
+#undef ARDUINO_USB_MODE
+#undef PALA_STAGE3
+  return Serial.capacity;
+}
+
+constexpr size_t putHeader = sizeof("KUBO_USB_V1 WORKSPACE-PUT 10240 ") - 1;
+static_assert(usbCapacityAtBegin() >= putHeader + 2 * 256 + 1, "full hex PUT loses LF");
+static_assert(usbCapacityAtBegin() >= 720 + 2, "longest setup line loses CRLF");
+// A fresh HELLO can follow an unread 96-byte PUT after a host timeout.
+static_assert(usbCapacityAtBegin() >= sizeof("KUBO_USB_V1 HELLO \n") - 1 + 32 +
+                                     putHeader + 2 * 96 + 1, "queued USB commands truncated");
+
 struct UsbControlPort {
   std::string bytes;
   size_t firstLimit, retryLimit;
   unsigned attempts = 0;
-  bool flushed = false;
+  size_t flushed = 0;
 
   size_t write(const uint8_t* src, size_t count) {
     const auto n = std::min(count, attempts++ == 0 ? firstLimit : retryLimit);
@@ -103,18 +129,33 @@ struct UsbControlPort {
     return n;
   }
   size_t write(uint8_t byte) { return write(&byte, 1); }
-  void flush() { flushed = true; }
+  void flush() { flushed = bytes.size(); }
 } Serial;
 
 #include "archive_usb_reply_actual.inc"
 
 void testUsbControlReply() {
   const String reply = "\nKUBO_USB_V1 OK\n";
-  for (const size_t first : {size_t(0), size_t(7), reply.size()}) {
-    Serial = {{}, first, reply.size()};
-    sendSerial(reply);
-    assert(Serial.bytes == reply && !Serial.flushed);
-    assert(Serial.attempts == (first == reply.size() ? 1u : 2u));
+  // The white Note held 59- and 193-byte replies until the next command,
+  // even over one open connection. Require the drain and a separate empty
+  // line for short acknowledgements as well as exact 64-byte packets.
+  const String status = "\nKUBO_USB_V1 BENCH " + String(39, 'x') + "\n";
+  const String row = "\nKUBO_USB_V1 JOURNAL-ROW 15 1780000000 1 usb delivery delivered\n";
+  const String diagnostic = "\nKUBO_USB_V1 BENCH DIAG1 ";
+  const String bench = diagnostic + String(191 - diagnostic.size(), 'x') + "\n";
+  assert(status.size() == 59 && row.size() == 64 && bench.size() == 192);
+  for (const String& frame : {reply, status, row, row.substr(0, 63) + String(64, 'x') + "\n",
+                              bench, diagnostic + String(192 - diagnostic.size(), 'x') + "\n"}) {
+    for (size_t first : {size_t(0), size_t(7), frame.size()}) {
+      Serial = {{}, first, frame.size()};
+      sendSerial(frame);
+      assert(Serial.flushed == frame.size());
+      assert(Serial.bytes == frame + "\n");
+      assert(Serial.attempts == (first == frame.size() ? 2u : 3u));
+    }
+    Serial = {{}, 7, 0};
+    sendSerial(frame);
+    assert(Serial.bytes == frame.substr(0, 7) && Serial.attempts == 2 && !Serial.flushed);
   }
 
   // If the host is no longer reading, don't keep retrying and stall the loop.
@@ -193,12 +234,12 @@ static void testBluetoothArchiveWindow() {
 
 int main(int argc, char** argv) {
   assert(argc == 2);
+  testUsbControlReply();
   const std::filesystem::path fixture(argv[1]);
   if (!std::filesystem::create_directory(fixture)) return 1;
   const auto wav = (fixture / "note.wav").string();
   testWav(wav);
   testText(wav);
-  testUsbControlReply();
   testUsbReplyFrame();
   testBluetoothArchiveWindow();
   // Remove only the generated large WAV after all read checks succeed.

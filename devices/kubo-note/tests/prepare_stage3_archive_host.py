@@ -82,7 +82,8 @@ def silent_work(store):
     header_start = sketch.index("  const BatteryReading battery = readBattery();", sketch.index("void renderReadyHome()"))
     header = sketch[header_start:sketch.index("  displayedHomeDay =", header_start)]
     manual = sketch[sketch.index("uint32_t homeRefreshStartedAt"):sketch.index("#if PALA_STAGE3\nbool wifiAudioAccepted")]
-    manual += sketch[sketch.index("bool pollManualHomeRefresh("):sketch.index("void refreshHomeMetadataWhenIdle")]
+    manual += sketch[sketch.index("bool pollManualHomeRefresh("):sketch.index("void handleCompanion() {")]
+    manual = manual.replace("day.substring(0, 4).toInt()", "std::stoi(day.substr(0, 4))")
     sleep_start = sketch.index("        // The lock overlays the last e-paper frame.")
     sleep_end = sketch.index("        enterUltraSleep();", sleep_start) + len("        enterUltraSleep();")
     manual += "\nvoid sleepAtIdleDeadline() {\n" + sketch[sleep_start:sleep_end] + "\n}\n"
@@ -121,6 +122,11 @@ def main():
         end = usb.index("BluetoothSyncReply sendReply", start)
         args.archive_settings_version.with_name("archive_usb_reply_actual.inc").write_text(
             usb[start:end], encoding="utf-8", newline="\n")
+        sketch = (root / "pala_note/pala_note.ino").read_text(encoding="utf-8")
+        start = sketch.index("#if", sketch.index("  interrupts();", sketch.index("void setup() {")))
+        end = sketch.index("\n", sketch.index("  Serial.begin(", start))
+        args.archive_settings_version.with_name("archive_usb_begin_actual.inc").write_text(
+            sketch[start:end], encoding="utf-8", newline="\n")
     if args.silent_work:
         store = (root / "pala_note/src/app/recorder_store.cpp").read_text(encoding="utf-8")
         args.silent_work.write_text(silent_work(store), encoding="utf-8", newline="\n")

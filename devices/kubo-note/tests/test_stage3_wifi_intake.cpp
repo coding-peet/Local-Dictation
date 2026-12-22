@@ -1,5 +1,6 @@
 #define PALA_STAGE3 1
 #define PALA_BRIDGE_DISCOVERY 1
+#define PALA_WORKSPACE_CALENDAR 1
 
 #include <ArduinoJson.h>
 #include "recording_parts.h"
@@ -105,7 +106,12 @@ bool usbSyncActive() { return false; }
 bool bluetoothSyncActive() { return false; }
 bool bluetoothEnrollmentOpen() { return false; }
 struct RecordingWindow {};
-bool recordingRequestedDuringSync() { return inputPending; }
+WifiBacklog probeStatus = WifiBacklog::Ready;
+bool recDuringProbe = false, recRequested = false, workspacePending = false;
+int workspaceQueries = 0;
+bool workspaceCalendarRefreshPending() { return workspacePending; }
+void refreshWorkspaceCalendar() { ++workspaceQueries; workspacePending = false; }
+bool recordingRequestedDuringSync() { return inputPending || recRequested; }
 bool sleepInputPending() { return inputPending; }
 bool associated = true;
 int remainingAfterConnect = -1;
@@ -125,7 +131,8 @@ WifiBacklog pairedWifiBacklog(bool homeOnly, bool intake, int delivery, int pend
   assert(pendingNote == (delivery ? delivery : 42) && followupBudget > 0);
   assert(!homeOnly && (intake != (delivery > 0)));
   readinessNotes.push_back(delivery);
-  return WifiBacklog::Ready;
+  recRequested = recDuringProbe;
+  return probeStatus;
 }
 void palaSetBackgroundNetworkMode(bool) {}
 void renderReadyHome() { home = true; }
@@ -400,14 +407,34 @@ void awakeFollowup() {
   noteIndex = {{42,true,false}};
   queue = {{42,K::Audio}};
   associated = false;
+  workspacePending = true;
   lastActivityMs = now = 360000;
   assert(pollAcceptedWifiWork(sleep));
   assert((delivery_journal::unavailable == std::vector<int>{42}));
+  assert(workspacePending && workspaceQueries == 0);
   remainingAfterConnect = 0;
   lastActivityMs = now = 480000;
   assert(pollAcceptedWifiWork(sleep));
   assert(delivery_journal::unavailable.size() == 1 && followupBudget == 0);
   assert(processedNotes.size() == 4);
+  // Neither AP association alone nor a cancelled probe consumes Workspace.
+  remainingAfterConnect = -1;
+  associated = true;
+  probeStatus = WifiBacklog::Unavailable;
+  lastActivityMs = now = 600000;
+  assert(pollAcceptedWifiWork(sleep));
+  assert(workspacePending && !workspaceQueries && processedNotes.size() == 4);
+  probeStatus = WifiBacklog::Ready;
+  recDuringProbe = true;
+  lastActivityMs = now = 720000;
+  assert(pollAcceptedWifiWork(sleep));
+  assert(workspacePending && !workspaceQueries && processedNotes.size() == 4);
+  // A verified, ASR-busy peer may still serve the calendar while audio waits.
+  recDuringProbe = recRequested = false;
+  probeStatus = WifiBacklog::Busy;
+  lastActivityMs = now = 840000;
+  assert(pollAcceptedWifiWork(sleep));
+  assert(!workspacePending && workspaceQueries == 1 && processedNotes.size() == 4 && !followupBudget);
   manualRecordingRetries = {40,42};
   retrying = 42;
   blocked = 40;
