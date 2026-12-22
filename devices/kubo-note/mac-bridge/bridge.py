@@ -1,4 +1,4 @@
-"""Personal HTTPS bridge for Pala Note 2.0, using a signed-in Codex CLI."""
+"""Personal HTTPS bridge for Kubo Note, using a signed-in Codex CLI."""
 import contextlib
 import datetime as dt
 import hashlib
@@ -162,6 +162,18 @@ NOTE_SPEECH_VOICES = {"piper-lili": "lili", "supertonic-3": "F1"}
 NOTE_AUDIO_LIMIT = 8 * 1024 * 1024
 
 
+def shared_note_speech(profile):
+    if not isinstance(profile, dict):
+        raise ValueError("Invalid Local Dictation speech settings.")
+    model, voice, speed = (profile.get(key) for key in ("Model", "Voice", "Speed"))
+    if not ((model == "piper-lili" and voice == "lili") or
+            (model == "supertonic-3" and isinstance(voice, str) and re.fullmatch(r"[FM][1-5]", voice))):
+        raise ValueError("Unsupported Local Dictation speech model or voice.")
+    if type(speed) not in (int, float) or not 0.7 <= speed <= 1.5:
+        raise ValueError("Invalid Local Dictation speech speed.")
+    return model, voice, speed
+
+
 def render_note_pcm(connection, headers, options):
     connection.request("POST", "/v1/audio/speech", encode(options), headers)
     response = connection.getresponse()
@@ -180,8 +192,9 @@ def render_note_pcm(connection, headers, options):
         return pcm
 
 
-def synthesize_note_speech(settings, model, document):
-    voice = NOTE_SPEECH_VOICES.get(model)
+def synthesize_note_speech(settings, model, document, *, voice=None, speed=None):
+    if voice is None:
+        voice = NOTE_SPEECH_VOICES.get(model)
     if not voice:
         raise ValueError("Unsupported Note synthesis model.")
     text = document["input"].strip()
@@ -204,7 +217,7 @@ def synthesize_note_speech(settings, model, document):
             part, text = text[:cut].strip(), text[cut:].lstrip()
             pcm.extend(render_note_pcm(connection, headers, {
                 "input": part, "model": model, "voice": voice, "language": "sk",
-                "speed": document.get("speed", 1.0),
+                "speed": speed if speed is not None else document.get("speed", 1.0),
             }))
             if len(pcm) + 44 > NOTE_AUDIO_LIMIT:
                 raise ValueError("Speech exceeds the Note audio limit.")
@@ -263,9 +276,14 @@ def codex_command():
     return [shutil.which("codex") or "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"]
 
 
+def codex_login_status(cli):
+    return subprocess.run(cli + ["login", "status"], capture_output=True,
+                          stdin=subprocess.DEVNULL, timeout=10,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 def require_chatgpt_login(cli):
-    status = subprocess.run(cli + ["login", "status"], capture_output=True,
-                            stdin=subprocess.DEVNULL, timeout=10)
+    status = codex_login_status(cli)
     if status.returncode or b"chatgpt" not in (status.stdout + status.stderr).lower():
         raise RuntimeError("Prihlás Codex CLI cez ChatGPT (codex login).")
 
@@ -370,6 +388,9 @@ def codex_model_catalog():
 
 
 def codex(prompt, schema, *, profile=None, timeout=120, public_web=False):
+    # The Note waits 50 s for the entire Ask response. Include CLI discovery
+    # and login verification in the web search budget, especially on cold start.
+    deadline = time.monotonic() + timeout if public_web else None
     cli = codex_command()
     require_chatgpt_login(cli)
     with tempfile.TemporaryDirectory() as work:
@@ -384,6 +405,10 @@ def codex(prompt, schema, *, profile=None, timeout=120, public_web=False):
             spec = Path(work) / "schema.json"
             spec.write_bytes(encode(schema))
             args += ["--output-schema", str(spec)]
+        if deadline is not None:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                raise TimeoutError("Ask Kubo timed out before web search.")
         run = subprocess.run(args + ["-"], input=prompt.encode(), cwd=work, env=codex_environment(),
                              stdout=subprocess.PIPE if public_web else subprocess.DEVNULL,
                              stderr=subprocess.PIPE, check=True, timeout=timeout)
@@ -1001,6 +1026,11 @@ class Bridge:
                 return {"data": [{"embedding": [float(x) / norm for x in vector]}]}
             if route == "/v1/audio/speech":
                 settings = local_dictation_settings()
+                # Paired Notes share the live Read aloud selection. Older profiles
+                # only stored a device-specific model and used its default voice.
+                if device and "Speech" in settings:
+                    model, voice, speed = shared_note_speech(settings["Speech"])
+                    return synthesize_note_speech(settings, model, doc, voice=voice, speed=speed)
                 model = settings.get("PalaSpeechModel")
                 target = settings.get("PalaSpeechDevice")
                 if model and (target is None or device and device.replace(":", "").casefold() == target.casefold()):
@@ -1273,7 +1303,7 @@ def serve_configured_bridge(config, stop, report):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(STATE / "cert.pem", STATE / "key.pem")
     with BridgeServer((config["host"], 8443), Handler, bridge, ctx) as server:
-        print("Pala Bridge počúva na", config["host"], flush=True)
+        print("Kubo Bridge počúva na", config["host"], flush=True)
         if stop is None and os.name != "nt":
             server.serve_forever()
             return
@@ -1295,7 +1325,7 @@ def run_bridge(config, stop):
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
-            sys.exit("A Pala Bridge is already running for this profile.")
+            sys.exit("A Kubo Bridge is already running for this profile.")
 
         def report(state, *, listeners=(), last_contact=None, error=None):
             data = dict(Pid=os.getpid(), Owner=os.environ.get("PALA_BRIDGE_MANAGED_OWNER"),

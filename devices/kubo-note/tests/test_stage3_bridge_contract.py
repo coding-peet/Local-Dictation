@@ -51,6 +51,12 @@ class CalendarWriteReplayTest(unittest.TestCase):
 
 
 class SpeechBridgeTest(unittest.TestCase):
+    def setUp(self):
+        # Exercise the standalone renderer even on a PC with Local Dictation installed.
+        settings = patch("bridge.local_dictation_settings", return_value={})
+        settings.start()
+        self.addCleanup(settings.stop)
+
     def handler(self, bridge, document):
         body = json.dumps(document).encode()
         return SimpleNamespace(

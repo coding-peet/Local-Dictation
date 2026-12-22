@@ -43,6 +43,51 @@ class AskKuboRouteTest(unittest.TestCase):
         tasks.assert_not_called()
 
     @patch("bridge.ask_task_rows")
+    @patch("bridge.codex", return_value="Dunaj.")
+    def test_spoken_public_forms_reach_web_search(self, model, tasks):
+        for question in ("Aká rieka preteká cez Bratislavu?", "Ake je dnes pocasie v Kosiciach.",
+                         "Akú dĺžku má Váh?", "Ktorým mestom preteká Váh?", "Aká je najvyššia hora sveta?",
+                         "Kubo, prosím, povedz mi, aká rieka preteká cez Bratislavu?",
+                         "Povedz mi, čo je fotosyntéza.", "Vyhľadaj na internete počasie v Bratislave.",
+                         "V ktorom roku pristáli ľudia na Mesiaci?", "Je Dunaj najdlhšia rieka Európy?",
+                         "Kedy nastane nasledujúce zatmenie Slnka?", "Is the Danube a river?",
+                         "Could you tell me what photosynthesis is?", "Kubo, wie lang ist die Donau?"):
+            with self.subTest(question=question):
+                model.reset_mock()
+                self.assertEqual(self.ask(question, language="sk")["status"], "public")
+                self.assertIn(question, model.call_args.args[0])
+                self.assertTrue(model.call_args.kwargs["public_web"])
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
+    @patch("bridge.codex")
+    def test_spoken_prefix_does_not_override_private_data_or_write_guards(self, model, tasks):
+        for question in ("Povedz mi, aké je moje heslo?", "Akú mám pracovnú dobu?",
+                         "Kubo, kde sa máme stretnúť?", "Kubo, povedz mi, kam mi prišiel balík?",
+                         "Vyhľadaj na webe poznámky z porady.", "Kubo, aké sú udalosti v kalendári?",
+                         "Povedz mi, ako zmažem svoje poznámky?", "Prosím, vymaž mi úlohu.",
+                         "Aký je zostatok na účte?", "Could you tell me what my password is?",
+                         "Povedz mi, kde bývam?", "Kde je náš dom?", "Je to naša adresa?",
+                         "Could you tell me where I live?", "Kubo, je heslo správne?"):
+            with self.subTest(question=question):
+                self.assertIn(self.ask(question, language="sk")["status"], ("refused", "clarify"))
+        model.assert_not_called()
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
+    @patch("bridge.codex")
+    def test_public_speech_is_plain_text_even_with_source_links(self, model, tasks):
+        model.return_value = ("**Dunaj** preteká cez [Bratislavu](https://example.org/city_(SK)). "
+                              "([Source](https://example.org/1))\n\nhttps://example.org/2")
+        self.assertEqual(self.ask("Which river runs through Bratislava?")["answer"],
+                         "Dunaj preteká cez Bratislavu.")
+        model.return_value = "Dunaj. " + "Long word " * 120
+        self.assertEqual(self.ask("Which river runs through Bratislava?")["answer"], "Dunaj.")
+        model.return_value = "[Source](https://example.org/1)"
+        self.assertEqual(self.ask("Which river runs through Bratislava?")["status"], "unavailable")
+        tasks.assert_not_called()
+
+    @patch("bridge.ask_task_rows")
     @patch("bridge.codex")
     def test_slovak_spoken_sum(self, model, tasks):
         for question in ("Koľko je 5+2?", "Koľko je päť plus dva?", "Koľko je 5 plus 2."):
@@ -127,6 +172,21 @@ class AskKuboRouteTest(unittest.TestCase):
             model.assert_not_called()
         operations = [options["json"]["params"]["name"] for _, _, options in session.calls]
         self.assertEqual(operations, ["list_task_lists", "list_tasks", "list_tasks"])
+
+    @patch("bridge.codex_command", return_value=["fixture-codex"])
+    @patch("bridge.require_chatgpt_login")
+    @patch("bridge.local_dictation_settings", return_value={})
+    @patch("bridge.subprocess.run")
+    def test_slow_web_search_stays_inside_firmware_deadline(self, run, *_):
+        import subprocess
+        run.side_effect = subprocess.TimeoutExpired("fixture-codex", 23)
+        with patch("bridge.time.monotonic", side_effect=[100, 117]):
+            self.assertEqual(self.ask("What is photosynthesis?")["status"], "unavailable")
+        self.assertEqual(run.call_args.kwargs["timeout"], 23)
+        run.reset_mock()
+        with patch("bridge.time.monotonic", side_effect=[100, 142]):
+            self.assertEqual(self.ask("What is photosynthesis?")["status"], "unavailable")
+        run.assert_not_called()
 
     @patch("bridge.codex_command", return_value=["fixture-codex"])
     @patch("bridge.require_chatgpt_login")
