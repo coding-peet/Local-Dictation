@@ -109,7 +109,7 @@ for %%R in (full partial error delivered) do (
   if errorlevel 1 exit /b 1
 )
 echo Stage 3 Home outcomes survived deep-sleep restart cases.
-for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events test_delivery_journal) do (
+for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_ask_transfer test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events test_delivery_journal) do (
   cl /nologo /EHsc /O2 /std:c++20 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\%%T.cpp" /Fe:%%T.exe
   if errorlevel 1 exit /b 1
   %%T.exe

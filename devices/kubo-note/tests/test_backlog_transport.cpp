@@ -9,6 +9,13 @@ static_assert(backlogLink(false, false, false, WifiBacklog::Busy) == BacklogLink
 static_assert(backlogLink(false, true, false, WifiBacklog::Unavailable) == BacklogLink::Bluetooth);
 
 
+static_assert(firstSyncProbe(true, true, true, true) == BacklogLink::Usb);
+static_assert(firstSyncProbe(false, true, true, true) == BacklogLink::Bluetooth);
+static_assert(firstSyncProbe(false, true, true, false) == BacklogLink::Wifi);
+static_assert(firstSyncProbe(false, false, true, false) == BacklogLink::Bluetooth);
+static_assert(firstSyncProbe(false, true, false, true) == BacklogLink::Wifi);
+static_assert(firstSyncProbe(false, false, false, false) == BacklogLink::Deferred);
+
 constexpr bool triesLastWorkingBridgeFirst() {
   int calls = 0;
   int first = -1;

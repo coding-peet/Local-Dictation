@@ -44,7 +44,7 @@ def mount(args):
             usb._expect_ok(link, "BENCH usb-storage")
         except usb.UsbReplyTimeout:
             print("Recorder detached before acknowledgement. Verify the MSC identity below.")
-    print("Wait for Pala Note SD. Eject its volume after taking the snapshot.")
+    print("Wait for the Kubo Note SD volume. Eject its volume after taking the snapshot.")
 
 
 def volume(root):

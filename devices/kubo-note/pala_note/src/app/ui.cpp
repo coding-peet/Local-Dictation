@@ -23,6 +23,7 @@
 #include "home_delivery.h"
 #if PALA_STAGE3
 #include "recorder_store.h"
+#include "delivery_journal.h"
 #endif
 #include "home_bridge_status.h"
 #include "battery.h"
@@ -121,7 +122,7 @@ const UiTranslation kUiTranslations[] = {
   ,{"AGAIN: BACK","ENCORE: RETOUR","OTRA VEZ: ATRAS","ANCORA: INDIETRO","PONOWNIE: WSTECZ","ZNOVU: ZPET","SNOVA: NAZAD","ZNOVU: NAZAD","NOGMAALS: TERUG","NOVAMENTE: VOLTAR","ZNOVU: SPAT"}
   ,{"NOT READY YET","PAS ENCORE PRET","AUN NO LISTO","NON ANCORA PRONTO","JESZCZE NIE GOTOWE","JESTE NEPRIPRAVENO","ESHCHO NE GOTOVO","SHCHE NE HOTOVO","NOG NIET KLAAR","AINDA NAO PRONTO","CAKA NA NASTAVENIE"}
   ,{"SET UP","CONFIGURER","CONFIGURAR","CONFIGURA","KONFIGURUJ","NASTAVIT","NASTROIT","NALASHTUVATY","INSTELLEN","CONFIGURAR","NASTAVIT"}
-  ,{"IN PALA FLASHER","DANS PALA FLASHER","EN PALA FLASHER","IN PALA FLASHER","W PALA FLASHER","V PALA FLASHER","V PALA FLASHER","U PALA FLASHER","IN PALA FLASHER","NO PALA FLASHER","V PALA FLASHER"}
+  ,{"IN KUBO FLASHER","DANS KUBO FLASHER","EN KUBO FLASHER","IN KUBO FLASHER","W KUBO FLASHER","V KUBO FLASHER","V KUBO FLASHER","U KUBO FLASHER","IN KUBO FLASHER","NO KUBO FLASHER","V KUBO FLASHER"}
   ,{"SOMETHING WENT WRONG","UNE ERREUR","ALGO SALIO MAL","QUALCOSA NON VA","COS POSZLO NIE TAK","NECO SE NEPOVEDLO","CHTO-TO NE TAK","SHCHOS NE TAK","ER GING IETS MIS","ALGO CORREU MAL","NIECO SA NEPODARILO"}
   ,{"MEMORIES","SOUVENIRS","RECUERDOS","RICORDI","WSPOMNIENIA","VZPOMINKY","VOSPOMINANIYA","SPHADY","HERINNERINGEN","MEMORIAS","SPOMIENKY"}
 };
@@ -983,7 +984,7 @@ void showIdle(int pendingCount, int batteryPercent) {
   drawHomeDeliveryCount(left, counts.generalOpen, HomeCountIcon::Notes);
 #if PALA_STAGE3
   const int waiting = recorderAwaitingFilingCount();
-  const auto waitingLabel = TextId::HomeWaiting;
+  const auto waitingLabel = delivery_journal::needsAccount(waiting) ? TextId::HomeGoogleLogin : TextId::HomeWaiting;
 #else
   const int waiting = counts.waiting;
   const auto waitingLabel = TextId::HomeGoogle;
@@ -1517,7 +1518,7 @@ void showSetupRequired() {
   drawHeader(displayText(TextId::SetupTitle, "SETUP", "SETUP"), BLACK);
   labelLeft(kContentTop, displayText(TextId::NotReady, "NOCH NICHT BEREIT", "NOT READY YET"), 1, BLACK);
   drawHero(displayText(TextId::SetupAction, "EINRICHTEN", "SET UP"), 70, BLACK, 120);
-  labelLeft(143, PALA_MAC_BRIDGE ? caption(TextId::HoldBoth) : displayText(TextId::Flasher, "IM PALA FLASHER", "IN PALA FLASHER"), 1, BLACK);
+  labelLeft(143, PALA_MAC_BRIDGE ? caption(TextId::HoldBoth) : displayText(TextId::Flasher, "IM KUBO FLASHER", "IN KUBO FLASHER"), 1, BLACK);
   drawFooter("USB", displayText(TextId::Ready, "BEREIT", "READY"), BLACK);
   refresh();
 }

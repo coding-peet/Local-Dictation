@@ -21,6 +21,22 @@ class RecordingWiring(unittest.TestCase):
         self.assertLess(capture, answer.index("browseAnswerPages("))
         self.assertIn("return;", answer[capture:answer.index("if (!speechReady)")])
 
+    def test_ask_kubo_yields_to_rec_during_asr_and_search(self):
+        sketch = (SKETCH / "pala_note.ino").read_text(encoding="utf8")
+        network = (APP / "network.cpp").read_text(encoding="utf8")
+        question = block(network, "bool transcribeQuestion(", "static String lastOrganizationError")
+        self.assertLess(question.index("RecordingWindow microphone"), question.index("transcribeTextOnce("))
+        asr = block(network, "static bool transcribeTextOnce(", "enum class WifiTranscription")
+        self.assertIn("noteNum == 0", asr)
+        self.assertIn("ask_transfer::waiting(", asr)
+        self.assertEqual(asr.count("(interactive || palaBackgroundNetworkMode()) && recordingRequestedDuringSync()"), 2)
+        ask = block(sketch, "void askBrain() {", "void playDailyBriefing()")
+        for start, end in (("transcribeQuestion(", 'showError("ASK AGAIN")'),
+                           ("requestKuboAnswer(", 'showError("NO ANSWER")')):
+            interrupted = block(ask, start, end)
+            self.assertIn("pendingPriorityRecording()", interrupted)
+            self.assertIn("returnToReady(HomeButtonInput::Preserve)", interrupted)
+
     def test_home_and_microphone_before_recovery(self):
         source = (SKETCH / "pala_note.ino").read_text(encoding="utf8")
         setup = block(source, "void setup() {", "void loop() {")

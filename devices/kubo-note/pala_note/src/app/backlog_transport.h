@@ -30,6 +30,14 @@ class UsbDataPresence {
 enum class WifiBacklog { Unchecked, Ready, Busy, Unavailable };
 enum class BacklogLink { Usb, Wifi, Bluetooth, Deferred };
 
+// Display the next eligible probe before the first panel refresh. This is
+// independent of link ownership, which is established by the transport pump.
+constexpr BacklogLink firstSyncProbe(bool usb, bool wifi, bool bluetooth, bool preferBluetooth) {
+  if (usb) return BacklogLink::Usb;
+  if (bluetooth && (preferBluetooth || !wifi)) return BacklogLink::Bluetooth;
+  return wifi ? BacklogLink::Wifi : BacklogLink::Deferred;
+}
+
 class RecordingBacklogProgress {
  public:
   constexpr void observe(int pending) {

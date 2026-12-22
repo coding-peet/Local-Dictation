@@ -1134,6 +1134,7 @@ bool handleRecorderWork(const String& command, const String& first, const String
       reply("ERROR COMMAND");
     } else {
       delivery_journal::record(id, journalLink(), "delivery", second.c_str());
+      if (second == "account_unavailable") homeChanged = true;
       reply("OK");
     }
     return true;

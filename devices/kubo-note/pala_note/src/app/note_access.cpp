@@ -6,6 +6,9 @@
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/platform_util.h>
 
+const char kNoteWebIcon[] =
+    "<link rel='icon' type='image/png' href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAHoSURBVFhHzZe/S8NAFMc7uunSxC1NCg6CCr3USsVf+AMtiBRxKAgWh9KpThYHFR2KiKAgSidR/wLHTuLYRejgHyFOHXU7uWhS+17O1/YS8cFnePfevffN5XLkIpH/ZrqRiukmO9JNVtMt9qpbNlekqVn2k6ipGYkJ2K/NdCuZFxN8igSGZtonhjHTB3tHNIsVYXJomHa1rblYds1i7ygxRKLx5HJLgMkuYELomKzmCXA2CUzwYT69xLNzq2i8R5qtFehw471dn/OPmys03itRIznoCkBBP/h91QGOu2SmMzy3uIbGpRipWKACul6hoAVQcQQl4K60wx8P9z0fNhgZneJ2YlYaJ6EEwILQfzmtOMsui5OoCqD8h/Iuf64co7oeUEB5Y5OfbRekBVV9WB8JEDv4twKqPqyPBMAJYftIAHxncIKqD+sjARBYoFufPJhUBcB3CuPijJgcX0B1PSgB1HeeX1nnpWxOGiehBAwNp53TzvWpBlQcQQmAUA3gKyEJWsBBbotfFopoXIoroNP/wa6fkKK1AqyBgj6go1QB8dBOc0eAaVdhwh9Q9wSIX2SfhJBhe54AYZpp3+Kk0Kij21G/MTbwdR9EyUFT9zafn33fD+s+ExVhDem9UGbiNqvH2awqsO5P+wTbO8uoEIZ+FgAAAABJRU5ErkJggg=='>";
+
 namespace {
 constexpr size_t kSaltBytes = 16;
 constexpr size_t kHashBytes = 32;
@@ -155,7 +158,7 @@ void sendLogin(WebServer& server, const note_error::Message* error = nullptr) {
   String content = String("<!doctype html><html lang='") + viewerLocale() + "'><meta charset='utf-8'>"
       "<meta name='viewport' content='width=device-width,initial-scale=1'>"
       "<meta name='referrer' content='same-origin'><title>" + String(viewerText(ViewerId::NoteSignIn)) + "</title>"
-      "<link rel='icon' type='image/png' href='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAADIAQAAAACFI5MzAAABw0lEQVR42u3WsU7kMBAA0ImMZDpTUpzIL2xJgda/dOUW6GxYBL9lREF5v+D8gaVrIl0U34y9bOI4RoCQQDqncZIn2ePJZGTwpQuqVKlS5f+QXpXEtkUR7xfDq5RFf72IbycOVEEMtAUB4OsyAjAcBhXlYZIBoKHV2iAjm6QHoNFEGZpM8DVJD6konDOKmYkLYjFAlAEygSguk/EgBmJCjiL7g+i5UATS0XZR6D6NzUYZczG0KS0wtJjeVJQWdM9T0TTNmtDKJBQne5s040HsUhjKJgpL1+Eo1xSbAW7EXFpKceNJhEt2islvwsc7llGUxs9EzoVR/bCi8CD2pVyP4oEiMih+KboN4thcHE1kVOi9A88k/hSLrjxJL0uy7P6fK/YtMjWeSf7GZ5bJc+dvvMgEk7nvPOxeaiCRm26ES2gefS52gHNonnIBO/xoLVsRbfutsH4hVGD6Z/8L5XFVFMnvXDZBDM/kbrNTHCXdKTYcf3cWxPJM7s92kkRkcnsapPOZ7OG6LK1YlSd9dbEue709EZ3vjieESYyCtsMml4p8TR6s0vIPNjS5lGfnLRX2IgeyWG/q/eLqabBKlSpVqnxc/gEpcdAS8Iv7TAAAAABJRU5ErkJggg=='>"
+      + kNoteWebIcon +
       "<style>"
       ":root{color-scheme:light dark;font:1em system-ui;--page:#fef7ff;--container:#f3edf7;--text:#1d1b20;--accent:#6750a4;--secondary-container:#e8def8}\n"
       "@media(prefers-color-scheme:dark){:root{--page:#141218;--container:#211f26;--text:#e6e0e9;--accent:#d0bcff;--secondary-container:#4a4458}}\n"

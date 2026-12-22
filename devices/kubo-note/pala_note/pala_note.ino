@@ -179,6 +179,7 @@ struct BacklogScreen {
   int total = 0;
   bool authenticated = false;
   bool manualConnecting = false;
+  BacklogLink probe = BacklogLink::Deferred;
 } backlogScreen;
 #if PALA_STAGE3
 RecordingBacklogProgress recorderBacklogProgress;
@@ -877,9 +878,28 @@ bool recorderBacklogProgressChanged() {
   return completed != backlogScreen.completed || total != backlogScreen.total;
 }
 
-void showManualSyncConnecting(int total) {
-  showBacklogLink(BacklogLink::Deferred, 0, total);
+void showManualProbe(BacklogLink probe) {
+  if (backlogScreen.manualConnecting && backlogScreen.probe == probe) return;
+  // A displayed probe must not claim the link or disable the USB grace period.
   backlogScreen.manualConnecting = true;
+  backlogScreen.probe = probe;
+  RecordingWindow microphone;
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnosticScreen("sync", static_cast<uint32_t>(probe));
+#endif
+  showBacklogProcessing(backlogScreen.completed, backlogScreen.total,
+                        probe == BacklogLink::Deferred ? "QUEUED" : "CONNECTING",
+                        probe, serviceConnectingLinks);
+}
+
+void showManualSyncConnecting(int total) {
+  backlogScreen = {BacklogLink::Deferred, 0, total};
+#if PALA_BRIDGE_DISCOVERY
+  showManualProbe(firstSyncProbe(usbDataConnected || usbSyncActive(), palaWifiEnabled() && palaHasWifi(),
+                                 palaBluetoothEnabled() && notePeerCount() > 0, palaPreferBluetooth()));
+#else
+  showManualProbe(palaHasWifi() ? BacklogLink::Wifi : BacklogLink::Deferred);
+#endif
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnostic("panel-sync-connecting", note_display::lastPresentationVisibleAt());
 #endif
@@ -1374,6 +1394,12 @@ void askBrain() {
   std::vector<int> sources;
   showAskProgress("DECODING", "YOUR QUESTION");
   const bool questionReady = transcribeQuestion(kQuestionPath, question);
+#if PALA_STAGE3
+  if (pendingPriorityRecording()) {
+    returnToReady(HomeButtonInput::Preserve);
+    return;
+  }
+#endif
   if (!questionReady) {
     stopWifi();
     showError("ASK AGAIN");
@@ -1418,14 +1444,15 @@ void askBrain() {
   }
 #endif
 
+#if PALA_STAGE3
+  // REC can win in the same pass that the final network byte arrives.
+  if (pendingPriorityRecording()) {
+    returnToReady(HomeButtonInput::Preserve);
+    return;
+  }
+#endif
   if (!answered) {
     stopWifi();
-#if PALA_STAGE3
-    if (pendingPriorityRecording()) {
-      returnToReady(HomeButtonInput::Preserve);
-      return;
-    }
-#endif
     showError("NO ANSWER");
     delay(1400);
     returnToReady();
@@ -2318,17 +2345,34 @@ bool pollManualHomeRefresh(uint32_t homeSleepMs) {
     completeManualHomeRefresh(request);
     return false;
   }
-  if (usbSyncActive() || bluetoothSyncActive() || bluetoothEnrollmentOpen() ||
-      (usbDataConnected && age < 6500)) return true;
+  if (usbSyncActive() || bluetoothSyncActive() || bluetoothEnrollmentOpen()) return true;
+  if (usbDataConnected && age < 6500) {
+    showManualProbe(BacklogLink::Usb);
+    return true;
+  }
   RecordingWindow microphone;
   const auto startBle = [] {
     if (homeRefreshTriedBluetooth || !palaBluetoothEnabled() || !notePeerCount()) return false;
     homeRefreshTriedBluetooth = true;
-    return startBluetoothSync();
+    if (!startBluetoothSync()) return false;
+    showManualProbe(BacklogLink::Bluetooth);
+    return true;
   };
   if (palaPreferBluetooth() && startBle()) return true;
   if (!homeRefreshTriedWifi && palaWifiEnabled() && palaHasWifi()) {
     homeRefreshTriedWifi = true;
+    showManualProbe(BacklogLink::Wifi);
+    // The panel wait pumps USB. A complete Home exchange or a fresh HELLO
+    // can arrive before Wi-Fi association starts.
+    if (request != manualHomeRefreshRequest()) return false;
+    if (usbSyncActive() ||
+#if PALA_STAGE3
+        usbSyncChallengePending() ||
+#endif
+        ::recordingRequestedDuringSync()) {
+      homeRefreshTriedWifi = false;
+      return true;
+    }
     if (connectConfiguredWifi(8, 4500) && !::recordingRequestedDuringSync() &&
         pairedWifiBacklog(true) != WifiBacklog::Unavailable) {
       HomeRefreshResult result = HomeRefreshResult::Error;
@@ -3033,7 +3077,7 @@ void setup() {
       [](void*, esp_event_base_t, int32_t, void*) { usbBusReset.store(true); });
 #endif
   delay(40);
-  Serial.println("\n=== Pala Note " FIRMWARE_VERSION " ===");
+  Serial.println("\n=== Kubo Note " FIRMWARE_VERSION " ===");
 #if PALA_STAGE2_BENCH
   if (esp_reset_reason() == ESP_RST_SW && restartTrace.magic == kRestartPromptTraceMagic) reportRestartPrompt(true);
   restartTrace.magic = 0;

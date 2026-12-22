@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import stage2_bench as bench
 
 
-BOOT = re.compile(r"=== Pala Note v?[A-Za-z0-9._-]{1,64} ===")
+BOOT = re.compile(r"=== (?:Kubo|Pala) Note v?[A-Za-z0-9._-]{1,64} ===")
 TRANSPORTS = ("usb", "ble", "wifi")
 LINK = re.compile(r"\[BenchLink\] link=(usb|ble|wifi) phase=(transcribed|write|reconcile|confirmed|delivered) note=(\d+)")
 CUT_POINTS = ("open", "pcm", "publish", "text", "receipt")
@@ -24,7 +24,8 @@ BOOT_MARK = re.compile(r"\[RecBoot\] edge=(\d+) stage=([a-z_]{1,24}) boot_ms=(\d
 
 
 def matching_banner(line, build):
-    return line in (f"=== Pala Note {build} ===", f"=== Pala Note v{build} ===")
+    return any(line == f"=== {name} {prefix}{build} ==="
+               for name in ("Kubo Note", "Pala Note") for prefix in ("", "v"))
 
 
 class TraceLink:

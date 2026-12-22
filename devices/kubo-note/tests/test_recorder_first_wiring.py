@@ -44,6 +44,10 @@ class RecorderFirstWiring(unittest.TestCase):
         loop = firmware.split("void loop() {", 1)[1]
         self.assertIn("!backlogRequested && !backlogSyncActive && pollManualHomeRefresh(sleep.homeMs)", loop)
         self.assertIn("backlogScreen.manualConnecting && usbSyncWorking()", loop)
+        wifi_probe = firmware.split("showManualProbe(BacklogLink::Wifi);", 1)[1].split("connectConfiguredWifi(", 1)[0]
+        self.assertIn("request != manualHomeRefreshRequest()", wifi_probe)
+        self.assertIn("usbSyncChallengePending()", wifi_probe)
+        self.assertIn("::recordingRequestedDuringSync()", wifi_probe)
 
     def test_usb_idle_poll_stays_armed_for_later_manual_sync(self):
         source = (APP / "usb_sync.cpp").read_text(encoding="utf-8")

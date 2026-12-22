@@ -22,6 +22,33 @@ inline uint8_t code(const char* const (&names)[N], std::string_view value) {
   return 0;
 }
 
+// Bounded RAM-only feedback. No extra reads from the card during Home redraws.
+// Keep independent delivery failures visible when another note succeeds.
+class AccountFailures {
+ public:
+  constexpr void observe(int note, std::string_view reason) {
+    if (note <= 0) return;
+    for (auto& pending : notes_) {
+      if (pending != note) continue;
+      if (reason == "delivered" || reason == "claimed" || reason == "reconcile") pending = 0;
+      return;
+    }
+    if (reason != "account_unavailable") return;
+    for (auto& pending : notes_) {
+      if (!pending) { pending = note; return; }
+    }
+    notes_[next_] = note;
+    next_ = (next_ + 1) % notes_.size();
+  }
+  constexpr bool any() const {
+    for (int note : notes_) if (note) return true;
+    return false;
+  }
+ private:
+  std::array<int, 16> notes_{};
+  size_t next_ = 0;
+};
+
 struct Entry {
   uint32_t sequence = 0;
   uint32_t utc = 0;

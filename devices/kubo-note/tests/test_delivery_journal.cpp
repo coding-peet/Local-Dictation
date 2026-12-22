@@ -9,6 +9,19 @@
 namespace fs = std::filesystem;
 using namespace delivery_journal;
 
+constexpr bool requiresSignIn() {
+  AccountFailures failures;
+  failures.observe(1, "provider_unavailable");
+  if (failures.any()) return false;
+  failures.observe(1, "account_unavailable");
+  failures.observe(2, "account_unavailable");
+  failures.observe(2, "delivered");
+  if (!failures.any()) return false;
+  failures.observe(1, "claimed");
+  return !failures.any();
+}
+static_assert(requiresSignIn());
+
 int main() {
   assert(code(reasons, "destination_unavailable") == 1);
   assert(code(reasons, "saved") == 8);

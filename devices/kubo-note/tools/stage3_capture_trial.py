@@ -169,7 +169,7 @@ def watch(args):
                 if pending.endswith(b"\n"):
                     line = pending.strip().decode("ascii", errors="replace")
                     pending = b""
-                    require(not line.startswith(("=== Pala Note", "ESP-ROM:")), "Note restarted during collection.")
+                    require(not line.startswith(("=== Kubo Note", "=== Pala Note", "ESP-ROM:")), "Note restarted during collection.")
                     event = parse(line)
                     if event:
                         emit(event)

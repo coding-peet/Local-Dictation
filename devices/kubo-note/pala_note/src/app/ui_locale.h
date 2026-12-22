@@ -153,7 +153,7 @@ enum class WeekdayWidth { Short, Narrow };
   X(Events, "Termíny", "Terminy", "EVENTS") \
   X(FromMemory, "Zo spomienok", "Zo spomienok", "FROM MEMORY") \
   X(HoldToExit, "Podrž obe na návrat", "Podrz obe na navrat", "Hold both to exit") \
-  X(Flasher, "V Pala Flasheri", "V Pala Flasheri", "IN PALA FLASHER") \
+  X(Flasher, "V Kubo Flasheri", "V Kubo Flasheri", "IN KUBO FLASHER") \
   X(Key, "Heslo", "Heslo", "Key") \
   X(LowerMinus, "Dole −", "Dole -", "LOWER -") \
   X(NoItems, "Žiadne", "Ziadne", "NO") \
@@ -236,6 +236,7 @@ enum class WeekdayWidth { Short, Narrow };
   X(UnitKeys, "kľúče", "kluce", "keys") \
   X(UnitItems, "položky", "polozky", "items") \
   X(AuditStorage, "Kontrolujem úložisko", "Kontrolujem ulozisko", "Checking storage") \
+  X(HomeGoogleLogin, "Prihlásiť Google", "Prihlasit Google", "Google sign-in") \
   X(HomeGoogle, "Google", "Google", "Google") \
   X(HomeWaiting, "Čaká sa", "Caka sa", "Waiting")
 

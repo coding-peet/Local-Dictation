@@ -3,6 +3,8 @@
 
 #include "note_config.h"
 
+extern const char kNoteWebIcon[];
+
 bool noteAccessConfigured();
 bool noteAccessPasswordRequired();
 const note_error::Message* noteAccessSetPasswordRequired(bool required);

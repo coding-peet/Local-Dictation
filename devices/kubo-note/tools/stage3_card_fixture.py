@@ -1,4 +1,4 @@
-"""Build and verify a disposable Pala Note Stage 3 SD card fixture on a PC."""
+"""Build and verify a disposable Kubo Note Stage 3 SD card fixture on a PC."""
 
 import argparse
 import hashlib

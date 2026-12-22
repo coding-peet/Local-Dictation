@@ -30,6 +30,14 @@ class RawLink:
 
 
 class RestartTraceTest(unittest.TestCase):
+    def test_boot_detection_accepts_current_and_legacy_note_names(self):
+        for name in ("Kubo Note", "Pala Note"):
+            for prefix in ("", "v"):
+                line = f"=== {name} {prefix}build-a ==="
+                self.assertTrue(trial.BOOT.fullmatch(line))
+                self.assertTrue(trial.matching_banner(line, "build-a"))
+                self.assertFalse(trial.matching_banner(line, "build-b"))
+
     def test_same_reader_preserves_split_events_during_both_protocols(self):
         raw = RawLink(b"[RecCheck] e=3 ", b"in=16 out=16 ov=0 ok=1\r\n", b"KUBO_USB_V1 OK\n",
                       b"[RecCRC] e=3 crc=12345678\n", b"PALA_CONFIG_V1 {}\n",

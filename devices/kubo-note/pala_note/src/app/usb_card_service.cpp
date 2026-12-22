@@ -100,8 +100,8 @@ extern "C" bool palaMscIsWritable(uint8_t lun) asm("tud_msc_is_writable_cb");
 bool palaMscIsWritable(uint8_t lun) { return ready(lun); }
 
 extern "C" void tud_msc_inquiry_cb(uint8_t, uint8_t vendor[8], uint8_t product[16], uint8_t revision[4]) {
-  std::memcpy(vendor, "Pala    ", 8);
-  std::memcpy(product, "Pala Note SD    ", 16);
+  std::memcpy(vendor, "Kubo    ", 8);
+  std::memcpy(product, "Kubo Note SD    ", 16);
   std::memcpy(revision, "1.00", 4);
 }
 
@@ -161,9 +161,9 @@ void runUsbCardService() {
   usb.fw_version = 0x0100;
   usb.usb_attributes = TUSB_DESC_CONFIG_ATT_SELF_POWERED;
   usb.usb_power_ma = 500;
-  usb.manufacturer_name = "Pala";
+  usb.manufacturer_name = "Kubo";
   usb.pid = 0x0002;
-  usb.product_name = "Pala Note SD";
+  usb.product_name = "Kubo Note SD";
   usb.serial_number = serial;
   // Class, subclass and protocol are specified by the single MSC interface.
   usb_serial_jtag_ll_phy_enable_pad(false);
