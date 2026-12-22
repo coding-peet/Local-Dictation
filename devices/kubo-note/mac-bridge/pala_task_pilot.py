@@ -1,4 +1,4 @@
-"""Run one scoped Pala Note dictation test against one existing list."""
+"""Run one scoped Kubo Note dictation test against one existing list."""
 import argparse
 import json
 import re
@@ -39,7 +39,7 @@ class PalaTaskPilot(Bridge):
 
     def marker(self, doc):
         if type(doc.get("pala_note")) is not int or not isinstance(doc.get("pala_created"), str):
-            raise ValueError("Missing Pala recording identity.")
+            raise ValueError("Missing Kubo Note recording identity.")
         return "Pala Note Tasks pilot " + digest([self.list_id, doc["pala_note"], doc["pala_created"], self.expected])
 
     def dispatch(self, route, body, content_type, *, device=None):
@@ -48,7 +48,7 @@ class PalaTaskPilot(Bridge):
             if words(result["text"]) == self.expected:
                 with self.lock:
                     self.matching_audio = True
-                print("Matching Pala audio transcribed locally.", flush=True)
+                print("Matching Kubo Note audio transcribed locally.", flush=True)
             return result
 
         if route != "/v1/responses":
@@ -104,14 +104,14 @@ def main():
 
         def close_when_finished():
             if pilot.verified.wait(240):
-                stop.wait(3)  # Allow the HTTP worker to return the memory to Pala.
+                stop.wait(3)  # Allow the HTTP worker to return the memory to Kubo Note.
             stop.set()
 
         threading.Thread(target=close_when_finished, daemon=True).start()
         serve(STATE, config, Handler, pilot, stop=stop)
         if not pilot.verified.is_set():
             raise SystemExit("Timed out waiting for the agreed dictation.")
-        print(f"Pala Note task read back from {args.list_title}.", flush=True)
+        print(f"Kubo Note task read back from {args.list_title}.", flush=True)
 
 
 if __name__ == "__main__":

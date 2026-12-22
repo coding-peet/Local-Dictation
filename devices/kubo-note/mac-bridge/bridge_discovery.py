@@ -155,7 +155,7 @@ def allowed_addresses(config, addresses):
 def bridge_name(config):
     identifier = config["discovery_id"]
     if not re.fullmatch(r"pala-[0-9a-f]{24}", identifier):
-        raise ValueError("Invalid Pala Bridge identity.")
+        raise ValueError("Invalid Kubo Bridge identity.")
     return identifier + ".local"
 
 
@@ -227,7 +227,7 @@ class Listener:
         self.service = None
         self.next_advertisement = 0.0
         self.refresh_discovery()
-        print(f"Pala Bridge listens on {address}:{PORT} ({self.hostname}).", flush=True)
+        print(f"Kubo Bridge listens on {address}:{PORT} ({self.hostname}).", flush=True)
 
     def refresh_discovery(self):
         if self.mdns is not None or time.monotonic() < self.next_advertisement:

@@ -21,7 +21,7 @@ from pair import activate_installer_pair, pair, STATE, WINDOWS_DICTATION_MODEL
 ROOT = Path(__file__).resolve().parents[1]
 APPLE = "Mac + iPhone (iCloud)"
 ANDROID = "PC + Galaxy A55 (Google / Microsoft)"
-STOCK = "Pala 2.0 s vlastným OpenAI API kľúčom"
+STOCK = "Kubo Note s vlastným OpenAI API kľúčom"
 
 
 def available_profiles(root, state, platform):
@@ -166,7 +166,7 @@ class Installer:
         self.messages = queue.Queue()
         self.busy = False
         self.bridge = None
-        window.title("Pala Note 2.0 – inštalácia")
+        window.title("Kubo Note – inštalácia")
         box = ttk.Frame(window, padding=14)
         box.pack(fill="both", expand=True)
         self.box = box
@@ -237,9 +237,9 @@ class Installer:
     def account(self, provider):
         if self.busy: return
         if not (STATE / "config.json").exists():
-            messagebox.showinfo("Pala", "Najprv použi Zostaviť v profile pre Galaxy."); return
+            messagebox.showinfo("Kubo Note", "Najprv použi Zostaviť v profile pre Galaxy."); return
         if json.loads((STATE / "config.json").read_text()).get("destination") != "google":
-            messagebox.showinfo("Pala", "Najprv zostav profil pre Galaxy."); return
+            messagebox.showinfo("Kubo Note", "Najprv zostav profil pre Galaxy."); return
         name = "google-client.json" if provider == "google" else "microsoft.json"
         if not (STATE / name).exists():
             file = filedialog.askopenfilename(title="Vyber " + name, filetypes=[("JSON", "*.json")])
@@ -290,7 +290,7 @@ class Installer:
         if self.busy: return
         profile, port = self.profile.get(), self.port.get()
         if profile not in self.profiles:
-            messagebox.showerror("Pala", "Vyber dostupný profil. Profil iCloud vyžaduje pomocné nástroje pre macOS.")
+            messagebox.showerror("Kubo Note", "Vyber dostupný profil. Profil iCloud vyžaduje pomocné nástroje pre macOS.")
             return
         serial = None
         pairing = (None, None, None, firmware_target(profile))
@@ -375,9 +375,9 @@ class Installer:
     def start_bridge(self):
         if self.busy: return
         if self.profile.get() not in self.profiles:
-            messagebox.showinfo("Pala", "Najprv vyber dostupný profil."); return
+            messagebox.showinfo("Kubo Note", "Najprv vyber dostupný profil."); return
         if self.profile.get() == STOCK:
-            messagebox.showinfo("Pala", "Tento profil komunikuje priamo s OpenAI."); return
+            messagebox.showinfo("Kubo Note", "Tento profil komunikuje priamo s OpenAI."); return
         if self.bridge and self.bridge.poll() is None: return
         self.bridge = subprocess.Popen([sys.executable, "-u", str(ROOT / "mac-bridge/bridge.py")],
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")

@@ -1,4 +1,4 @@
-"""Route one already transcribed Pala recording to approved Google targets."""
+"""Route one already transcribed Kubo Note recording to approved Google targets."""
 import argparse
 import contextlib
 from collections import Counter
@@ -156,10 +156,10 @@ def classify_transcript(text):
 
 def _recording_identity(device_id, note, text):
     if not isinstance(device_id, str) or not device_id.strip() or type(note) is not int or note <= 0:
-        raise ValueError("Pala device and note identity are required.")
+        raise ValueError("Kubo Note device and note identity are required.")
     text = canonical(text)
     if not text or len(text.encode("utf-8")) > 32000 or "\x00" in text:
-        raise ValueError("The saved transcript is empty or exceeds the Pala text limit.")
+        raise ValueError("The saved transcript is empty or exceeds the Kubo Note text limit.")
 
     # Normalize the original text so a Companion export and a USB replay
     # from the same recording generate the same identity.
@@ -432,7 +432,7 @@ class DeliveryQueue:
                 "SELECT kind, captured, body, status, target_id FROM google_actions WHERE id=?",
                 (key,)).fetchone()
             if row is None:
-                raise ValueError("Unknown Pala delivery.")
+                raise ValueError("Unknown Kubo Note delivery.")
             kind, captured, body, status, previous_target = row
             if status != "pending":
                 return "uncertain" if status == "sending" else status
@@ -468,7 +468,7 @@ class DeliveryQueue:
             row = db.execute("SELECT kind, status, target_id FROM google_actions WHERE id=?",
                              (key,)).fetchone()
         if row is None:
-            raise ValueError("Unknown Pala delivery.")
+            raise ValueError("Unknown Kubo Note delivery.")
         kind, status, target_id = row
         if status not in ("sending", "uncertain"):
             return status
@@ -883,7 +883,7 @@ def deliver_google(state, zone, kind, target, captured, text, key):
     from google_tasks import insert_plain_task, settle_clean_task
 
     if kind != "shopping" and len(text) > 8192:
-        raise DestinationUnavailable("The Pala note exceeds the Google Tasks details limit.")
+        raise DestinationUnavailable("The note exceeds the Google Tasks details limit.")
     with _api(state, "tasks", "v1", TASKS_SCOPE, "google-tasks-token.json") as api:
         _verify_task_list(api, target)
         if kind == "shopping":
@@ -979,9 +979,9 @@ class UsbGoogleDelivery:
                 outcome = self.queue.deliver(
                     key, bindings, self._send, resolve_list=lambda title: bound_task_list(self.state, title, spoken=True))
                 if outcome == "done":
-                    print("Pala Google delivery confirmed.", flush=True)
+                    print("Kubo Note Google delivery confirmed.", flush=True)
             except Exception as error:
-                print(f"Pala Google delivery deferred ({type(error).__name__}).",
+                print(f"Kubo Note Google delivery deferred ({type(error).__name__}).",
                       file=sys.stderr, flush=True)
 
     def _send(self, kind, target, captured, text, key):
@@ -1018,9 +1018,9 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--transcript", type=Path, help="One existing UTF-8 Pala TXT export.")
-    source.add_argument("--usb-port", help="Read the existing TXT directly from a paired Pala.")
-    parser.add_argument("--note", type=int, required=True, help="Original Pala note number.")
+    source.add_argument("--transcript", type=Path, help="One existing UTF-8 Kubo Note TXT export.")
+    source.add_argument("--usb-port", help="Read the existing TXT directly from a paired Kubo Note.")
+    parser.add_argument("--note", type=int, required=True, help="Original note number on Kubo Note.")
     parser.add_argument("--captured", help="Original recording timestamp with its UTC offset.")
     destination = parser.add_mutually_exclusive_group()
     destination.add_argument("--task-list", help="Exact approved Tasks list for a one-note task trial.")
@@ -1054,7 +1054,7 @@ def main():
             config = json.loads((STATE / "config.json").read_text(encoding="utf-8-sig"))
             devices = config.get("device_tokens", {})
             if len(devices) != 1:
-                raise ValueError("The transcript must be bound to one identified, paired Pala.")
+                raise ValueError("The transcript must be bound to one identified, paired Kubo Note.")
             device = next(iter(devices))
         bindings = None
         if args.task_list is not None:

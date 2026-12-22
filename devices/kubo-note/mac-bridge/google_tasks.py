@@ -108,7 +108,7 @@ def _split_notes(notes):
                 and not _contains_note_marker(user_notes)
                 and block == _note_block(previous_purchase, actions)):
             return user_notes, previous_purchase, actions
-    raise ValueError("Google Tasks contains damaged Pala Note delivery metadata.")
+    raise ValueError("Google Tasks contains damaged Kubo Note delivery metadata.")
 
 
 def _write_notes(user_notes, previous_purchase, actions):

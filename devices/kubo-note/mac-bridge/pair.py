@@ -112,7 +112,7 @@ def pair(state, header, args):
 #define PALA_BRIDGE_TOKEN "{token}"
 static const char PALA_BRIDGE_CERT[] = R"PEM({discovery_cert})PEM";
 ''')
-    print("Párovanie pripravené. Zostav a nahraj firmvér Pala Note 2.0.")
+    print("Párovanie pripravené. Zostav a nahraj firmvér Kubo Note.")
     return token
 
 
@@ -139,7 +139,7 @@ if __name__ == "__main__":
     p.add_argument("--ip", required=True)
     p.add_argument("--allow-network", action="append", dest="networks", default=[],
                    help="Also listen and advertise on this approved private IPv4 CIDR.")
-    p.add_argument("--device-id", required=True, help="Stable local ID of the Pala being paired.")
+    p.add_argument("--device-id", required=True, help="Stable local ID of the Kubo Note being paired.")
     p.add_argument("--model", required=True)
     p.add_argument("--lat", required=True, type=float)
     p.add_argument("--lon", required=True, type=float)

@@ -19,7 +19,7 @@ public final class Shopping extends Activity {
 
     public void onCreate(Bundle b) {
         super.onCreate(b);
-        setTitle("Pala Nákup");
+        setTitle("Kubo Nákup");
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         draw();
     }
@@ -41,7 +41,7 @@ public final class Shopping extends Activity {
         panel = new LinearLayout(this); panel.setPadding(24, 24, 24, 24); panel.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(panel); setContentView(scroll);
         TextView title = new TextView(this);
-        title.setText("Pala Nákup");
+        title.setText("Kubo Nákup");
         title.setTextAppearance(android.R.style.TextAppearance_Material_Title);
         panel.addView(title);
         status = new TextView(this); status.setText(message); panel.addView(status);
@@ -64,7 +64,7 @@ public final class Shopping extends Activity {
                 for (int i = notes.length() - 1; i >= 0; i--) {
                     String text = notes.getJSONObject(i).getString("title");
                     String excerpt = text.substring(0, Math.min(48, text.length()));
-                    button("Do Keep: " + excerpt, () -> share("Pala Note", text));
+                    button("Do Keep: " + excerpt, () -> share("Kubo Note", text));
                 }
             } catch (JSONException ignored) {}
             if (Store.prefs(this).getBoolean("arrival", false)) {

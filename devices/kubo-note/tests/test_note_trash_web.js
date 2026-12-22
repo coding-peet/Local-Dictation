@@ -326,7 +326,18 @@ test('Wi-Fi password submission shows only pending status while native POST proc
   const loginIcon = /rel='icon'[^>]+href='data:image\/png;base64,([^']+)'/.exec(access);
   assert.ok(settingsIcon && loginIcon, 'both pages include a PNG favicon');
   assert.equal(loginIcon[1], settingsIcon[1]);
-  assert.equal(Buffer.from(settingsIcon[1], 'base64').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const portal = fs.readFileSync(path.join(__dirname, '..', 'pala_note', 'src', 'app', 'network.cpp'), 'utf8');
+  assert.match(access, /void sendLogin\([\s\S]*?\+ kNoteWebIcon \+/);
+  assert.match(portal, /static String portalPageStart\([\s\S]*?\+ kNoteWebIcon \+/);
+  assert.ok(portal.includes("img-src data:; media-src 'self';"));
+  const app = path.join(__dirname, '..', '..', '..', 'src', 'LocalDictation.App');
+  const waveform = fs.readFileSync(path.join(app, 'Assets', 'waveform-32.png')).toString('base64');
+  assert.ok(settingsIcon[1] === waveform, 'settings and sign-in use the Local Dictation waveform');
+  for (const file of [path.join(__dirname, '..', 'mac-bridge', 'note_archive.html'),
+                      path.join(app, 'Help', 'index.html')]) {
+    const icon = /rel="icon"[^>]+href="data:image\/png;base64,([^"]+)"/.exec(fs.readFileSync(file, 'utf8'));
+    assert.ok(icon && icon[1] === waveform, path.basename(file) + ' uses the Local Dictation waveform');
+  }
   assert.ok(access.includes("img-src data:"));
   assert.match(settings, /prefers-reduced-motion: reduce/);
   assert.match(access, /prefers-reduced-motion: reduce/);

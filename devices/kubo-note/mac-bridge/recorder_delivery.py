@@ -152,7 +152,7 @@ class Delivery:
             return settle_task_actions(self.actions, mode, write, read)
         except Exception as error:
             # A provider failure cannot grant another write or starve other recordings.
-            print(f"Pala recorder delivery pending ({type(error).__name__}).", file=sys.stderr, flush=True)
+            print(f"Kubo Note recorder delivery pending ({type(error).__name__}).", file=sys.stderr, flush=True)
             return False
 
 
@@ -279,7 +279,7 @@ class CalendarDelivery:
                 raise
             return True
         except Exception as error:
-            print(f"Pala Calendar delivery pending ({type(error).__name__}).", file=sys.stderr, flush=True)
+            print(f"Kubo Note Calendar delivery pending ({type(error).__name__}).", file=sys.stderr, flush=True)
             return False
 
 
@@ -478,7 +478,7 @@ def settle_recorder_delivery(state, device, note, plan, mode):
         shopping = plan.actions if isinstance(plan, Delivery) and plan.purchase else ()
         DeliveryQueue(state).record_recorder_delivery(device, note, shopping=shopping)
     except (OSError, sqlite3.Error) as error:
-        print(f"Pala delivery confirmation pending ({type(error).__name__}).", file=sys.stderr, flush=True)
+        print(f"Kubo Note delivery confirmation pending ({type(error).__name__}).", file=sys.stderr, flush=True)
         return False
     return True
 

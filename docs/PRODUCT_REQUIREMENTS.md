@@ -70,12 +70,12 @@ punctuation, whitespace, and Unicode must be preserved.
   model, language and voice as combinable filters. Show and clear applied
   filters without clearing the search. Keep both History categories' search
   and filters independent.
-- **Connections → Note Configuration → Note speech synthesis model** selects
-  the model for spoken answers sent through Bridge. Existing setups default
-  to their Bridge voice profile. Explicit Piper Lili and Supertonic 3 choices
-  use the local speech API with the Bridge speech permission, Slovak and the
-  model's default Note voice (Lili or F1). The desktop Read aloud selection
-  is independent.
+- **Connections → Kubo Note → Kubo Note voice** and **Read aloud** share
+  one saved model and voice. The Note picker lists installed Slovak voices
+  by name. Paired Notes use the current selection and Read aloud speed for
+  each spoken answer in Slovak through the local speech API with the Bridge
+  speech permission. Keep the existing desktop language if supported.
+  Retain legacy Bridge profiles when Read aloud settings are absent.
 - The installed Models table identifies transcription, synthesis, or both
   capabilities for each installed model.
 
@@ -963,9 +963,9 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   indicator with a glow using the current theme's accent. With Windows
   animations disabled, highlight the track with a static accent outline.
   Omit the glow in high contrast. Keep recording contents out of activity status.
-- Use Pala Note Configuration as the hardware card title. Place Enable Pala
-  sync and Open Note settings in one row below the heading, then the
-  transcription model. The settings button requires Pala sync to be on.
+- Use Kubo Note as the hardware card title. Place Enable Kubo Note
+  and Open Note settings in one row below the heading, then the
+  transcription model. The settings button requires Kubo Note to be enabled.
   Place Bridge controls and status underneath. Open the
   shared web settings from Connections and from the Note's Web Companion.
   Save the Note's display name and language on the device without changing
@@ -991,6 +991,23 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   queue. Bound task and calendar paging buffers. Preserve existing recordings,
   transcripts, tasks and completion state during index migration or repair.
   Home and recording remain available during routine index recovery.
+- Show USB, BT or Wi-Fi while connecting for manual sync. Update the label
+  on fallback. A displayed probe alone does not establish a connection.
+  During a Bluetooth recording window, offer pending recordings before
+  optional Home and weather requests. Keep settings and Home-only windows
+  separate. A Google sign-in failure leaves transcripts on the Note and
+  shows a sign-in hint with the waiting count.
+- Align the Codex and three Google sign-in indicators in one column beside
+  their buttons. Use the current theme's success, warning, accent and muted
+  colors. Keep the shapes distinct in high contrast. Show a green check
+  for verified access and a red cross for missing or denied access.
+  Read local Codex CLI sign-in once when Bridge settings load and on
+  **Check Codex sign-in**. Run this check independently of Google. A CLI
+  timeout or unavailable executable leaves the result unknown.
+  Distinguish a saved grant, work in progress and an inconclusive network
+  check. Expose status details to screen readers and on hover. Check only
+  the newly signed-in service after consent. Keep the explicit check for
+  all three services and keep opening Connections local.
 - Keep a manual sync request in the current awake session while its queue
   is being recovered. Holding REC during a sync takes priority over the
   active transport. Resume the interrupted item first and then include the
@@ -1213,8 +1230,8 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   labeled **Signing in…** until the request completes. Use the Note theme
   and respect reduced-motion preferences. Restore the form with the error
   on failure. Open the authenticated view on success.
-- Show the Kubo Note logo as the browser tab icon on the Note pages,
-  including sign-in.
+- Use the Local Dictation waveform as the browser tab icon for Help,
+  Note settings, sign-in and the recording archive.
 - At an estimated battery level of 10% or less, show an exclamation mark
   inside the empty battery icon to indicate that the Note needs charging.
 
@@ -1336,10 +1353,19 @@ Retest sign-in over Bluetooth with Wi-Fi disabled and USB disconnected.
   offline snapshot for up to 24 hours. Workspace MCP read access requests
   only Tasks read access and Calendar events read access. Ask Kubo can search
   the web and read tasks on request. Account writes use dictation and sync.
+- Recognize natural spoken public questions, including Slovak question forms
+  such as "Aká", "Aké", "Ktorým" and a leading "Kubo, povedz mi". Send only
+  the question to public search. Keep personal task reads separate and never
+  fall back to web search for private requests. Speak a short answer without
+  Markdown or URLs. A held REC press takes priority during transcription,
+  web search and playback. Bound network waits and reject incomplete replies.
 - In Windows Connections, allow enrollment and repair of the dedicated read-only
   Workspace grant. Verify online access to the paired Note's selected list and
   primary calendar before replacing the grant. Show its status separately from
   Tasks and Calendar delivery sign-in, even when transcript delivery is off.
+  Show confirmed sign-in failures above Advanced in Connections, name each
+  affected Google service and link to its sign-in controls. Reading the local
+  status must not trigger an online check or treat a saved grant as verified.
 - Open the enabled monthly overviews with the upper button on Home, then
   advance to Calendar and Saved items. The lower button opens Saved items
   directly from Home.

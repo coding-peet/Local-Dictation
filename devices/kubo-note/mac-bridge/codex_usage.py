@@ -86,7 +86,7 @@ def read_codex_rate_limits():
 
         try:
             send({"id": 1, "method": "initialize",
-                  "params": {"clientInfo": {"name": "pala_note", "title": "Pala Note", "version": "1.0.0"}}})
+                  "params": {"clientInfo": {"name": "pala_note", "title": "Kubo Note", "version": "1.0.0"}}})
             receive(1)
             send({"method": "initialized"})
             send({"id": 2, "method": "account/rateLimits/read"})

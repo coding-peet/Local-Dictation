@@ -32,5 +32,5 @@ Set-Location (Join-Path $PSScriptRoot 'samsung')
 & "$env:JAVA_HOME\bin\java.exe" -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug
 if ($LASTEXITCODE -ne 0) { throw 'Vytvorenie APK zlyhalo.' }
 $dest = Join-Path $env:LOCALAPPDATA 'PalaBridge'
-Copy-Item app/build/outputs/apk/debug/app-debug.apk (Join-Path $dest 'Pala-Nakup.apk') -Force
+Copy-Item app/build/outputs/apk/debug/app-debug.apk (Join-Path $dest 'Kubo-Nakup.apk') -Force
 Start-Process explorer.exe -ArgumentList ('"' + $dest + '"')

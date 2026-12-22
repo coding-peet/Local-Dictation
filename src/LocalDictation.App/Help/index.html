@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="description" content="Offline guide to Local Dictation for Windows: recording, live text, Review, models, shortcuts, and audio history.">
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAHoSURBVFhHzZe/S8NAFMc7uunSxC1NCg6CCr3USsVf+AMtiBRxKAgWh9KpThYHFR2KiKAgSidR/wLHTuLYRejgHyFOHXU7uWhS+17O1/YS8cFnePfevffN5XLkIpH/ZrqRiukmO9JNVtMt9qpbNlekqVn2k6ipGYkJ2K/NdCuZFxN8igSGZtonhjHTB3tHNIsVYXJomHa1rblYds1i7ygxRKLx5HJLgMkuYELomKzmCXA2CUzwYT69xLNzq2i8R5qtFehw471dn/OPmys03itRIznoCkBBP/h91QGOu2SmMzy3uIbGpRipWKACul6hoAVQcQQl4K60wx8P9z0fNhgZneJ2YlYaJ6EEwILQfzmtOMsui5OoCqD8h/Iuf64co7oeUEB5Y5OfbRekBVV9WB8JEDv4twKqPqyPBMAJYftIAHxncIKqD+sjARBYoFufPJhUBcB3CuPijJgcX0B1PSgB1HeeX1nnpWxOGiehBAwNp53TzvWpBlQcQQmAUA3gKyEJWsBBbotfFopoXIoroNP/wa6fkKK1AqyBgj6go1QB8dBOc0eAaVdhwh9Q9wSIX2SfhJBhe54AYZpp3+Kk0Kij21G/MTbwdR9EyUFT9zafn33fD+s+ExVhDem9UGbiNqvH2awqsO5P+wTbO8uoEIZ+FgAAAABJRU5ErkJggg==">
   <title>Local Dictation Help</title>
   <style>
     :root {
@@ -407,8 +408,8 @@
       <section id="settings" aria-labelledby="settings-title">
         <h2 id="settings-title">General and shortcuts</h2>
         <p>The main sections are <strong>General → Models → Dictation → Read aloud → History → Connections</strong>. General controls the app, Models manages installed resources, Dictation prepares your next recording, and History works with saved or imported results. <a href="#connections">Connections</a> manages the local speech service and the Note. Manual launch opens Dictation; Record/Stop and Help remain available from every section.</p>
-        <h3>Speech on Pala Note</h3>
-        <p>In <strong>Connections → Kubo Note → Advanced</strong>, choose <strong>Note speech synthesis model</strong> for answers spoken through Bridge. Choose Use Bridge voice profile to use your existing setup. Piper Lili and Supertonic 3 (voice F1) use the local speech service in Slovak. Install Supertonic 3 in Models and enable the speech permission for the Bridge application key before using a service model.</p>
+        <h3>Speech on Kubo Note</h3>
+        <p>Open <strong>Connections → Kubo Note → Kubo Note voice</strong> to switch voices. This also changes the model and voice in <strong>Read aloud</strong>, where you can adjust the speed and play a sample. Paired Notes use the same voice and speed for the next answer in Slovak. Install Supertonic 3 in <strong>Models</strong> for more voices. The Bridge application key needs the speech permission.</p>
         <h3>Read aloud</h3>
         <p>Set <strong>Language</strong> to <strong>Auto</strong> and use the <strong>Preferred Auto languages</strong> tags to choose your usual languages. Auto chooses among those supported by the current speech model. Clear the tags to allow all of its languages. Very short or ambiguous text can use the first supported preference. The banner shows the language used. Fixed languages use the choice you made in Language.</p>
         <p>In the main window, open <strong>Read aloud</strong> below Dictation. Choose a model, language, voice and speed, then select <strong>Play sample</strong>. Open <strong>Models → Speech synthesis</strong> to download Supertonic 3. See <a href="#test-voice">Test an installed voice</a> to mark it Tested in the table. Switch to another model before removing one currently selected for reading.</p>
@@ -470,13 +471,17 @@
           Wait for <strong>Ready · Local speech service</strong> before recording.</p>
         <p>To edit the address, open <strong>Advanced → Local service address</strong>.
           The default is <code>http://127.0.0.1:48125</code>. Bridge uses this same service.
-          TypeWhisper uses its separate service on port <code>8123</code>.
+          TypeWhisper uses the same service through the compatibility endpoint on port <code>8123</code>.
           The local speech service keeps running after the app exits.</p>
 
         <h3>Sync a paired Note</h3>
         <p>Open <strong>Connections → Kubo Note → Advanced</strong> and turn on <strong>Enable Kubo Note</strong>.
-          Older versions call this switch <strong>Enable Note sync</strong> or <strong>Enable Pala integration</strong>.
+          Older versions call this switch <strong>Enable Note sync</strong>.
           Keep Local Dictation running and wake the Note with the lower button.</p>
+        <p>When you start sync, the Note shows USB, BT or Wi-Fi for the connection it is trying.
+          If Home shows <strong>Google sign-in</strong> above a waiting count, reconnect the
+          indicated service in Bridge settings and sync again. Keep your original recordings.
+          A current clock or usage quota does not confirm delivery to Google.</p>
         <p>In Local Dictation, go to <strong>Connections → Open Bridge settings</strong>. Choose
           <strong>Sign in to Google Tasks</strong> or <strong>Sign in to Google Calendar</strong> and
           grant access in your browser. Use the same buttons to reconnect the account.
@@ -485,9 +490,18 @@
           Select the Google account that owns the configured Saved items list and approve read access to Tasks and
           Calendar events. Bridge checks the selected list and primary calendar before it saves the sign-in.
           Use the same button to reconnect an expired grant.</p>
+        <p><strong>Check Codex sign-in</strong> refreshes the local Codex CLI status shown when Bridge settings
+          load. A check mark means that the CLI reports a ChatGPT sign-in. If a cross appears, run
+          <code>codex login</code> with ChatGPT and check again. A question mark means the check was
+          inconclusive. This check leaves Google sign-ins unchanged.</p>
         <p><strong>Check Google sign-in</strong> checks the two delivery sign-ins and the Note's separate
-          read access. <strong>Configured</strong> means a sign-in is saved. <strong>Verified</strong> means
-          the current check read successfully from Google.</p>
+          read access. Each sign-in button has its own status. A green check means verified and a red cross
+          means missing or refused access. An outlined check means saved but unchecked. A clock marks a
+          check in progress and a question mark means the result is uncertain. Point at an icon for details.
+          Signing in checks that service without changing the other two results.</p>
+        <p>When Google rejects a saved sign-in, <strong>Connections → Kubo Note</strong> lists the affected
+          services. Select <strong>Open Google sign-in</strong> and sign in again for each listed service.
+          The notice uses local status from Bridge. Opening Connections does not contact Google.</p>
         <p>Turn on <strong>Deliver transcripts</strong> to send saved transcripts to the configured destination.
           Local transcription and the Note archive are available with delivery off.</p>
         <p>Under <strong>Kubo Note → Advanced</strong>, choose the <strong>Processing model</strong> and its
@@ -563,9 +577,12 @@
           items shows open tasks from the selected list. An offline label marks a
           previously loaded view.</p>
         <p>Hold the lower button to <strong>Ask Kubo</strong> and release it when you finish
-          speaking. On Stage 3 you can ask a public question or ask to read scheduled
-          tasks. Use dictation and sync for account changes. Hold upper <strong>REC</strong>
-          during a spoken answer to interrupt playback and start recording.</p>
+          speaking. On Stage 3, connect to your paired Bridge over Wi-Fi and ask a
+          public question such as “Which river flows through Bratislava?” Kubo searches
+          the web and speaks a short answer without reading links aloud. You can also
+          ask Kubo to read your scheduled tasks. Use dictation and sync for account
+          changes. Hold the upper <strong>REC</strong> button during transcription,
+          search or playback to start recording.</p>
         <p>In <strong>Recording sync</strong>, choose <strong>Immediately on wake</strong>,
           <strong>After recording</strong>, <strong>Before sleep</strong> (default),
           or <strong>Manual only</strong>. Before sleep allows up to two extra minutes
