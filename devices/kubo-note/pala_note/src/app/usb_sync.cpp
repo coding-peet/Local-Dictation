@@ -9,6 +9,7 @@
 #include "record.h"
 #include "provider.h"
 #include "usb_data_frame.h"
+#include "usb_workspace_retry.h"
 
 namespace {
 constexpr const char* kPrefix = "KUBO_USB_V1 ";
@@ -140,6 +141,9 @@ struct WorkspaceUpload {
   String digest;
   String body;
 } workspaceUpload;
+#if PALA_STAGE3
+UsbWorkspaceRetry workspaceRetry;
+#endif
 #endif
 
 String notePath(int number, const char* extension) {
@@ -1363,8 +1367,16 @@ void handleCommand(const String& command, const String& first, const String& sec
       homeChanged = true;
     }
 #endif
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+    const uint32_t upload = workspaceUpload.request;
+    const bool received = workspaceUpload.body.length() != 0;
+#endif
     resetSession();
     reply("OK");
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+    workspaceRetry.closed(millis(), link == Link::Usb, manualHomeRefreshRequest(),
+                          workspaceCalendarRefreshRequest(), upload, received);
+#endif
   }
 #if PALA_WORKSPACE_CALENDAR
   else if (command == "WORKSPACE-REQUEST" && first.isEmpty() && second.isEmpty()) reportWorkspaceRequest();
@@ -1489,6 +1501,11 @@ bool syncActive(Link link) {
 
 bool usbSyncActive() { return syncActive(Link::Usb); }
 #if PALA_STAGE3
+#if PALA_WORKSPACE_CALENDAR
+bool usbWorkspaceRetryPending() {
+  return workspaceRetry.pending(millis(), manualHomeRefreshRequest(), workspaceCalendarRefreshRequest());
+}
+#endif
 bool usbSyncChallengePending() {
   return owner == Link::Usb && !authenticated && !hostNonce.isEmpty() && millis() - activityAt < kChallengeMs;
 }
@@ -1548,7 +1565,12 @@ bool pollBluetoothOrganization() {
   return true;
 }
 
-void cancelUsbSync() { if (owner == Link::Usb) resetSession(); }
+void cancelUsbSync() {
+#if PALA_STAGE3 && PALA_WORKSPACE_CALENDAR
+  workspaceRetry.cancel();
+#endif
+  if (owner == Link::Usb) resetSession();
+}
 int activeUsbOrBluetoothNote() {
   if (owner == Link::Bluetooth && bluetoothBacklog.planned) return bluetoothBacklog.current();
   if (selectedNote > 0) return selectedNote;

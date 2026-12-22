@@ -1,5 +1,6 @@
 #include "stage3_archive_host.h"
 #include "home_refresh_result.h"
+#include "usb_workspace_retry.h"
 #include <cassert>
 
 constexpr bool PALA_RECORDER_FIRST = true;
@@ -37,7 +38,38 @@ String proof(String role) { role.resize(64, '.'); return role; }
 
 void report(const String& value) { reportHomeResult(value, proof("home-result " + value)); }
 
+static void testUsbWorkspaceRetry() {
+  UsbWorkspaceRetry retry;
+  constexpr uint32_t start = UINT32_MAX - 300;
+  retry.closed(start, false, 17, 9, 9, true);  // Bluetooth.
+  retry.closed(start, true, 0, 9, 9, true);    // Automatic refresh.
+  retry.closed(start, true, 17, 9, 7, true);   // Superseded upload.
+  retry.closed(start, true, 17, 9, 9, false);  // BEGIN without a PUT.
+  assert(!retry.pending(start, 17, 9));
+
+  retry.closed(start, true, 17, 9, 9, true);
+  assert(retry.pending(start + 11, 17, 9));    // Immediate reopen.
+  retry.closed(start + 50, true, 17, 9, 0, false);
+  assert(retry.pending(start + 2000, 17, 9));  // Next watcher poll.
+  retry.closed(start + 2300, true, 17, 9, 0, false);
+  assert(retry.pending(start + 2399, 17, 9));
+  assert(!retry.pending(start + 2400, 17, 9));
+
+  // Another real partial upload of this same request gets its own window.
+  retry.closed(5000, true, 17, 9, 9, true);
+  retry.closed(7000, true, 17, 9, 9, true);
+  assert(retry.pending(9000, 17, 9));
+  assert(!retry.pending(9001, 18, 9));
+  assert(!retry.pending(9002, 17, 9));
+  retry.closed(10000, true, 18, 11, 11, true);
+  assert(!retry.pending(10001, 18, 13));
+  retry.closed(11000, true, 18, 13, 13, true);
+  retry.cancel();
+  assert(!retry.pending(11001, 18, 13));
+}
+
 int main() {
+  testUsbWorkspaceRetry();
   const String dashboard = "h2,17,0,-";
   const auto store = [](const String& value) { return storeDeliveryCounts(value, proof("delivery " + value)); };
   const auto save = [&] { return store(dashboard); };

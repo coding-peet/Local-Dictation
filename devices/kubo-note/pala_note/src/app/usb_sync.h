@@ -6,6 +6,9 @@ bool recordingSyncAllowed();
 bool usbSyncActive();
 #if PALA_STAGE3
 bool usbSyncChallengePending();
+#if PALA_BRIDGE_DISCOVERY && PALA_WORKSPACE_CALENDAR
+bool usbWorkspaceRetryPending();
+#endif
 bool recordingWorkDue(int note);
 bool takeManualRecordingRetry(int note);
 #endif

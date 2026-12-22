@@ -726,6 +726,7 @@ void requestBacklogSync() {
 }
 
 uint32_t homeRefreshStartedAt = 0;
+constexpr uint32_t kHomeRefreshProbeMs = 35000;
 bool homeRefreshProbing = false;
 bool homeRefreshTriedBluetooth = false;
 bool homeRefreshTriedWifi = false;
@@ -2411,7 +2412,7 @@ bool pollManualHomeRefresh(uint32_t homeSleepMs) {
     homeRefreshStartedAt = now;
   }
   const uint32_t age = now - homeRefreshStartedAt;
-  if (now - lastActivityMs >= homeSleepMs || age >= 35000) {
+  if (now - lastActivityMs >= homeSleepMs || age >= kHomeRefreshProbeMs) {
     completeManualHomeRefresh(request);
     return false;
   }
@@ -3570,6 +3571,16 @@ void loop() {
         !noteSettingsRecentlyActive(millis(), sleep.companionMs)) {
       beginRecordingSync(SyncTiming::BeforeSleep);
     }
+#if PALA_STAGE3 && PALA_BRIDGE_DISCOVERY && PALA_WORKSPACE_CALENDAR
+    // Keep the normal loop pumping USB before a blocking queue or radio stage.
+    // Input, an open BLE link and the existing sleep and manual deadlines win.
+    if (!bluetoothOpen && usbDataConnected && usbWorkspaceRetryPending() && !sleepInputPending() &&
+        millis() - lastActivityMs < sleep.homeMs &&
+        (!homeRefreshProbing || millis() - homeRefreshStartedAt < kHomeRefreshProbeMs)) {
+      delay(2);
+      return;
+    }
+#endif
     // Deliver queued recordings before probing separately for Home metadata.
     if (!bluetoothOpen && !backlogRequested && !backlogSyncActive && pollManualHomeRefresh(sleep.homeMs)) {
       if (pendingPriorityRecording()) return;

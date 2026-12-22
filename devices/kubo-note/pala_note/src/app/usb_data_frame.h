@@ -19,5 +19,8 @@ constexpr void writeUsbDataFrame(SerialPort& port, const std::uint8_t* data, std
   // Drain even short replies. A separate empty line also ends a burst
   // whose last USB packet was full. Never reissue the command or its reply.
   port.flush();
-  port.write(static_cast<std::uint8_t>('\n'));
+  // The delimiter is a separate CDC write and can also be rejected.
+  // Retry only that byte once, so a stalled host cannot trap the loop.
+  constexpr std::uint8_t delimiter = '\n';
+  if (port.write(delimiter) == 0) port.write(delimiter);
 }

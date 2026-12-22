@@ -11,6 +11,23 @@ def between(text, start, end):
 
 
 class RecordingSyncInterruptWiring(unittest.TestCase):
+    def test_interrupted_workspace_yields_to_normal_input_and_usb_polling(self):
+        close = between(USB, 'else if (command == "CLOSE"', 'else if (command == "WORKSPACE-REQUEST"')
+        self.assertLess(close.index("workspaceUpload.body.length()"), close.index("resetSession();"))
+        self.assertLess(close.index('reply("OK")'), close.index("workspaceRetry.closed("))
+        self.assertIn("link == Link::Usb", close)
+        self.assertIn("workspaceRetry.cancel()", between(USB, "void cancelUsbSync()", "int activeUsbOrBluetoothNote()"))
+        loop = MAIN.split("void loop() {", 1)[1]
+        wait = loop.index("usbWorkspaceRetryPending()")
+        for first in ("recordBeforeResumingSync()", "pollUsbBacklog()", "pollBluetoothSync()", "handleIdle()"):
+            self.assertLess(loop.index(first), wait)
+        self.assertLess(wait, loop.index("pollManualHomeRefresh("))
+        self.assertLess(wait, loop.index("handleBackgroundBrain("))
+        guard = between(loop, "if (!bluetoothOpen && usbDataConnected && usbWorkspaceRetryPending()", "}")
+        for check in ("!sleepInputPending()", "lastActivityMs < sleep.homeMs", "homeRefreshStartedAt", "return;"):
+            self.assertIn(check, guard)
+        self.assertNotIn("pollUsbBacklog()", guard)
+
     def test_idle_sleep_replaces_stale_sync_screen_before_drawing_the_lock(self):
         loop = MAIN.split("void loop() {", 1)[1]
         sleep_gate = between(loop, "!waitingManualSync && !agendaMaintenanceActive &&",

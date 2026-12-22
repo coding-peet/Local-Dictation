@@ -171,6 +171,7 @@ static void testUsbReplyFrame() {
   struct Port {
     std::string bytes;
     size_t firstWrite;
+    unsigned blockedEnds, endAttempts = 0;
     bool flushed = false, terminated = false;
     size_t write(const uint8_t* src, size_t count) {
       assert(!flushed);
@@ -180,18 +181,25 @@ static void testUsbReplyFrame() {
     }
     void flush() { flushed = true; }
     size_t write(uint8_t byte) {
-      assert(flushed && byte == '\n');
+      assert(flushed && !terminated && byte == '\n');
+      if (++endAttempts <= blockedEnds) return 0;
       terminated = true;
       return 1;
     }
   };
-  for (size_t size : {64u, 128u, 3110u}) {
+  for (size_t size : {59u, 64u, 128u, 192u, 3110u}) {
     std::string frame(size, 'x');
     frame.front() = frame.back() = '\n';
     for (size_t first : {size_t(32), size}) {
-      Port port{{}, first};
-      writeUsbDataFrame(port, reinterpret_cast<const uint8_t*>(frame.data()), frame.size());
-      assert(port.bytes == frame && port.terminated);
+      // A full write does not guarantee that the separate LF is accepted.
+      // Retry a dropped LF once. A disconnected host must not stall the loop.
+      for (unsigned blocked : {0u, 1u, 2u}) {
+        Port port{{}, first, blocked};
+        writeUsbDataFrame(port, reinterpret_cast<const uint8_t*>(frame.data()), frame.size());
+        assert(port.bytes == frame && port.flushed);
+        assert(port.endAttempts == (blocked ? 2u : 1u));
+        assert(port.terminated == (blocked < 2));
+      }
     }
   }
 }
