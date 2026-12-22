@@ -140,7 +140,7 @@ def main():
     if args.display_pages:
         start = sketch.index("void advanceDisplayPage(bool fromHome) {")
         stop = sketch.index("void enterAquarium()", start)
-        input_start = sketch.index("void handleAgenda() {")
+        input_start = sketch.index("CompanionEntry pollCompanionEntry() {")
         input_stop = sketch.index("#if PALA_BRIDGE_DISCOVERY\nbool yieldBacklogToUsb()", input_start)
         args.display_pages.write_text(sketch[start:stop] + sketch[input_start:input_stop],
                                       encoding="utf-8", newline="\n")

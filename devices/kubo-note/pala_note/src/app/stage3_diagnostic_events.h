@@ -47,6 +47,9 @@ class ButtonPlayback {
     if (name == "triple") {
       steps_ = triple;
       size_ = std::size(triple);
+    } else if (name == "recover") {
+      steps_ = recover;
+      size_ = std::size(recover);
     } else if (name == "companion") {
       steps_ = companion;
       size_ = std::size(companion);
@@ -84,6 +87,7 @@ class ButtonPlayback {
   static constexpr Step upper[] = {{1, 70, false}, {0, 0, false}};
   static constexpr Step lower[] = {{2, 70, false}, {0, 0, false}};
   static constexpr Step triple[] = {{1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 0, false}};
+  static constexpr Step recover[] = {{3, 16000, false}, {0, 0, false}};
   static constexpr Step companion[] = {{3, 3600, false}, {0, 40000, false}, {3, 3600, true}, {0, 0, false}};
   const Step* steps_ = nullptr;
   std::size_t index_ = 0;

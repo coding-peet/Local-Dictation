@@ -10,6 +10,7 @@
 #include "bridge_client.h"
 #include "display_pages.h"
 #include "memory_telemetry.h"
+#include "app_recovery.h"
 #include "note_peers.h"
 #include "notes.h"
 #include "record.h"
@@ -483,6 +484,9 @@ void dispatch(JsonVariantConst request, NoteConfigTransport link, bool authentic
       } else fillResult(result, &note_error::ErrDeviceBusy);
     }
   }
+  else if (op == "pair.enableBle" && PALA_STAGE3 && state == STATE_TRANSFER) {
+    fillResult(result, &note_error::ErrDeviceBusy);
+  }
   else if (op == "pair.enableBle" && bluetoothEnrollmentAvailable()) {
     if (state != STATE_IDLE && state != STATE_TRANSFER) {
       fillResult(result, &note_error::ErrDeviceBusy);
@@ -648,6 +652,7 @@ bool noteSettingsRecentlyActive(uint32_t now, uint32_t idleMs) {
 
 void noteSettingsHttp(WebServer& server) {
   const auto servePage = [&server]() {
+    app_recovery::SafeWindow pageWatch;
     server.sendHeader("Cache-Control", "no-store");
     server.sendHeader("X-Frame-Options", "DENY");
     server.sendHeader("Content-Security-Policy",
@@ -663,6 +668,7 @@ void noteSettingsHttp(WebServer& server) {
     sendJson(server, samePage ? 200 : 403, samePage ? F("{\"connected\":true}") : F("{\"connected\":false}"));
   });
   server.on("/api/note-settings", HTTP_GET, [&server]() {
+    app_recovery::SafeWindow settingsWatch;
     if (server.header("X-Pala-Settings") != "1") {
       sendJson(server, 403, F("{\"ok\":false,\"errorCode\":\"ErrMissingRequestHeader\",\"error\":\"Missing settings request header.\"}"));
       return;

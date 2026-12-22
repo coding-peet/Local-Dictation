@@ -17,3 +17,5 @@ bool bluetoothEnrollmentPrompt(uint32_t& code);
 void bluetoothEnrollmentConfirm(bool accept);
 bool pollBluetoothSync();
 void stopBluetoothSync();
+// Call on the loop task after stopping the active window and before starting Wi-Fi.
+bool releaseBluetoothForWifi();

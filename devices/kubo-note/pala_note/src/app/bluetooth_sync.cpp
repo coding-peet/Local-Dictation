@@ -2,9 +2,13 @@
 #include "provider.h"
 
 #if PALA_BRIDGE_DISCOVERY
+#include "../../globals.h"
+#include "app_recovery.h"
 #include "bluetooth_audio.h"
 #include "bluetooth_archive_window.h"
 #include "bluetooth_handshake.h"
+#include "bluetooth_handoff.h"
+#include "network.h"
 #include "note_config.h"
 #include "note_peers.h"
 #include "usb_sync.h"
@@ -14,15 +18,19 @@
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
+#include <WiFi.h>
 #include <atomic>
 #include <cstring>
+#include <esp_bt_main.h>
 #include <esp_gatt_common_api.h>
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <freertos/queue.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/hkdf.h>
 #include <mbedtls/md.h>
 #include <mbedtls/platform_util.h>
+#include <memory>
 #include <mutex>
 
 extern "C" {
@@ -59,17 +67,22 @@ struct Incoming {
 };
 
 QueueHandle_t input = nullptr;
-BLEServer* server = nullptr;
-BLECharacteristic* capability = nullptr;
-BLECharacteristic* response = nullptr;
-BLECharacteristic* signal = nullptr;
-BLE2902* signalConfiguration = nullptr;
+// Arduino-ESP32 3.2.0 stores non-owning pointers in the GATT maps and
+// keeps its private server pointer across deinit(false). Retain one graph
+// until createServer() replaces that pointer, then reclaim each old node.
+std::unique_ptr<BLEServer> server;
+std::unique_ptr<BLEService> noteService;
+std::unique_ptr<BLECharacteristic> capability;
+std::unique_ptr<BLECharacteristic> requestCharacteristic;
+std::unique_ptr<BLECharacteristic> response;
+std::unique_ptr<BLECharacteristic> signal;
+std::unique_ptr<BLE2902> signalConfiguration;
+RadioHandoff radio;
 std::atomic<esp_gatt_if_t> gattInterface{ESP_GATT_IF_NONE};
 std::atomic<int> connection{kDisconnected};
 std::atomic<uint32_t> connectionGeneration{0};
 std::atomic<bool> running{false};
 std::atomic<bool> overflow{false};
-std::atomic<bool> restartAdvertising{false};
 std::atomic<bool> enrollmentMode{false};
 bool deliveryMode = false;
 #if PALA_STAGE3
@@ -102,7 +115,6 @@ Capability linkCapability{};
 uint32_t connectedAt = 0;
 uint32_t advertisedAt = 0;
 uint32_t radioOffAt = 0;
-bool advertising = false;
 bool keyReady = false;
 mbedtls_gcm_context cipher;
 uint64_t sent = 0;
@@ -192,6 +204,7 @@ bool nextChunk(uint32_t generation, Incoming& chunk) {
 
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* source, esp_ble_gatts_cb_param_t* event) override {
+    radio.connected();
     const std::lock_guard<std::mutex> lock(peerMutex);
     if (!running.load() || connection.load() != kDisconnected) {
       source->disconnect(event->connect.conn_id);
@@ -233,9 +246,6 @@ class ServerCallbacks : public BLEServerCallbacks {
     numericWaiting = false;
     nativeEnrollmentSecure.store(false);
     closingPeer = false;
-    // A connect and disconnect can both occur during a single e-paper refresh.
-    // Tell the loop that connectable advertising ended even if it never saw the link.
-    restartAdvertising.store(true);
     connection.store(kDisconnected);
   }
 };
@@ -272,6 +282,12 @@ void handleGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t interface, esp_bl
     gattInterface.store(interface);
     return;
   }
+  // This hook follows the Arduino server callbacks and its peer-map update.
+  // Keep tracking physical disconnects even after the app stopped its window.
+  if (event == ESP_GATTS_DISCONNECT_EVT && server) {
+    radio.disconnected(server->getConnectedCount());
+    return;
+  }
   if (!running.load() || interface != gattInterface.load()) return;
   if (event == ESP_GATTS_MTU_EVT || event == ESP_GATTS_CONGEST_EVT) {
     const std::lock_guard<std::mutex> lock(peerMutex);
@@ -293,6 +309,14 @@ void handleGattEvent(esp_gatts_cb_event_t event, esp_gatt_if_t interface, esp_bl
 }
 
 void handleGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* parameter) {
+  if (event == ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT) {
+    radio.stopComplete(parameter->adv_stop_cmpl.status == ESP_BT_STATUS_SUCCESS);
+    return;
+  }
+  if (event == ESP_GAP_BLE_ADV_START_COMPLETE_EVT) {
+    if (parameter->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) radio.startFailed();
+    return;
+  }
   if (event != ESP_GAP_BLE_NC_REQ_EVT && event != ESP_GAP_BLE_PASSKEY_REQ_EVT &&
       event != ESP_GAP_BLE_PASSKEY_NOTIF_EVT && event != ESP_GAP_BLE_AUTH_CMPL_EVT) return;
   const auto& security = parameter->ble_security;
@@ -335,31 +359,73 @@ bool configureEnrollmentSecurity() {
          esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &keySize, sizeof(keySize)) == ESP_OK;
 }
 
+bool stackOff() {
+  return esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED &&
+         esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE;
+}
+
+bool waitForRadioIdle() {
+  return radio.waitForIdle([] { return millis(); }, [] { delay(5); });
+}
+
+bool wifiInUse() {
+  return state == STATE_TRANSFER || transferServerActive || palaBackgroundNetworkMode();
+}
+
 bool initialize() {
-  if (server) return gattInterface.load() != ESP_GATT_IF_NONE;
+  if (wifiInUse()) return false;
+  // A background probe can leave the idle station associated. Never take
+  // the network away from Companion or an in-flight transfer.
+  if (WiFi.getMode() != WIFI_OFF) {
+    if (state != STATE_IDLE) return false;
+    stopWifi();
+    if (WiFi.getMode() != WIFI_OFF) return false;
+  }
+  if (BLEDevice::getInitialized()) return server && gattInterface.load() != ESP_GATT_IF_NONE;
+  constexpr auto internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  if (!stackOff() || !canStartController(heap_caps_get_free_size(internal),
+                                         heap_caps_get_largest_free_block(internal))) return false;
+  app_recovery::SafeWindow startup;
   static ServerCallbacks serverCallbacks;
   static RequestCallbacks requestCallbacks;
   static ResponseCallbacks responseCallbacks;
 
-  input = xQueueCreate(8, sizeof(Incoming));
+  if (!input) input = xQueueCreate(8, sizeof(Incoming));
   if (!input) return false;
   BLEDevice::init(palaNoteName() + "-Note");
+  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) {
+    releaseBluetoothForWifi();  // Clear the Arduino initialized flag after partial init.
+    return false;
+  }
   BLEDevice::setMTU(kPreferredMtu);
   BLEDevice::setCustomGattsHandler(handleGattEvent);
   BLEDevice::setCustomGapHandler(handleGapEvent);
-  server = BLEDevice::createServer();
+  // The Note is the only GATT app. Reuse its ID on a fresh controller.
+  BLEDevice::m_appId = 0;
+  server.reset(BLEDevice::createServer());
   server->setCallbacks(&serverCallbacks);
-  auto* service = server->createService(BLEUUID(String(kService)), 14);
-  capability = service->createCharacteristic(BLEUUID(String(kCapability)), BLECharacteristic::PROPERTY_READ);
-  service->createCharacteristic(BLEUUID(String(kRequest)), BLECharacteristic::PROPERTY_WRITE)
-      ->setCallbacks(&requestCallbacks);
-  response = service->createCharacteristic(BLEUUID(String(kResponse)), BLECharacteristic::PROPERTY_READ);
+  noteService.reset(server->createService(BLEUUID(String(kService)), 14));
+  capability.reset(noteService->createCharacteristic(BLEUUID(String(kCapability)), BLECharacteristic::PROPERTY_READ));
+  requestCharacteristic.reset(noteService->createCharacteristic(BLEUUID(String(kRequest)), BLECharacteristic::PROPERTY_WRITE));
+  requestCharacteristic->setCallbacks(&requestCallbacks);
+  response.reset(noteService->createCharacteristic(BLEUUID(String(kResponse)), BLECharacteristic::PROPERTY_READ));
   response->setCallbacks(&responseCallbacks);
-  signal = service->createCharacteristic(BLEUUID(String(kSignal)), BLECharacteristic::PROPERTY_NOTIFY);
-  signalConfiguration = new BLE2902();
-  signal->addDescriptor(signalConfiguration);
-  service->start();
+  signal.reset(noteService->createCharacteristic(BLEUUID(String(kSignal)), BLECharacteristic::PROPERTY_NOTIFY));
+  signalConfiguration.reset(new BLE2902());
+  signal->addDescriptor(signalConfiguration.get());
+  noteService->start();
   return gattInterface.load() != ESP_GATT_IF_NONE;
+}
+
+bool beginAdvertising() {
+  if (!radio.start()) return false;
+  if (BLEDevice::getAdvertising()->start()) return true;
+  radio.startFailed();
+  return false;
+}
+
+void endAdvertising() {
+  if (radio.requestStop() && !BLEDevice::getAdvertising()->stop()) radio.stopComplete(false);
 }
 
 bool configureAdvertising(BluetoothWindow window) {
@@ -620,7 +686,8 @@ static bool startBluetoothWindow(BluetoothWindow window) {
 #endif
     return enrollmentMode.load() == enrollment && deliveryMode == delivery;
   }
-  if (!initialize() || connection.load() != kDisconnected || (enrollment && !configureEnrollmentSecurity())) return false;
+  if (!waitForRadioIdle() || connection.load() != kDisconnected || !initialize() ||
+      (enrollment && !configureEnrollmentSecurity())) return false;
   if (!configureAdvertising(window)) return false;
   enrollmentMode.store(enrollment);
   deliveryMode = delivery;
@@ -628,23 +695,20 @@ static bool startBluetoothWindow(BluetoothWindow window) {
   takeBluetoothSyncDrained();
   xQueueReset(input);
   overflow.store(false);
-  restartAdvertising.store(false);
   nativeEnrollmentCompleted.store(false);
   advertisedAt = millis();
   running.store(true);
-  advertising = BLEDevice::getAdvertising()->start();
-  if (!advertising) {
-    running.store(false);
-    enrollmentMode.store(false);
-    deliveryMode = false;
-  }
-  return advertising;
+  if (beginAdvertising()) return true;
+  running.store(false);
+  enrollmentMode.store(false);
+  deliveryMode = false;
+  return false;
 }
 
 bool startBluetoothSync() { return startBluetoothWindow(BluetoothWindow::Recordings); }
 bool startBluetoothHomeDelivery() { return startBluetoothWindow(BluetoothWindow::Delivery); }
 bool bluetoothHomeDeliveryOpen() { return running.load() && deliveryMode; }
-bool bluetoothEnrollmentAvailable() { return palaBluetoothEnabled(); }
+bool bluetoothEnrollmentAvailable() { return palaBluetoothEnabled() && !wifiInUse(); }
 #if PALA_STAGE3
 static void touchBluetoothCompanion(uint32_t idleMs) {
   if (!running.load() || !keyReady || deliveryMode || connection.load() == kDisconnected ||
@@ -687,8 +751,7 @@ void bluetoothEnrollmentConfirm(bool accept) {
 
 void stopBluetoothSync() {
   if (!running.exchange(false)) return;
-  if (advertising) BLEDevice::stopAdvertising();
-  advertising = false;
+  endAdvertising();
   disconnectLink();
 #if PALA_STAGE3
   archiveWindow.clear();
@@ -696,6 +759,26 @@ void stopBluetoothSync() {
   enrollmentMode.store(false);
   deliveryMode = false;
   resetLink();
+}
+
+bool releaseBluetoothForWifi() {
+  // Waiting for GAP and physical disconnects belongs here, outside the
+  // latency-sensitive stopBluetoothSync() path used by REC.
+  if (running.load()) return false;
+  if (!BLEDevice::getInitialized()) return stackOff();
+  endAdvertising();
+  if (!waitForRadioIdle() || connection.load() != kDisconnected) return false;
+
+  // false permits a later BLE window in this boot. The Arduino API has
+  // no return value, so keep callback data alive until both layers stop.
+  BLEDevice::deinit(false);
+  if (!stackOff()) return false;
+  gattInterface.store(ESP_GATT_IF_NONE);
+  if (input) {
+    vQueueDelete(input);
+    input = nullptr;
+  }
+  return true;
 }
 
 bool pollBluetoothSync() {
@@ -722,17 +805,15 @@ bool pollBluetoothSync() {
     return false;
   }
   if (connection.load() == kDisconnected) {
-    if (restartAdvertising.exchange(false)) advertising = false;
     if (linkCapability[0] != 0) resetLink();
 #if PALA_STAGE3
     if (archiveWindow.reconnect(now)) {
-      if (!advertising) {
+      if (radio.quiet()) {
         overflow.store(false);
-        if (!configureAdvertising(BluetoothWindow::Archive) || !BLEDevice::getAdvertising()->start()) {
+        if (!configureAdvertising(BluetoothWindow::Archive) || !beginAdvertising()) {
           stopBluetoothSync();
           return false;
         }
-        advertising = true;
       }
       return true;
     }
@@ -741,14 +822,13 @@ bool pollBluetoothSync() {
       stopBluetoothSync();
       return false;
     }
-    if (!advertising) {
+    if (radio.quiet()) {
       overflow.store(false);
-      advertising = BLEDevice::getAdvertising()->start();
+      beginAdvertising();
     }
     return true;
   }
 
-  advertising = false;
   const uint32_t generation = connectionGeneration.load();
   if (preparedGeneration != generation && !prepareLink(generation)) {
     disconnectLink(generation);
@@ -794,4 +874,5 @@ bool bluetoothEnrollmentPrompt(uint32_t&) { return false; }
 void bluetoothEnrollmentConfirm(bool) {}
 bool pollBluetoothSync() { return false; }
 void stopBluetoothSync() {}
+bool releaseBluetoothForWifi() { return true; }
 #endif

@@ -4,6 +4,7 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include <esp_partition.h>
+#include <esp_heap_caps.h>
 #include <vector>
 #include <algorithm>
 #include <atomic>
@@ -43,6 +44,7 @@ extern "C" {
 #include "src/app/note_button.h"
 #include "src/app/note_peers.h"
 #include "src/app/record.h"
+#include "src/app/app_recovery.h"
 #include "src/app/restart_maintenance.h"
 #include "src/app/rtc.h"
 #include "src/app/capture_clock.h"
@@ -146,7 +148,7 @@ bool pairingButtonsArmed = false;
 bool pairingPresented = false;
 uint32_t pairingDisplayedCode = 0;
 String pairingDisplayedPeer;
-uint32_t companionGestureStartedAt = 0;
+std::optional<uint32_t> companionGestureStartedAt;
 uint32_t nextBackgroundAttemptAt = 0;
 uint32_t backlogRequestedAt = 0;
 bool backlogRequested = false;
@@ -155,6 +157,7 @@ bool afterRecordingSyncPending = false;
 stage3_diagnostics::Trace<96> diagnosticEvents;
 const char* diagnosticScreen = "boot";
 stage3_diagnostics::ButtonPlayback diagnosticPlayback;
+std::optional<uint32_t> diagnosticStallAt;
 std::atomic<uint8_t> diagnosticButtonLevels{0};
 std::atomic<bool> diagnosticAskRecActive{false};
 std::atomic<bool> diagnosticAskRecCancel{false};
@@ -254,6 +257,7 @@ String activeDisplayPages;
 int displayPageIndex = -1;  // Events open separately from the lower button.
 uint32_t agendaShownAt = 0;
 int agendaPage = 0;
+bool recoveryMonitorReady = false;
 bool setupRequired = false;
 uint32_t setupCompanionHoldStartedAt = 0;
 int processPendingMemories(int preferredNote, int maxNotes, bool exactNoteOnly, bool retryNow);
@@ -824,6 +828,7 @@ void pollUsbBacklog() {
 }
 
 void serviceConnectingLinks() {
+  app_recovery::ProtectedWindow dispatch;
   // Only the transport pumps run during panel waits. They use the same loop
   // context as usual and never draw, including during authentication.
   pollUsbBacklog();
@@ -907,6 +912,7 @@ void showManualSyncConnecting(int total) {
 }
 
 void renderReadyHome() {
+  app_recovery::SafeWindow home;
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnosticScreen("home");
 #endif
@@ -972,8 +978,31 @@ void browseAnswerPages(const String& answer, int sourceCount) {
   }
 }
 
+bool prepareWifiRadio() {
+#if PALA_STAGE3
+  // Keep an authenticated BLE owner intact. The caller can retry later.
+  if (!releaseBluetoothForWifi()) return false;
+  if (WiFi.getMode() != WIFI_OFF) return true;
+  const auto internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const auto dma = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("wifi-free", internal);
+  traceDiagnostic("wifi-dma", dma);
+#endif
+  // RC18 used roughly 15 percentage points of internal heap to start
+  // Wi-Fi. Keep a margin for HTTP, SD DMA buffers and the recorder.
+  if (internal < 64 * 1024 || dma < 8 * 1024) {
+    Serial.printf("[WiFi] insufficient heap: internal=%u dma=%u\n", unsigned(internal), unsigned(dma));
+    return false;
+  }
+#endif
+  return true;
+}
+
 bool connectConfiguredWifi(uint8_t attempts = 20, uint32_t budgetMs = 0) {
   if (!palaWifiEnabled() || !palaHasWifi()) return false;
+  app_recovery::SafeWindow radio;
+  if (!prepareWifiRadio()) return false;
   const uint32_t startedAt = millis();
   const auto hasTime = [&] {
     return (!budgetMs || millis() - startedAt < budgetMs) &&
@@ -1011,7 +1040,7 @@ bool connectConfiguredWifi(uint8_t attempts = 20, uint32_t budgetMs = 0) {
     for (uint8_t attempt = 0; attempt < quickAttempts && hasTime() &&
          WiFi.status() != WL_CONNECTED; attempt++) delay(200);
     if (WiFi.status() == WL_CONNECTED) {
-      palaSetLastWifiSsid(quick.ssid);
+      { app_recovery::ProtectedWindow preferences; palaSetLastWifiSsid(quick.ssid); }
       checkClock();
       Serial.printf("[WiFi] quick reconnect: %s\n", quick.ssid.c_str());
       return true;
@@ -1081,7 +1110,7 @@ bool connectConfiguredWifi(uint8_t attempts = 20, uint32_t budgetMs = 0) {
          attempt < associationAttempts && hasTime() && WiFi.status() != WL_CONNECTED;
          ++attempt) delay(300);
     if (WiFi.status() == WL_CONNECTED) {
-      palaSetLastWifiSsid(selected.ssid);
+      { app_recovery::ProtectedWindow preferences; palaSetLastWifiSsid(selected.ssid); }
       checkClock();
       Serial.printf("[WiFi] connected: %s\n", selected.ssid.c_str());
       return true;
@@ -1126,6 +1155,7 @@ bool refreshCompanionConnection() {
 }
 
 void enterCompanion() {
+  app_recovery::SafeWindow companion;
   if (!palaWifiEnabled()) {
 #if PALA_STAGE3_DIAGNOSTICS
     traceDiagnostic("companion-wifi-off");
@@ -1138,7 +1168,7 @@ void enterCompanion() {
   resetActivity();
   state = STATE_TRANSFER;
   companionControls.reset();
-  companionGestureStartedAt = 0;
+  companionGestureStartedAt.reset();
   clearLatchedPresses();
   companionDisplay = {};
   companionDisplay.updateBattery(millis(), readBattery().percent);
@@ -1150,6 +1180,9 @@ void enterCompanion() {
   traceDiagnostic("panel-connecting", note_display::lastPresentationVisibleAt());
 #endif
 
+  // A disconnected Settings link may still be advertising for reconnection.
+  // Only an explicit Companion gesture retires that idle window.
+  if (!bluetoothSyncActive() && !bluetoothEnrollmentOpen()) stopBluetoothSync();
   companionUsesHotspot = !connectConfiguredWifi(12);
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnostic("companion-station", !companionUsesHotspot);
@@ -1157,6 +1190,12 @@ void enterCompanion() {
   companionApPassword = "";
   if (companionUsesHotspot) {
     stopWifi();
+    if (!prepareWifiRadio()) {
+      showError("WI-FI BUSY");
+      delay(1000);
+      returnToReady();
+      return;
+    }
     WiFi.mode(WIFI_AP);
     const String accessPointName = palaNoteName() + "-Note";
     char password[9];
@@ -1210,7 +1249,7 @@ void leaveCompanion() {
   soundBack();
   stopTransferMode();
   companionControls.reset();
-  companionGestureStartedAt = 0;
+  companionGestureStartedAt.reset();
   companionApPassword = "";
   companionNetworkName = "";
   state = STATE_IDLE;
@@ -1327,6 +1366,7 @@ bool saveHeldRecording(uint32_t recEdge) {
 }
 
 void captureMemory(uint32_t recEdge) {
+  app_recovery::ProtectedWindow save;
   portENTER_CRITICAL(&recordingButtonLock);
   const bool stopEdge = haveHandsFreeStop && recEdge == handsFreeUpperStop;
   portEXIT_CRITICAL(&recordingButtonLock);
@@ -1349,6 +1389,7 @@ void captureMemory() {
 }
 
 void askBrain() {
+  app_recovery::ProtectedWindow voice;
 #if PALA_STAGE3_DIAGNOSTICS
   traceDiagnostic("ask-kubo");
 #endif
@@ -1664,6 +1705,7 @@ void enterAquarium() {
 }
 
 void handleAquarium() {
+  app_recovery::SafeWindow animation;
   const uint32_t now = millis();
   if (bothButtonsDown()) aquariumChord = true;
   if (aquariumChord) {
@@ -1700,7 +1742,48 @@ void handleAquarium() {
   if (aquarium.scene == AquariumScene::Peek) aquarium.since = millis();
 }
 
+CompanionEntry pollCompanionEntry() {
+  // Snapshot both switches and their latest press edges together. A display
+  // refresh can hide an entire release and re-press from the foreground.
+  noInterrupts();
+  const bool upper = upperButton.rawDown;
+  const bool lower = lowerButton.rawDown;
+  const uint32_t upperAt = upperButton.lastDownAt;
+  const uint32_t lowerAt = lowerButton.lastDownAt;
+  const uint32_t now = millis();
+  if ((upper && lower) || (companionGestureStartedAt && !upper && !lower)) clearButtonHistory();
+  interrupts();
+
+  if (upper && lower) {
+    const uint32_t overlap = std::min<uint32_t>(now - upperAt, now - lowerAt);
+    if (!companionGestureStartedAt || overlap < now - *companionGestureStartedAt) {
+      // Only a continuous hold counts. Do not count time on the previous screen.
+      companionGestureStartedAt = companionGestureStartedAt ? now - overlap : now;
+#if PALA_STAGE3_DIAGNOSTICS
+      traceDiagnostic("chord-start");
+#endif
+    }
+    const uint32_t held = now - *companionGestureStartedAt;
+    if (held < COMPANION_HOLD_MS) return CompanionEntry::Tracking;
+#if PALA_STAGE3_DIAGNOSTICS
+    traceDiagnostic("chord-long", held);
+#endif
+    companionGestureStartedAt.reset();
+    return CompanionEntry::Held;
+  }
+
+  if (!companionGestureStartedAt) return CompanionEntry::None;
+  // Suppress a stray single-button action until both buttons are up.
+  if (upper || lower) return CompanionEntry::Tracking;
+#if PALA_STAGE3_DIAGNOSTICS
+  traceDiagnostic("chord-release", now - *companionGestureStartedAt);
+#endif
+  companionGestureStartedAt.reset();
+  return CompanionEntry::Released;
+}
+
 void handleIdle() {
+  app_recovery::SafeWindow home;
   if (!idleInputArmed) {
     // Fresh edges captured during a Home refresh belong to Home.
     if (upperButton.pressLatched || lowerButton.pressLatched) idleInputArmed = true;
@@ -1710,30 +1793,14 @@ void handleIdle() {
     }
   }
 
-  if (bothButtonsDown()) {
-    clearLatchedPresses();
-    if (companionGestureStartedAt == 0) {
-      companionGestureStartedAt = millis();
-#if PALA_STAGE3_DIAGNOSTICS
-      traceDiagnostic("chord-start");
-#endif
-    }
-    if (millis() - companionGestureStartedAt >= COMPANION_HOLD_MS) {
-#if PALA_STAGE3_DIAGNOSTICS
-      traceDiagnostic("chord-long", millis() - companionGestureStartedAt);
-#endif
-      soundSelect();
-      enterCompanion();
-    }
+  const auto chord = pollCompanionEntry();
+  if (chord == CompanionEntry::Tracking) return;
+  if (chord == CompanionEntry::Held) {
+    soundSelect();
+    enterCompanion();
     return;
   }
-  if (companionGestureStartedAt) {
-    if (!bothButtonsUp()) return;
-#if PALA_STAGE3_DIAGNOSTICS
-    traceDiagnostic("chord-release", millis() - companionGestureStartedAt);
-#endif
-    companionGestureStartedAt = 0;
-    clearLatchedPresses();
+  if (chord == CompanionEntry::Released) {
     resetActivity();
     if (bluetoothEnrollmentAvailable()) {
       stopBluetoothSync();
@@ -1819,16 +1886,14 @@ void handleIdle() {
 }
 
 void handleAgenda() {
-  if (bothButtonsDown()) {
-    clearLatchedPresses();
-    if (companionGestureStartedAt == 0) companionGestureStartedAt = millis();
-    if (millis() - companionGestureStartedAt >= COMPANION_HOLD_MS) enterCompanion();
+  app_recovery::SafeWindow agenda;
+  const auto chord = pollCompanionEntry();
+  if (chord == CompanionEntry::Tracking) return;
+  if (chord == CompanionEntry::Held) {
+    enterCompanion();
     return;
   }
-  if (companionGestureStartedAt) {
-    if (!bothButtonsUp()) return;
-    companionGestureStartedAt = 0;
-    clearLatchedPresses();
+  if (chord == CompanionEntry::Released) {
     agendaShownAt = millis();
     return;
   }
@@ -2513,6 +2578,7 @@ void handleCompanion() {
     maintainNoteCatalog();
   }
 #endif
+  app_recovery::SafeWindow companionControlsWatch;
   if (!palaWifiEnabled()) {
     // Give the settings reply time to leave before shutting down the radio.
     delay(250);
@@ -2527,6 +2593,7 @@ void handleCompanion() {
   }
   const uint32_t now = millis();
   if (now - lastActivityMs >= idleSleepPolicy(palaIdleSleepMinutes()).companionMs) {
+    app_recovery::ProtectedWindow sleeping;
     leaveCompanion();
     enterUltraSleep();
     return;
@@ -2542,7 +2609,10 @@ void handleCompanion() {
   if (adjustingVolume) {
     const int before = palaPlaybackVolume();
     const int volume = constrain(before + (action == CompanionAction::Louder ? 20 : -20), 20, 100);
-    if (volume != before) palaSetPlaybackVolume(volume);
+    if (volume != before) {
+      app_recovery::ProtectedWindow preferences;
+      palaSetPlaybackVolume(volume);
+    }
   }
 
   bool connectionChanged = false;
@@ -2560,9 +2630,13 @@ void handleCompanion() {
   if (adjustingVolume || connectionChanged || batteryChanged || volumeDismissed) {
     redrawCompanionHome(adjustingVolume);
   }
+#if !PALA_RECORDER_FIRST
+  // Legacy Tasks and Calendar are not served on recorder-first firmware.
+  // Scanning their index here blocks the very first HTTP request.
   if (transferServerActive && !adjustingVolume && bothButtonsUp() &&
       !buttonInputPending(upperButton) && !buttonInputPending(lowerButton) &&
       !pendingPriorityRecording()) maintainCompanionAgenda();
+#endif
 }
 
 void initializeDisplay() {
@@ -2830,6 +2904,25 @@ void releaseDiagnosticArchiveRec(void*) {
 }
 
 void pollDiagnosticInput() {
+  if (diagnosticStallAt) {
+    // A paired, development-only watchdog trial. Leave the USB session
+    // normally before pausing. No task lock, disk access or busy spin.
+    if (millis() - *diagnosticStallAt >= 3000 || !palaDeveloperModeEnabled() ||
+        state != STATE_IDLE || sleepInputPending() || recordingSync.running() ||
+        bluetoothSyncActive() || pendingNoteRestartRequest().ticket ||
+        pairingView != PairingView::None || archiveMonthDeletionActive()) {
+      diagnosticStallAt.reset();
+      traceDiagnostic("simulated-cancel");
+    } else if (!usbSyncActive()) {
+      diagnosticStallAt.reset();
+      traceDiagnostic("watchdog-start");
+      const uint32_t started = millis();
+      app_recovery::SafeWindow paused;
+      while (millis() - started < 95000 && bothButtonsUp() && !pendingPriorityRecording()) delay(25);
+      traceDiagnostic("watchdog-return");
+    }
+    return;
+  }
   if (!diagnosticPlayback.active()) return;
   const bool physical = digitalRead(BTN_REC) == LOW || digitalRead(BTN_PWR) == LOW;
   if (!physical && usbSyncActive() && !diagnosticButtonLevels) return;
@@ -3020,6 +3113,7 @@ bool disableStage3Diagnostics() {
   diagnosticAskRecCancel.store(true);
   diagnosticArchiveRecRunning.store(false);
   diagnosticPlayback.cancel();
+  diagnosticStallAt.reset();
   diagnosticEvents.clear();
   if (diagnosticButtonLevels.load()) applyDiagnosticButtons(0);
   cancelUsbStorageRestart();
@@ -3031,7 +3125,16 @@ bool stage3DiagnosticInput(const String& scenario) {
       buttonInputPending(upperButton) || buttonInputPending(lowerButton) ||
       pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
   if (diagnosticAskRecActive.load() || diagnosticArchiveRecRunning.load() ||
-      diagnosticPlayback.active()) return false;
+      diagnosticPlayback.active() || diagnosticStallAt) return false;
+  if (scenario == "recover" || scenario == "watchdog") {
+    if (!recoveryMonitorReady || !syncQueueReady() || archiveMonthDeletionActive() ||
+        recordingSync.running() || bluetoothSyncActive() || noteDeviceSerial() != "70041dd816a8") return false;
+    if (scenario == "watchdog") {
+      if (app_recovery::lastReason() == app_recovery::Reason::Stalled) return false;
+      diagnosticStallAt = millis();
+      return true;
+    }
+  }
   if (scenario == "ask-rec") {
     diagnosticAskRecCancel.store(false);
     diagnosticAskRecSpeech.store(false);
@@ -3050,15 +3153,19 @@ bool stage3DiagnosticInput(const String& scenario) {
 }
 
 String stage3DiagnosticStatus() {
-  char payload[320];
+  char payload[384];
   snprintf(payload, sizeof(payload),
       "ms=%lu screen=%s state=%d panel=%d usb=%d usbAuth=%d bleAuth=%d wifiMode=%d "
-      "wifiStatus=%d http=%d hotspot=%d sync=%d working=%d queueReady=%d processing=%d reset=%d manual=%lu",
+      "wifiStatus=%d http=%d hotspot=%d sync=%d working=%d queueReady=%d processing=%d reset=%d manual=%lu "
+      "recovery=%u monitor=%u internalFree=%u dmaBlock=%u",
       static_cast<unsigned long>(millis()), diagnosticScreen, int(state),
       int(display && display->waveAcknowledged()), int(usbDataConnected), int(usbSyncActive()),
       int(bluetoothSyncActive()), int(WiFi.getMode()), int(WiFi.status()), int(transferServerActive),
       int(companionUsesHotspot), int(recordingSync.running()), int(usbSyncWorking()), int(syncQueueReady()),
-      int(recorderProcessingPending()), int(esp_reset_reason()), static_cast<unsigned long>(manualHomeRefreshRequest()));
+      int(recorderProcessingPending()), int(esp_reset_reason()), static_cast<unsigned long>(manualHomeRefreshRequest()),
+      unsigned(app_recovery::lastReason()), unsigned(recoveryMonitorReady),
+      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+      unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
   return payload;
 }
 #endif
@@ -3174,9 +3281,17 @@ void setup() {
   if (storageReady) mountArchiveMonthDeletion();
 #endif
   markWavBoot("spool_checked");
-  initializeDisplay();
+  recoveryMonitorReady = app_recovery::begin();
+#if PALA_STAGE3
+  if (!recoveryMonitorReady) Serial.println("[Recovery] monitor unavailable");
+#endif
+  {
+    app_recovery::SafeWindow bootDisplay;
+    initializeDisplay();
+  }
   markWavBoot("display_ready");
   if (!supportedMemory || !storageReady || !recordingReady) {
+    app_recovery::SafeWindow bootError;
     showBootError(!supportedMemory ? "8/8 ONLY" : !storageReady ? "SD ERROR" : "MIC ERROR");
     while (true) delay(1000);
   }
@@ -3218,6 +3333,7 @@ void setup() {
 }
 
 void loop() {
+  app_recovery::checkpoint();
 #if PALA_STAGE3
   expireArchiveSettings();
 #endif

@@ -101,6 +101,11 @@ class Registry {
       if (takes_[i].used && edge(i) == value) return queued(i);
     return !seen_ || lastEdge_ != value;
   }
+  // An attached capture is no longer queued but its WAV or publication
+  // can still be in flight. Both slots and the save window must be clear.
+  bool recoverySafe() const {
+    return mic_ < 0 && !window_ && !takes_[0].used && !takes_[1].used;
+  }
   bool anyQueued() const { return queued(0) || queued(1); }
   uint32_t oldest(uint32_t fallback) const {
     int old = -1;

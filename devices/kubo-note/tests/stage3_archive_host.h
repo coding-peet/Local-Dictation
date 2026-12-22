@@ -44,12 +44,37 @@ constexpr size_t CONTENT_LENGTH_UNKNOWN = static_cast<size_t>(-1);
 
 namespace fixture {
 inline bool rec = false;
+inline int directoryError = ENOENT;
+inline int fileError = ENOENT;
+inline int openError = 0;
+inline unsigned readOnlyDepth = 0;
+inline unsigned checkpoints = 0;
+inline unsigned protectedDepth = 0;
+inline bool unsafeMetadataRecovery = false;
 inline size_t maxRead = 0;
 inline unsigned closedFiles = 0;
 inline unsigned closedDirectories = 0;
 inline std::map<std::string, std::vector<std::string>> directories;
 inline std::map<std::string, std::string> files;
 inline std::vector<std::string> openedDirectories, openedFiles;
+}
+
+namespace app_recovery {
+struct SafeWindow {
+  SafeWindow() { ++fixture::readOnlyDepth; }
+  ~SafeWindow() { --fixture::readOnlyDepth; }
+};
+struct ProtectedWindow {
+  ProtectedWindow() { ++fixture::protectedDepth; }
+  ~ProtectedWindow() { --fixture::protectedDepth; }
+};
+inline void checkpoint() {
+  if (fixture::readOnlyDepth && !fixture::protectedDepth) ++fixture::checkpoints;
+}
+}
+
+inline int archiveStatError(const String& path) {
+  return fixture::files.count(path) ? 0 : fixture::fileError;
 }
 
 struct DirEntry { char d_name[64]; };
@@ -62,7 +87,8 @@ struct DIR {
 inline DIR* opendir(const char* path) {
   fixture::openedDirectories.emplace_back(path);
   const auto found = fixture::directories.find(path);
-  return found == fixture::directories.end() ? nullptr : new DIR{&found->second};
+  if (found == fixture::directories.end()) { errno = fixture::directoryError; return nullptr; }
+  return new DIR{&found->second};
 }
 inline DirEntry* readdir(DIR* directory) {
   if (directory->next == directory->names->size()) return nullptr;
@@ -95,7 +121,9 @@ struct Card {
   File open(const char* path,int = FILE_READ) {
     fixture::openedFiles.emplace_back(path);
     const auto file = fixture::files.find(path);
-    return {file == fixture::files.end() ? nullptr : &file->second};
+    if (fixture::openError) { errno = fixture::openError; return {}; }
+    if (file == fixture::files.end()) { errno = fixture::fileError; return {}; }
+    return {&file->second};
   }
   File open(const String& path) { return open(path.c_str()); }
 };
@@ -160,6 +188,10 @@ inline Http transferServer;
 inline bool pendingPriorityRecording() { return fixture::rec; }
 inline bool noteIsTrashed(int) { return false; }
 inline bool noteHasCommittedTranscript(int id) { return monthly_recordings::sequence(id) == 1; }
-inline String noteCreatedUtc(int) { return "2026-12-04T08:00:00Z"; }
+inline String noteCreatedUtc(int) {
+  // The real lookup can restore a metadata backup by renaming it.
+  if (fixture::readOnlyDepth && !fixture::protectedDepth) fixture::unsafeMetadataRecovery = true;
+  return "2026-12-04T08:00:00Z";
+}
 inline String portalPageStart(const char*) { return "<html><body><div>"; }
 inline String htmlEscape(const String& text) { return text; }

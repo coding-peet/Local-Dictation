@@ -898,6 +898,18 @@ static bool queuedFollowup() {
   return takeRegistry.anyQueued();
 }
 
+#if PALA_STAGE3
+bool claimRecorderForRecovery() {
+  // The monitor must not block behind a stalled owner. Claiming the gate
+  // is final and only permitted immediately before an actual restart.
+  if (!registryMutex) return gate.claimForeground();
+  if (xSemaphoreTake(registryMutex, 0) != pdTRUE) return false;
+  const bool claimed = takeRegistry.recoverySafe() && gate.claimForeground();
+  xSemaphoreGive(registryMutex);
+  return claimed;
+}
+#endif
+
 #if PALA_USB_CARD_SERVICE
 bool claimRecorderForUsbStorage() {
   if (!registryMutex) return gate.claimForeground();

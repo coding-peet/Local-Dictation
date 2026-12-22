@@ -10,17 +10,19 @@ import time
 import stage2_bench as bench
 
 
-BUILD = "2.0.0-stage3-trial2-diag9"
+BUILD = "2.0.0-stage3-trial2-diag11"
 EVENT = re.compile(rb"\[S3DBG\] ([0-9]{1,10}) ([a-z-]{2,32}) ([0-9]{1,10})\r?\n")
 COUNTERS = (
     "ms", "state", "panel", "usb", "usbAuth", "bleAuth", "wifiMode", "wifiStatus",
     "http", "hotspot", "sync", "working", "queueReady", "processing", "reset", "manual",
 )
+RECOVERY_COUNTERS = ("recovery", "monitor", "internalFree", "dmaBlock")
 SCREENS = {"boot", "home", "sync", "rec", "companion-connecting", "companion", "calendar", "saved-items"}
 
 
 def snapshot(reply):
-    if reply[:2] != ["BENCH", "DIAG1"] or len(reply) != len(COUNTERS) + 3:
+    counters = COUNTERS if len(reply) == len(COUNTERS) + 3 else COUNTERS + RECOVERY_COUNTERS
+    if reply[:2] != ["BENCH", "DIAG1"] or len(reply) != len(counters) + 3:
         raise ValueError("Unexpected diagnostic response.")
     fields = {}
     for item in reply[2:]:
@@ -29,7 +31,7 @@ def snapshot(reply):
             raise ValueError("Invalid diagnostic field.")
         if key == "screen" and value in SCREENS:
             fields[key] = value
-        elif key in COUNTERS and re.fullmatch(r"[0-9]{1,10}", value):
+        elif key in counters and re.fullmatch(r"[0-9]{1,10}", value):
             fields[key] = int(value)
         else:
             raise ValueError("Unexpected diagnostic field.")
@@ -46,7 +48,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--watch", type=int, metavar="SECONDS", default=0, help="print live events after the snapshot")
     mode.add_argument("--card", action="store_true", help="save the trace and enter USB card service")
-    parser.add_argument("--press", choices=("upper", "lower", "triple", "companion", "ask-rec"), help="queue a diagnostic gesture")
+    parser.add_argument("--press", choices=("upper", "lower", "triple", "companion", "ask-rec", "recover", "watchdog"), help="queue a diagnostic gesture")
     args = parser.parse_args()
     if args.card and args.press:
         parser.error("--card and --press cannot be combined")

@@ -29,6 +29,9 @@ void yieldToPriorityMicrophone();
 void latchPriorityRecording(uint32_t edge);
 void queuePriorityRecording(uint32_t edge);
 bool pendingPriorityRecording();
+#if PALA_STAGE3
+bool claimRecorderForRecovery();
+#endif
 #if PALA_USB_CARD_SERVICE
 bool claimRecorderForUsbStorage();
 #endif

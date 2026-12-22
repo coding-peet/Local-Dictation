@@ -34,6 +34,12 @@ void checkButtonPlayback() {
   assert(sequence.next(44800u, false) == -1);
   assert(!sequence.active());
   assert(!sequence.start("unknown", 0));
+  assert(sequence.start("recover", 2000));
+  assert(sequence.next(2199, false) == -1);
+  assert(sequence.next(2200, false) == 3);
+  assert(sequence.next(18199, true) == -1);
+  assert(sequence.next(18200, true) == 0);
+  assert(!sequence.active());
 }
 
 void checkAskRecPlayback() {

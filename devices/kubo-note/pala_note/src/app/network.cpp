@@ -5,6 +5,9 @@
 #include "../../globals.h"
 #include "../../types.h"
 #include "network.h"
+#include "app_recovery.h"
+#include <cerrno>
+#include <sys/stat.h>
 #include "delivery_journal.h"
 #include "recorder_calendar_choice.h"
 #include "stage2_bench.h"
@@ -2509,6 +2512,18 @@ static recording_parts::State readArchiveParts(const char* path,std::vector<reco
   return recording_parts::read(std::string("/sdcard")+path,parts);
 }
 
+// Arduino VFS tries opendir() after a failed stat() and can overwrite
+// the original errno. Only the direct lookup can confirm a missing item.
+static int archiveStatError(const String& path) {
+  char mounted[128];
+  const int length = snprintf(mounted, sizeof(mounted), "/sdcard%s", path.c_str());
+  if (length < 0 || size_t(length) >= sizeof(mounted)) return ENAMETOOLONG;
+  struct stat info{};
+  errno = 0;
+  if (::stat(mounted, &info) != 0) return errno ? errno : EIO;
+  return S_ISREG(info.st_mode) ? 0 : EISDIR;
+}
+
 #if PALA_RECORDER_FIRST
 static bool streamArchiveText(File& file, bool escapeHtml = false) {
   char bytes[512];
@@ -2521,8 +2536,15 @@ static bool streamArchiveText(File& file, bool escapeHtml = false) {
     } else {
       transferServer.sendContent(bytes, count);
     }
+    app_recovery::checkpoint();
   }
   return !file.available();
+}
+
+static String archiveCreatedUtc(int num) {
+  // noteCreatedUtc can rename a backup into place before reading the metadata.
+  app_recovery::ProtectedWindow metadata;
+  return noteCreatedUtc(num);
 }
 #endif
 
@@ -2534,7 +2556,7 @@ static void sendArchiveTranscript(File& file, int num) {
   snprintf(month, sizeof(month), "%06d", monthly_recordings::folderMonth(num));
   const String monthUrl = String("/archive?month=") + month +
       (monthly_recordings::inRecordings(num) ? "" : "&amp;legacy=1");
-  const String date = noteCreatedUtc(num);
+  const String date = archiveCreatedUtc(num);
   transferServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   transferServer.sendHeader("Cache-Control", "no-store");
   transferServer.sendHeader("X-Content-Type-Options", "nosniff");
@@ -2557,11 +2579,39 @@ static void sendArchiveTranscript(File& file, int num) {
 }
 #endif
 
-static String archiveTranscriptPath(const String& primary) {
-  const String full = primary.substring(0, primary.length() - 4) + ".wav.transcript";
-  if (SD_MMC.exists(full)) return full;
-  if (SD_MMC.exists(primary)) return primary;
-  return primary + ".bak";
+static void traceArchiveIo(const char* op, int error) {
+#if PALA_STAGE3_DIAGNOSTICS
+  // Local diagnostic builds only. Never include filenames, IDs or request data.
+  constexpr auto internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  char message[112];
+  const int n = snprintf(message, sizeof(message), "[Archive] op=%s errno=%d free=%u block=%u dma=%u\n",
+                         op, error, unsigned(heap_caps_get_free_size(internal)),
+                         unsigned(heap_caps_get_largest_free_block(internal)),
+                         unsigned(heap_caps_get_largest_free_block(internal | MALLOC_CAP_DMA)));
+  if (n > 0 && size_t(n) < sizeof(message) && Serial.availableForWrite() >= n)
+    Serial.write(reinterpret_cast<const uint8_t*>(message), size_t(n));
+#else
+  (void)op;
+  (void)error;
+#endif
+}
+
+static void archiveUnavailable(const char* op, int error) {
+  traceArchiveIo(op, error);
+  const auto language = note_ui::languageFromCode(palaUiLanguage().c_str()).value_or(note_ui::Language::English);
+  transferServer.send(503, "text/plain; charset=utf-8", note_ui::text(language, note_ui::TextId::StorageError));
+}
+
+static int selectArchiveTranscript(const String& primary, String& selected) {
+  // Fall back only on genuine absence. An I/O error must never pick stale text.
+  selected = primary.substring(0, primary.length() - 4) + ".wav.transcript";
+  int error = archiveStatError(selected);
+  if (error != ENOENT) return error;
+  selected = primary;
+  error = archiveStatError(selected);
+  if (error != ENOENT) return error;
+  selected = primary + ".bak";
+  return archiveStatError(selected);
 }
 
 static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
@@ -2578,9 +2628,18 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   if (!live || noteIsTrashed(num)) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
   char path[64];
   monthly_recordings::path(path, sizeof(path), NOTES_DIR, num, ext);
-  const String selectedPath = strcmp(ext, "txt") == 0 ? archiveTranscriptPath(path) : String(path);
+  app_recovery::SafeWindow recovery;
+  String selectedPath(path);
+  const int error = strcmp(ext, "txt") == 0 ? selectArchiveTranscript(path, selectedPath)
+                                            : archiveStatError(selectedPath);
+  if (error == ENOENT) {
+    transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound));
+    return;
+  }
+  if (error) { archiveUnavailable("stat", error); return; }
+  errno = 0;
   File f = SD_MMC.open(selectedPath);
-  if (!f || f.isDirectory()) { transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::FileNotFound)); return; }
+  if (!f || f.isDirectory()) { archiveUnavailable("open", errno); return; }
 #if PALA_STAGE3
   if (strcmp(ext, "txt") == 0 && transferServer.arg("view") == "1") {
     sendArchiveTranscript(f, num);
@@ -2620,6 +2679,7 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
         while (ok && left) {
           const auto n=std::min<size_t>(left,sizeof(buf));
           ok=client.connected() && !pendingPriorityRecording() && f.read(buf,n)==n && client.write(buf,n)==n;
+          if (ok) app_recovery::checkpoint();
           left-=n;
         }
       }
@@ -2633,6 +2693,7 @@ static void sendFileByNum(const char* ext, const char* mime, bool attachment) {
   while (f.available() && transferServer.client().connected() && !pendingPriorityRecording()) {
     const size_t count = f.read(bytes, sizeof(bytes));
     if (!count || transferServer.client().write(bytes, count) != count) break;
+    app_recovery::checkpoint();
   }
   if (f.available()) transferServer.client().stop();
 #else
@@ -2683,8 +2744,17 @@ static void handleRecorderArchive() {
   const String monthParam = legacy ? "/archive?legacy=1&amp;month=" : "/archive?month=";
   String path = "/sdcard" + archiveRoot;
   if (monthView) path += "/" + month;
+  app_recovery::SafeWindow recovery;
+  errno = 0;
   DIR* directory = opendir(path.c_str());
-  if (!directory) { transferServer.send(404, "text/plain; charset=utf-8", labelText(note_ui::TextId::MonthUnavailable)); return; }
+  if (!directory) {
+    const int error = errno;
+    if (monthView && error == ENOENT)
+      transferServer.send(404, "text/plain; charset=utf-8", labelText(note_ui::TextId::MonthUnavailable));
+    else
+      archiveUnavailable("opendir", error);
+    return;
+  }
 
   transferServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
   if (exporting) transferServer.sendHeader("Content-Disposition",
@@ -2715,7 +2785,12 @@ static void handleRecorderArchive() {
     if (pendingPriorityRecording() || !transferServer.client().connected()) break;
     errno = 0;
     const auto* entry = readdir(directory);
-    if (!entry) { readError = errno != 0; break; }
+    if (!entry) {
+      readError = errno != 0;
+      if (readError) traceArchiveIo("readdir", errno);
+      break;
+    }
+    app_recovery::checkpoint();
     const std::string_view name(entry->d_name);
     if (!monthView) {
       if (!validArchiveMonth(name)) continue;
@@ -2740,7 +2815,7 @@ static void handleRecorderArchive() {
       } else {
         const int note = archivedNote(name, month.toInt(), ".wav");
         if (note && monthly_recordings::inRecordings(note) != legacy) {
-          const String captured = noteCreatedUtc(note);
+          const String captured = archiveCreatedUtc(note);
           transferServer.sendContent((captured.isEmpty() ? String(labelText(note_ui::TextId::Undated)) : captured) + " #" +
               String(note) + (noteHasCommittedTranscript(note) ? " Transcript saved\n" : " Recording saved\n"));
         }
@@ -2756,11 +2831,16 @@ static void handleRecorderArchive() {
       String primary = archiveRoot + "/" + month + "/" + entry->d_name;
       if (backup) {
         primary = primary.substring(0, primary.length() - 4);
-        if (SD_MMC.exists(primary)) continue;
+        const int error = archiveStatError(primary);
+        if (!error) continue;
+        if (error != ENOENT) { traceArchiveIo("primary", error); readError = true; break; }
       }
-      File file = SD_MMC.open(archiveTranscriptPath(primary));
+      String selected;
+      const int error = selectArchiveTranscript(primary, selected);
+      if (error) { traceArchiveIo("transcript", error); readError = true; break; }
+      File file = SD_MMC.open(selected);
       if (!file || file.isDirectory()) { readError = true; break; }
-      transferServer.sendContent("\n" + noteCreatedUtc(id) + " #" + String(id) + "\n");
+      transferServer.sendContent("\n" + archiveCreatedUtc(id) + " #" + String(id) + "\n");
       if (!streamArchiveText(file)) { readError = true; break; }
       transferServer.sendContent("\n");
       continue;
@@ -2768,7 +2848,7 @@ static void handleRecorderArchive() {
     if (match++ < skip) continue;
     if (match > skip + 40) { more = true; break; }
     const String number(id);
-    const String date = noteCreatedUtc(id);
+    const String date = archiveCreatedUtc(id);
     String transcriptLink;
     if (noteHasCommittedTranscript(id)) {
 #if PALA_STAGE3
@@ -3281,8 +3361,11 @@ void setupTransferServer() {
 #if PALA_STAGE3
   cancelArchiveMonthConfirmation();
 #endif
-  static bool activityMiddlewareInstalled = false;
-  if (!activityMiddlewareInstalled) {
+  // WebServer::stop() retains its handlers. Reset authentication and pending
+  // confirmations on every entry, but attach routes only once per server.
+  static bool routesInstalled = false;
+  if (routesInstalled) return;
+  {
     const char* collected[] = {"Origin", "Referer", "Sec-Fetch-Site", "X-Pala-Settings", "X-Pala-CSRF", "Cookie"};
     transferServer.collectHeaders(collected, sizeof(collected) / sizeof(collected[0]));
 #if PALA_BRIDGE_DISCOVERY
@@ -3342,7 +3425,6 @@ void setupTransferServer() {
       resetActivity(); // Long downloads/requests are activity, too.
       return handled;
     });
-    activityMiddlewareInstalled = true;
   }
 #if PALA_RECORDER_FIRST
   transferServer.on("/", HTTP_GET, []() {
@@ -3392,6 +3474,7 @@ void setupTransferServer() {
   transferServer.onNotFound([](){
     transferServer.send(404, "text/plain; charset=utf-8", viewerText(ViewerId::NotFound));
   });
+  routesInstalled = true;
 }
 
 void stopWifi() {

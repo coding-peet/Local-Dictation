@@ -105,15 +105,19 @@ if not "%errorlevel%"=="0" exit /b %errorlevel%
 for %%R in (full partial error delivered) do (
   test_stage3_silent_work.exe sleep %%R "$captureFixture-rtc"
   if errorlevel 1 exit /b 1
+  if not errorlevel 0 exit /b 1
   test_stage3_silent_work.exe wake %%R "$captureFixture-rtc"
   if errorlevel 1 exit /b 1
+  if not errorlevel 0 exit /b 1
 )
 echo Stage 3 Home outcomes survived deep-sleep restart cases.
-for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_ask_transfer test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events test_delivery_journal) do (
+for %%T in (test_recorder_work test_note_ui_locale test_companion_agenda test_ask_transfer test_recording_sync_interrupt test_sync_queue_file test_stage3_diagnostic_events test_delivery_journal test_capture_slots test_app_recovery test_bluetooth_handoff) do (
   cl /nologo /EHsc /O2 /std:c++20 /utf-8 /I"%NOTE%\pala_note\src\app" "%NOTE%\tests\%%T.cpp" /Fe:%%T.exe
   if errorlevel 1 exit /b 1
+  if not errorlevel 0 exit /b 1
   %%T.exe
   if errorlevel 1 exit /b 1
+  if not errorlevel 0 exit /b 1
 )
 echo Stage 3 localization, Companion, manual sync and backlog cases passed.
 $viewTests

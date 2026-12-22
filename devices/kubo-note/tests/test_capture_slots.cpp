@@ -102,6 +102,26 @@ static void writerBlockedThroughTwoHolds() {
 
 int main() {
   writerBlockedThroughTwoHolds();
+  // Closing the microphone is not a durable publication. Neither the last
+  // writer nor the separate save window may be interrupted by recovery.
+  capture_slots::Registry captures;
+  bool freshRecovery = false;
+  assert(captures.recoverySafe());
+  const auto recoverySlot = captures.attach(500, true, freshRecovery);
+  assert(freshRecovery && recoverySlot >= 0 && !captures.recoverySafe());
+  captures.micStopped(recoverySlot);
+  captures.drained(recoverySlot);
+  assert(!captures.anyQueued() && !captures.recoverySafe());
+  captures.openWindow(500);
+  captures.finish(500);
+  assert(!captures.recoverySafe());
+  captures.closeWindow(500);
+  assert(captures.recoverySafe());
+  const auto voiceSlot = captures.attach(600, false, freshRecovery);
+  assert(!captures.recoverySafe());
+  captures.micStopped(voiceSlot);
+  captures.drained(voiceSlot);
+  assert(captures.recoverySafe());
   using capture_slots::Registry;
   using capture_slots::Admission;
   Registry q;

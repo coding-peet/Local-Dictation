@@ -32,6 +32,30 @@ def trace_rows(case, pcm, edge=100):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_diagnostic_target_matches_current_candidate_and_rejects_regular_firmware(self):
+        import re
+        import stage3_diagnostics as diagnostics
+
+        header = (Path(__file__).resolve().parents[1] / "pala_note/config.h").read_text(encoding="utf-8")
+        versions = re.findall(r'#define PALA_NOTE_VERSION "([^"]+)"', header)
+        candidate, = (value for value in versions if re.fullmatch(r".+-stage3-rc[0-9]+", value))
+        diagnostic, = (value for value in versions if re.fullmatch(r".+-stage3-trial[0-9]+-diag[0-9]+", value))
+        self.assertEqual(diagnostic, diagnostics.BUILD)
+        for serial, build in ((diagnostics.bench.DEV, candidate), ("123456789abc", diagnostics.BUILD)):
+            with self.assertRaises(ValueError):
+                diagnostics.bench.check_target(["BENCH", serial, build], diagnostics.BUILD)
+
+    def test_recovery_snapshot_keeps_previous_diagnostic_protocol(self):
+        import stage3_diagnostics as diagnostics
+
+        old = "BENCH DIAG1 screen=home ms=250 state=0 panel=1 usb=1 usbAuth=1 bleAuth=0 wifiMode=0 wifiStatus=254 http=0 hotspot=0 sync=0 working=0 queueReady=1 processing=0 reset=3 manual=0".split()
+        self.assertEqual(3, diagnostics.snapshot(old)["reset"])
+        extra = ["recovery=1", "monitor=1", "internalFree=129024", "dmaBlock=43008"]
+        self.assertEqual(1, diagnostics.snapshot(old + extra)["recovery"])
+        for invalid in (extra[:3], extra + ["monitor=0"], ["unknown=1"]):
+            with self.assertRaises(ValueError):
+                diagnostics.snapshot(old + invalid)
+
     def test_archive_rec_fixture_seals_only_the_disposable_members(self):
         import stage3_archive_rec_fixture as overlap
 

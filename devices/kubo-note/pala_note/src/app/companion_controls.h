@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "battery.h"
 
+enum class CompanionEntry { None, Tracking, Released, Held };
 enum class CompanionAction { None, Louder, Quieter, Exit };
 
 class CompanionDisplayState {

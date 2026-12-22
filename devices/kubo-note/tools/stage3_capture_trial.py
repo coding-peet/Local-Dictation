@@ -20,7 +20,8 @@ LEGACY_BUILD = "2.0.0-stage3-trial1"
 EVIDENCE_BUILDS = (BUILD, LEGACY_BUILD)
 INTERRUPT_CASES = ("interrupt", "interrupt-simulated")
 INTERRUPT_BUILDS = (*EVIDENCE_BUILDS, "2.0.0-stage3-trial2-diag5",
-                    "2.0.0-stage3-trial2-diag6", "2.0.0-stage3-trial2-diag7", DIAGNOSTIC_BUILD)
+                    "2.0.0-stage3-trial2-diag6", "2.0.0-stage3-trial2-diag7",
+                    "2.0.0-stage3-trial2-diag9", "2.0.0-stage3-trial2-diag10", DIAGNOSTIC_BUILD)
 PHRASE = "Na námestí stojí modrý bicykel."
 INTERRUPT_PHRASE = "Modrý bicykel stojí pri bráne."
 PATTERNS = {

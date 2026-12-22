@@ -37,6 +37,11 @@ int id(uint32_t sequence, const char* date = "2026-12-04T08:00:00Z") {
 
 void reset() {
   fixture::rec = false;
+  fixture::directoryError = fixture::fileError = ENOENT;
+  fixture::openError = 0;
+  fixture::checkpoints = 0;
+  assert(!fixture::readOnlyDepth && !fixture::protectedDepth);
+  assert(!fixture::unsafeMetadataRecovery);
   fixture::maxRead = 0;
   fixture::closedFiles = 0;
   fixture::closedDirectories = 0;
@@ -105,6 +110,58 @@ void testMonthAgreementAndPaginationWithoutOpeningWavFiles() {
   assert(fixture::openedFiles.empty());
 }
 
+void testMountAndReadFailuresDoNotMasqueradeAsMissingRecordings() {
+  for (int error : {EIO, ENOMEM, EMFILE, 0}) {
+    for (bool legacy : {false, true}) {
+      reset();
+      if (legacy) transferServer.args["legacy"] = "1";
+      fixture::directoryError = error;
+      handleRecorderArchive();
+      assert(transferServer.status == 503);
+      assert(transferServer.body.find("/sdcard") == std::string::npos);
+    }
+    reset();
+    transferServer.args["month"] = "202612";
+    fixture::directoryError = error;
+    handleRecorderArchive();
+    assert(transferServer.status == 503);
+  }
+  reset();
+  handleRecorderArchive();
+  assert(transferServer.status == 503);  // Both archive roots are mandatory at startup.
+  reset();
+  transferServer.args["month"] = "202612";
+  handleRecorderArchive();
+  assert(transferServer.status == 404);  // A particular month can legitimately be absent.
+
+  for (bool attachment : {false, true}) {
+    reset();
+    transferServer.args["num"] = String(id(1));
+    sendFileByNum("wav", "audio/wav", attachment);
+    assert(transferServer.status == 404);
+    reset();
+    transferServer.args["num"] = String(id(1));
+    fixture::fileError = EIO;
+    sendFileByNum("wav", "audio/wav", attachment);
+    assert(transferServer.status == 503 && transferServer.socket.bytes.empty());
+    reset();
+    transferServer.args["num"] = String(id(1));
+    fixture::files["/recordings/202612/" + filename(id(1), "wav")] = "RIFF";
+    fixture::openError = ENOENT;  // Arduino can mask a failed open with a directory probe.
+    sendFileByNum("wav", "audio/wav", attachment);
+    assert(transferServer.status == 503 && !transferServer.headers.count("Content-Disposition"));
+  }
+}
+
+void testFullTranscriptLookupErrorDoesNotReturnTheShortReceipt() {
+  reset();
+  fixture::files["/recordings/202612/" + filename(id(1), "txt")] = "short receipt";
+  fixture::fileError = EIO;
+  transferServer.args["num"] = String(id(1));
+  sendFileByNum("txt", "text/plain", true);
+  assert(transferServer.status == 503 && transferServer.socket.bytes.empty());
+}
+
 void testMultichunkPlaybackAndDownloadUseExactBytes() {
   reset();
   const std::string wav = std::string("RIFF") + std::string(2500, '\0');
@@ -118,6 +175,7 @@ void testMultichunkPlaybackAndDownloadUseExactBytes() {
     assert(transferServer.headers.count("Content-Disposition") == static_cast<unsigned>(attachment));
   }
   assert(fixture::maxRead == 1024 && fixture::closedFiles == 2);
+  assert(fixture::checkpoints >= 6 && !fixture::readOnlyDepth);
 }
 
 void testRecInterruptsWavAndClosesTheIncompleteResponse() {
@@ -147,6 +205,7 @@ void testUtf8ExportStreamsUnchangedAcrossChunkBoundaries() {
   assert(transferServer.headers.at("Content-Disposition") == "attachment; filename=\"pala-202612.txt\"");
   assert(transferServer.body.find(fixture::files.begin()->second) != std::string::npos);
   assert(transferServer.complete && fixture::maxRead == 512);
+  assert(fixture::checkpoints >= 3 && !fixture::readOnlyDepth);
   assert(fixture::openedFiles.size() == 1 && fixture::closedDirectories == 1);
 }
 
@@ -313,6 +372,8 @@ void testBackupTranscriptAndMonthlyExport() {
   assert(occurrences(transferServer.body, "previous generation") == 0);
 }
 int main() {
+  testMountAndReadFailuresDoNotMasqueradeAsMissingRecordings();
+  testFullTranscriptLookupErrorDoesNotReturnTheShortReceipt();
   testBackupTranscriptAndMonthlyExport();
   testTranscriptReaderShowsTheCompleteEscapedTextAndKeepsDownload();
   testLongRecordingDownloadAndTranscript();
