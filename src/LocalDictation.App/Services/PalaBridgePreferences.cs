@@ -12,7 +12,7 @@ internal static class PalaBridgePreferences
     public sealed record Processing(string Mode, string TaskList, string CalendarId,
         bool TasksLoginConfigured, bool CalendarLoginConfigured, bool WorkspaceLoginConfigured);
     public sealed record Snapshot(Bridge? Bridge, Processing? Processing, string? WorkspaceStatus);
-    public sealed record GoogleSignInCheck(string Status);
+    public sealed record SignInCheck(string Status, bool? Verified);
 
     static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -20,15 +20,28 @@ internal static class PalaBridgePreferences
     public static Task<Snapshot> SaveBridge(Dictionary<string, string> changes) => Run<Snapshot>(new { op = "bridge.save", changes });
     public static Task<Snapshot> SaveProcessing(string mode, string taskList, string calendarId) =>
         Run<Snapshot>(new { op = "bridge.processing.save", mode, taskList, calendarId });
-    public static Task CheckCodex() => Run<Snapshot>(new { op = "bridge.processing.check" });
+    public static Task<SignInCheck> CheckCodex() =>
+        Run<SignInCheck>(new { op = "bridge.processing.codex.check" }, TimeSpan.FromSeconds(30));
     public static Task<Snapshot> SignInToGoogle(string provider) =>
         Run<Snapshot>(new { op = "bridge.processing.google.login", provider },
             TimeSpan.FromMinutes(provider == "workspace" ? 6 : 5));
-    public static Task<GoogleSignInCheck> CheckGoogleSignIn(string provider) =>
-        Run<GoogleSignInCheck>(new { op = "bridge.processing.google.check", provider }, TimeSpan.FromSeconds(40));
+    public static Task<SignInCheck> CheckGoogleSignIn(string provider) =>
+        Run<SignInCheck>(new { op = "bridge.processing.google.check", provider }, TimeSpan.FromSeconds(40));
 
-    public static Task<GoogleSignInCheck> CheckWorkspaceSignIn() =>
-        Run<GoogleSignInCheck>(new { op = "bridge.workspace.check" }, TimeSpan.FromSeconds(150));
+    public static Task<SignInCheck> CheckWorkspaceSignIn() =>
+        Run<SignInCheck>(new { op = "bridge.workspace.check" }, TimeSpan.FromSeconds(150));
+
+    public sealed record GoogleReconnect(bool Tasks, bool Calendar, bool Workspace);
+
+    public static GoogleReconnect ReadGoogleReconnect(string? profile = null)
+    {
+        // Only Bridge can determine whether a saved grant was rejected. Reading
+        // its local markers neither opens credentials nor starts a network check.
+        var root = profile ?? PalaBridgeInstallation.Profile;
+        return new(File.Exists(Path.Combine(root, "google-tasks-reconnect.required")),
+                   File.Exists(Path.Combine(root, "google-calendar-reconnect.required")),
+                   File.Exists(Path.Combine(root, "google-workspace-reconnect.required")));
+    }
 
     public static string? ReadAddress(string? profile = null)
     {

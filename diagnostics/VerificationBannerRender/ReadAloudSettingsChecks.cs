@@ -45,11 +45,14 @@ static class ReadAloudSettingsChecks
             Invoke(window, "RefreshSpeechControls");
             Require(sample.IsEnabled && Get<ComboBox>(window, "speechVoice").SelectedValue as string == "lili", "Default voice cannot be previewed.");
             var noteSpeech = Get<ComboBox>(window, "palaSpeechModel");
-            Require(noteSpeech.Items.Count == 3 && owner.Settings.PalaSpeechModel is null,
-                "The original Bridge profile and both installed Note models must be selectable.");
+            Require(noteSpeech.Items.Count == 3 && noteSpeech.SelectedIndex == 0,
+                "The Note picker must list each installed Slovak voice and match Read aloud.");
             noteSpeech.SelectedIndex = 2;
-            Require(Settings.Load().PalaSpeechModel == "supertonic-3" && owner.Settings.Speech.Model == "piper-lili",
-                "The Note model must persist independently of the desktop voice.");
+            Require(Settings.Load().Speech == new SpeechPreferences("supertonic-3", "sk", "M1", 1) &&
+                    Get<ComboBox>(window, "speechVoice").SelectedValue as string == "M1",
+                "Switching the Note voice must persist the same Read aloud model and voice.");
+            noteSpeech.SelectedIndex = 0;
+            Require(Settings.Load().Speech == SpeechPreferences.Default, "Switching back to Piper failed.");
             Get<ComboBox>(window, "speechModel").SelectedValue = "supertonic-3";
             var voicePicker = Get<ComboBox>(window, "speechVoice");
             Require(voicePicker.Items.Cast<SpeechVoiceInfo>().SequenceEqual(
@@ -60,9 +63,13 @@ static class ReadAloudSettingsChecks
             Get<ComboBox>(window, "speechLanguage").SelectedValue = "en";
             Get<ComboBox>(window, "speechVoice").SelectedValue = "M1";
             Get<ComboBox>(window, "speechTempo").SelectedValue = 0.9;
+            Require(noteSpeech.SelectedIndex == 2, "Read aloud must update the visible Kubo Note voice.");
             Require(owner.Settings.Speech == new SpeechPreferences("supertonic-3", "en", "M1", 0.9) &&
                     Settings.Load().Speech == owner.Settings.Speech, "The speech controls did not save the selected combination.");
 
+            noteSpeech.SelectedIndex = 1;
+            Require(Settings.Load().Speech == new SpeechPreferences("supertonic-3", "en", "F1", 0.9),
+                "Changing the Note voice must preserve the desktop language and speed.");
             Get<ComboBox>(window, "speechLanguage").SelectedValue = "auto";
             var dictationPreferences = owner.Settings.PreferredLanguages.ToArray();
             Invoke(window, "ChangePreferredSpeechLanguage", "en", false);

@@ -6,12 +6,14 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using LocalDictation.App.Services;
+using LocalDictation.Core;
 using System.Windows.Threading;
 
 namespace LocalDictation.App.Views;
 
 public sealed partial class SettingsWindow
 {
+    readonly string bridgeProfile = PalaBridgeInstallation.Profile;
     const string NoteIntegrationLabel = "Enable Kubo Note";
     const string BridgeAutoStartLabel = "Auto-start Wi-Fi Bridge";
     const string NoteIntegrationHelp = "Enable Note settings and sync over USB or Bluetooth. Start the Wi-Fi Bridge to sync over Wi-Fi.";
@@ -19,7 +21,8 @@ public sealed partial class SettingsWindow
 
     sealed record BridgeModelChoice(string? Id, string Label);
 
-    readonly ComboBox palaSpeechModel = new() { DisplayMemberPath = nameof(BridgeModelChoice.Label) };
+    sealed record NoteVoiceChoice(SpeechModelInfo? Model, string Voice, string Label);
+    readonly ComboBox palaSpeechModel = new() { DisplayMemberPath = nameof(NoteVoiceChoice.Label) };
     bool updatingNoteSpeech;
     readonly TextBlock palaSettingsError = Ui.Text("", 12);
     readonly Expander palaAdvanced = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -101,20 +104,24 @@ public sealed partial class SettingsWindow
         palaTranscriptButton = Ui.Button("Note transcripts", ShowNoteTranscripts);
         settingsActions.Children.Add(palaTranscriptButton);
         group.Children.Add(settingsActions);
+        AddGoogleReconnectNotice(group);
         advanced.Children.Add(Ui.SwitchRow(NoteIntegrationLabel, palaIntegration, NoteIntegrationHelp));
         palaSettingsError.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         palaSettingsError.Visibility = Visibility.Collapsed;
         group.Children.Add(palaSettingsError);
         Ui.Label(advanced, "Note transcription model", palaBridgeModel, "Choose the Dictation model or one of the installed models that supports Slovak.");
-        Ui.Label(advanced, "Note speech synthesis model", palaSpeechModel,
-            "Used by Bridge for spoken answers in Slovak. Install voice models in Models.");
+        Ui.Label(group, "Kubo Note voice", palaSpeechModel,
+            "Shared with Read aloud. Set the speed or play a sample there. Install voices in Models.");
         palaSpeechModel.SelectionChanged += (_, _) =>
         {
-            if (loading || updatingNoteSpeech || palaSpeechModel.SelectedItem is not BridgeModelChoice choice) return;
-            var settings = Snapshot();
-            settings.PalaSpeechModel = choice.Id;
-            if (!Persist(settings)) RefreshNoteSpeechModel();
-            RefreshSpeechModelActions();
+            if (loading || updatingNoteSpeech || palaSpeechModel.SelectedItem is not NoteVoiceChoice choice) return;
+            if (choice.Model is not { } model || speechCatalogEndpoint != controller.Settings.Endpoint)
+            {
+                RefreshNoteSpeechModel();
+                return;
+            }
+            var saved = controller.Settings.Speech;
+            SaveSpeechPreferences(model, saved.Language, choice.Voice, saved.Speed);
         };
         AddKuboControls(advanced);
 
@@ -163,6 +170,8 @@ public sealed partial class SettingsWindow
         group.Children.Add(palaActivityText);
         AddBridgePreferences(advanced);
         palaAdvanced.Content = Ui.SettingsGroup(advanced);
+        // The Advanced group already reserves its own help column.
+        Ui.SettingsGroup(group);
         group.Children.Add(palaAdvanced);
 
         palaIntegration.Checked += (_, _) => SavePalaBridgeSettings();
@@ -172,7 +181,7 @@ public sealed partial class SettingsWindow
         palaBridgeAutoStart.Unchecked += (_, _) => SavePalaBridgeSettings();
         palaBridgePoll.Tick += (_, _) => RefreshPalaBridgeStatus();
         palaActivityPoll.Tick += (_, _) => RefreshPalaActivity();
-        return Section(Ui.SettingsGroup(group));
+        return Ui.Card(group);
     }
 
     FrameworkElement BridgeActivityIndicator()
@@ -227,6 +236,7 @@ public sealed partial class SettingsWindow
 
     void RefreshPalaBridgeStatus()
     {
+        RefreshGoogleReconnect();
         if (!bridgePreferencesRequested) _ = LoadBridgePreferences();
         ApplyPalaBridgeStatus(controller.PalaBridge.ReadStatus());
     }
@@ -239,7 +249,7 @@ public sealed partial class SettingsWindow
         palaBridgeStatus.ToolTip = status.LastContact is { } seen
             ? $"{status.Summary}\nLast HTTPS contact {seen.ToLocalTime():g}"
             : status.HttpsStatus is not null && status.Summary != status.HttpsStatus ? status.Summary : null;
-        palaBridgeAddress.Text = PalaBridgePreferences.ReadAddress() ?? status.HttpsStatus ?? "Available after pairing.";
+        palaBridgeAddress.Text = PalaBridgePreferences.ReadAddress(bridgeProfile) ?? status.HttpsStatus ?? "Available after pairing.";
         palaBridgeContact.Text = status.LastContact is { } contact
             ? $"Last authenticated HTTPS contact {contact.ToLocalTime():g}"
             : "Awaiting authenticated HTTPS contact.";
@@ -256,22 +266,33 @@ public sealed partial class SettingsWindow
     void RefreshNoteSpeechModel()
     {
         var settings = controller.Settings;
-        var choices = new List<BridgeModelChoice> { new(null, "Use Bridge voice profile") };
-        var target = settings.PalaSpeechDevice;
-        AutomationProperties.SetHelpText(palaSpeechModel, target is null
-            ? "Select the model used for spoken Note answers."
-            : $"Applies only to Note {target.ToUpperInvariant()}.");
+        var saved = settings.Speech;
+        var choices = new List<NoteVoiceChoice>();
         if (speechCatalogEndpoint == settings.Endpoint)
-            choices.AddRange(speechCatalog.Where(m => m.Installed && m.Id is ("piper-lili" or "supertonic-3"))
-                .Select(m => new BridgeModelChoice(m.Id, m.Name)));
-        if (settings.PalaSpeechModel is { } id && choices.All(choice => choice.Id != id))
-            choices.Add(new(id, $"{id} · unavailable"));
+        {
+            foreach (var model in speechCatalog.Where(m => m.Installed && m.Languages.Contains("sk") &&
+                                                        m.Id is ("piper-lili" or "supertonic-3")))
+            {
+                foreach (var voice in model.Voices)
+                {
+                    var name = model.Id == "supertonic-3" ? WithSupertonicVoiceLabel(voice).Name : voice.Name;
+                    choices.Add(new(model, voice.Id, $"{name} · {model.Name}"));
+                }
+            }
+        }
+        var selected = choices.FirstOrDefault(c => c.Model?.Id == saved.Model && c.Voice == saved.Voice);
+        if (selected is null)
+        {
+            selected = new(null, saved.Voice, $"{saved.Voice} · {saved.Model} · unavailable");
+            choices.Add(selected);
+        }
         updatingNoteSpeech = true;
         try
         {
-            if (palaSpeechModel.ItemsSource is not IEnumerable<BridgeModelChoice> old || !old.SequenceEqual(choices))
+            if (palaSpeechModel.ItemsSource is not IEnumerable<NoteVoiceChoice> old || !old.SequenceEqual(choices))
                 palaSpeechModel.ItemsSource = choices;
-            palaSpeechModel.SelectedItem = choices.First(choice => choice.Id == settings.PalaSpeechModel);
+            palaSpeechModel.SelectedItem = selected;
+            palaSpeechModel.IsEnabled = choices.Any(choice => choice.Model is not null) && !changingSpeechModel;
         }
         finally { updatingNoteSpeech = false; }
     }

@@ -20,7 +20,10 @@ public static class DictionaryDraftChecks
         var checkout = typeof(AppController).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Single(attribute => attribute.Key == "LocalDictation.SourceRoot").Value!;
         var buildRoot = Path.Combine(Directory.GetParent(checkout)!.FullName, "build");
-        var approvedRoots = new[] { buildRoot, @"D:\AI\build\Local-Dictation" };
+        // A Git-local run keeps generated test launchers inside the approved execution directory.
+        // TestStores.Create also rejects reparse points and allocates a unique, empty fixture.
+        var approvedRoots = new[] { buildRoot, @"D:\AI\build\Local-Dictation",
+            @"D:\Git\Local-Dictation\test-runs\Local-Dictation" };
         var testRoot=Path.Combine(TestStores.Create(output,"dictionary-draft-fixture"),"store");
         Require(approvedRoots.Any(root => testRoot.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase)) && !Directory.Exists(testRoot),

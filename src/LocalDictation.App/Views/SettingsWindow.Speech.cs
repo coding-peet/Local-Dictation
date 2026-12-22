@@ -65,6 +65,7 @@ public sealed partial class SettingsWindow
         Grid.SetColumn(speedField, 2);
         voiceAndSpeed.Children.Add(speedField);
         section.Children.Add(voiceAndSpeed);
+        section.Children.Add(Ui.Text("Kubo Note uses this voice and speed for Slovak answers.", 12));
         speechTempo.ItemsSource = Enumerable.Range(7, 9)
             .Select(n => new SpeechOption<double>(n / 10.0, $"{n / 10.0:0.0}×")).ToArray();
         foreach (var choice in new[] { speechModel, speechLanguage, speechVoice, speechTempo })
@@ -303,11 +304,16 @@ public sealed partial class SettingsWindow
         var saved = controller.Settings.Speech;
         bool changedModel = model.Id != saved.Model;
         var previousLanguage = changedModel ? saved.Language : speechLanguage.SelectedValue as string;
-        var languageCode = previousLanguage == SpeechPreferences.AutoLanguage || model.Languages.Contains(previousLanguage) ? previousLanguage! :
-            model.Languages.Contains("sk") ? "sk" : model.Languages.First();
         var previousVoice = changedModel ? saved.Voice : speechVoice.SelectedValue as string;
-        var voice = model.Voices.FirstOrDefault(item => item.Id == previousVoice) ?? model.Voices.First();
         var speed = speechTempo.SelectedValue is double chosenSpeed ? chosenSpeed : saved.Speed;
+        SaveSpeechPreferences(model, previousLanguage, previousVoice, speed);
+    }
+
+    void SaveSpeechPreferences(SpeechModelInfo model, string? language, string? voiceId, double speed)
+    {
+        var languageCode = language == SpeechPreferences.AutoLanguage || model.Languages.Contains(language) ? language! :
+            model.Languages.Contains("sk") ? "sk" : model.Languages.First();
+        var voice = model.Voices.FirstOrDefault(item => item.Id == voiceId) ?? model.Voices.First();
         var next = Snapshot();
         next.Speech = new(model.Id, languageCode, voice.Id, speed);
         Persist(next);
@@ -377,8 +383,7 @@ public sealed partial class SettingsWindow
         {
             null => "",
             { Installed: true, CanRemove: false } => "Installed · shared with the local speech service",
-            { CanRemove: true } when model.Id == controller.Settings.PalaSpeechModel => "Selected for Pala Note. Choose another Note model before removing it.",
-            { CanRemove: true } when active => "Selected for Read aloud. Choose another voice model before removing it.",
+            { CanRemove: true } when active => "Selected for Read aloud and Kubo Note. Choose another voice model before removing it.",
             { Installed: true } => $"Installed · {model.Languages.Length} languages · {model.Voices.Length} voices",
             { CanRemove: true } => "Incomplete installation. Remove it, then download again.",
             _ => $"Available to download · {model.DownloadBytes / 1_000_000.0:0} MB"
@@ -387,7 +392,7 @@ public sealed partial class SettingsWindow
 
     bool CanChangeSpeechModel(SpeechModelInfo? model, bool install) => model is not null && !changingSpeechModel &&
         (install ? model.CanInstall :
-            model.CanRemove && model.Id != controller.Settings.Speech.Model && model.Id != controller.Settings.PalaSpeechModel && !controller.IsReadingAloud);
+            model.CanRemove && model.Id != controller.Settings.Speech.Model && !controller.IsReadingAloud);
 
     async Task ChangeSpeechModel(bool install, SpeechModelInfo? selected = null)
     {

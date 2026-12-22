@@ -20,9 +20,9 @@ public static class ThemeManager
     }
     static readonly Dictionary<string,ColorSource> semantic=[];
     static bool listening;
-    static readonly string[] Roles=["Canvas","Surface","SurfaceContainer","SurfaceContainerHigh","Ink","Muted","Accent","OnAccent","Border","InputBorder","Selected","SelectedInk","Warning","Difference","DifferenceInk","Recording"];
-    static readonly string[] Light=["#FEF7FF","#FFFBFE","#F3EDF7","#ECE6F0","#1D1B20","#49454F","#6750A4","#FFFFFF","#CAC4D0","#79747E","#E8DEF8","#1D192B","#8C1D18","#FFD8E4","#31111D","#984061"];
-    static readonly string[] Night=["#141218","#1D1B20","#211F26","#2B2930","#E6E0E9","#CAC4D0","#D0BCFF","#381E72","#49454F","#938F99","#4A4458","#E8DEF8","#FFB4AB","#633B48","#FFD8E4","#FFB0C8"];
+    static readonly string[] Roles=["Canvas","Surface","SurfaceContainer","SurfaceContainerHigh","Ink","Muted","Accent","OnAccent","Border","InputBorder","Selected","SelectedInk","Warning","Difference","DifferenceInk","Recording","Success"];
+    static readonly string[] Light=["#FEF7FF","#FFFBFE","#F3EDF7","#ECE6F0","#1D1B20","#49454F","#6750A4","#FFFFFF","#CAC4D0","#79747E","#E8DEF8","#1D192B","#8C1D18","#FFD8E4","#31111D","#984061","#126939"];
+    static readonly string[] Night=["#141218","#1D1B20","#211F26","#2B2930","#E6E0E9","#CAC4D0","#D0BCFF","#381E72","#49454F","#938F99","#4A4458","#E8DEF8","#FFB4AB","#633B48","#FFD8E4","#FFB0C8","#85D9A6"];
 
     public static void Apply(string choice)
     {

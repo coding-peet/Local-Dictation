@@ -84,7 +84,7 @@ public sealed partial class SettingsWindow
             "Configure saved transcript delivery and its Google destinations.","bridge processing Google Tasks Calendar routing",palaAdvanced);
         Add("pala-bridge-address",MainSection.Connections,palaBridgeAddress,"Bridge address",
             "Read the stable paired Bridge address and its current HTTPS listeners.","network IP hostname mDNS discovery HTTPS connection",palaAdvanced);
-        Add("pala-speech-model",MainSection.Connections,palaSpeechModel,"Note speech synthesis model","Choose the voice model for spoken Note answers.","pala kubo tts piper supertonic",palaAdvanced);
+        Add("pala-speech-model",MainSection.Connections,palaSpeechModel,"Kubo Note voice","Choose the same voice for Read aloud and spoken Note answers.","pala kubo tts piper supertonic speech synthesis model");
         Add("pala-bridge-model",MainSection.Connections,palaBridgeModel,"Note transcription model","Use the Dictation model or choose a separate installed model.","pala kubo bridge slovak asr",palaAdvanced);
         Add("kubo-model",MainSection.Connections,palaKuboModel,"Processing model","Select a model from the signed-in Codex account.","pala codex sorting model",palaAdvanced);
         Add("kubo-effort",MainSection.Connections,palaKuboEffort,"Processing reasoning effort","Choose a reasoning level for the selected Codex model.","pala codex high xhigh effort thinking",palaAdvanced);

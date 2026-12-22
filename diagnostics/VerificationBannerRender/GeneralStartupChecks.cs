@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MaterialDesignThemes.Wpf;
 using LocalDictation.App;
 using LocalDictation.App.Services;
 using LocalDictation.App.Views;
@@ -45,6 +46,8 @@ public static class GeneralStartupChecks
     internal static void UseOfflineBridgePreferences(SettingsWindow window)
     {
         Set(window, "bridgePreferencesRequested", true);
+        Set(window, "bridgeProfile", TestStores.Create(
+            Path.GetDirectoryName(Environment.GetEnvironmentVariable("LOCAL_DICTATION_HOME"))!, "synthetic-bridge"));
         Set(window, "kuboCatalogRequested", true);
         Set(window, "loadingSpeechCatalog", true);
         var display = typeof(SettingsWindow).GetMethod("DisplayBridgePreferences", Fields)!;
@@ -106,6 +109,12 @@ public static class GeneralStartupChecks
             Search(window,shell,"pala-bridge-weather","Weather location","Connections");
             Search(window,shell,"pala-note-settings","Open Note settings","Connections");
             var settingsButton = Get<Button>(window,"palaOpenSettings");
+            noteAdvanced.IsExpanded = false;
+            Search(window,shell,"pala-speech-model","Kubo Note voice","Connections");
+            var noteVoice = Get<ComboBox>(window,"palaSpeechModel");
+            Require(!noteAdvanced.IsExpanded && !noteAdvanced.IsAncestorOf(noteVoice) &&
+                    AutomationProperties.GetName(noteVoice) == "Kubo Note voice",
+                "The shared Note voice must be discoverable without expanding Advanced.");
             Require(AutomationProperties.GetName(settingsButton)=="Open Note settings" && settingsButton.Focusable &&
                 AutomationProperties.GetHelpText(settingsButton).Contains("browser"),
                 "The accessible Note settings action must open the common local browser page.");
@@ -124,16 +133,126 @@ public static class GeneralStartupChecks
             var fields = Get<StackPanel>(window, "bridgePreferencesFields");
             var providerButtons = Find<Button>(fields).Where(button =>
                 AutomationProperties.GetName(button).StartsWith("Sign in ", StringComparison.Ordinal) ||
-                AutomationProperties.GetName(button) == "Check Google sign-in").ToArray();
+                AutomationProperties.GetName(button) is "Check Codex sign-in" or "Check Google sign-in").ToArray();
             Require(noteAdvanced.IsExpanded && shell.PageHost.IsAncestorOf(fields) && fields.IsEnabled &&
                 providerButtons.All(button => button.Focusable && button.IsEnabled) &&
                 providerButtons.Select(AutomationProperties.GetName).SequenceEqual(new[] {
-                    "Sign in to Google Tasks", "Sign in to Google Calendar",
+                    "Check Codex sign-in", "Sign in to Google Tasks", "Sign in to Google Calendar",
                     "Sign in for Saved items and Agenda", "Check Google sign-in" }),
                 $"Open Bridge settings expanded={noteAdvanced.IsExpanded}, attached={shell.PageHost.IsAncestorOf(fields)}, " +
                 $"fields enabled={fields.IsEnabled}, buttons={string.Join(", ", providerButtons.Select(b =>
                     $"{AutomationProperties.GetName(b)} (enabled={b.IsEnabled}, focusable={b.Focusable})"))}");
-            checks.Add("Opened Bridge settings on the synthetic profile and verified the four Google controls in display order");
+            checks.Add("Opened Bridge settings on the synthetic profile and verified the five Codex and Google controls in display order");
+            var profile = Get<string>(window, "bridgeProfile");
+            var providerStatus = typeof(SettingsWindow).GetMethod("DisplayBridgeProviderStatus", Fields)!;
+            var saved = Activator.CreateInstance(providerStatus.GetParameters()[0].ParameterType,
+                "transcribe", "fixture", "primary", true, true, true);
+            providerStatus.Invoke(window, [saved]);
+            var notice = Get<StackPanel>(window, "googleReconnectNotice");
+            var warning = Get<TextBlock>(window, "googleReconnectMessage");
+            var codexStatus = Get<PackIcon>(window, "palaCodexStatus");
+            var tasksStatus = Get<PackIcon>(window, "palaTasksStatus");
+            var calendarStatus = Get<PackIcon>(window, "palaCalendarStatus");
+            var workspaceStatus = Get<PackIcon>(window, "palaWorkspaceStatus");
+            PackIcon[] indicators = [tasksStatus, calendarStatus, workspaceStatus];
+            PackIcon[] allIndicators = [codexStatus, ..indicators];
+            var signIns = (Grid)tasksStatus.Parent;
+            Layout(shell, 640);
+            for (var i = 0; i < allIndicators.Length; i++)
+            {
+                var icon = allIndicators[i];
+                var button = providerButtons[i];
+                Require(icon.Parent == signIns && button.Parent == signIns &&
+                    Grid.GetRow(icon) == Grid.GetRow(button) && Grid.GetColumn(icon) > Grid.GetColumn(button) &&
+                    icon.ActualWidth >= 20 && icon.TranslatePoint(new Point(), signIns).X >= button.ActualWidth &&
+                    AutomationProperties.GetName(icon) == AutomationProperties.GetHelpText(button),
+                    "Every sign-in status must be beside its own action and accessible from the keyboard.");
+            }
+            var check = typeof(SettingsWindow).GetMethod("ShowSignInCheck", Fields)!;
+            var codexButton = providerButtons[0];
+            Require(codexStatus.Kind == PackIconKind.ClockOutline && codexStatus.Foreground == signIns.FindResource("Accent"),
+                "A pending Codex status should use the current accent.");
+            check.Invoke(window, [codexStatus, false, "Sign in to Codex with ChatGPT."]);
+            Require(codexStatus.Kind == PackIconKind.CloseCircle && codexStatus.Foreground == signIns.FindResource("Warning") &&
+                    AutomationProperties.GetItemStatus(codexButton).Contains("ChatGPT"),
+                "A signed-out Codex CLI must show a cross with accessible recovery guidance.");
+            check.Invoke(window, [codexStatus, null, "Codex CLI unavailable."]);
+            Require(codexStatus.Kind == PackIconKind.HelpCircleOutline && codexStatus.Foreground == signIns.FindResource("Muted"),
+                "A missing Codex CLI is an inconclusive check.");
+            check.Invoke(window, [codexStatus, true, "Codex CLI signed in with ChatGPT."]);
+            Require(notice.Visibility == Visibility.Collapsed &&
+                    indicators.All(status => status.Kind == PackIconKind.CheckCircleOutline &&
+                        AutomationProperties.GetName(status).Contains("saved")),
+                "A saved Google sign-in must not imply a successful online check.");
+            noteAdvanced.IsExpanded = false;
+            var markers = new[] { "tasks", "calendar", "workspace" }.Select(service =>
+                Path.Combine(profile, $"google-{service}-reconnect.required")).ToArray();
+            foreach (var marker in markers) File.WriteAllText(marker, "");
+            Call(window, "RefreshGoogleReconnect");
+            Layout(shell, 640);
+            Require(notice.Visibility == Visibility.Visible && !noteAdvanced.IsExpanded &&
+                    !noteAdvanced.IsAncestorOf(notice) && warning.ActualHeight > 0 &&
+                    warning.Text.Contains("Google Tasks") && warning.Text.Contains("Google Calendar") &&
+                    warning.Text.Contains("Saved items and Agenda") &&
+                    indicators.All(status => status.Kind == PackIconKind.CloseCircle &&
+                        AutomationProperties.GetName(status).Contains("new sign-in")),
+                "Revoked grants must surface outside Advanced, including read access with delivery off.");
+            File.Delete(markers[0]);
+            File.Delete(markers[1]);
+            check.Invoke(window, [tasksStatus, true, "Google Tasks sign-in verified."]);
+            Call(window, "RefreshGoogleReconnect");
+            Require(warning.Text == "Sign in again for Saved items and Agenda." &&
+                    tasksStatus.Kind == PackIconKind.CheckCircle && calendarStatus.Kind == PackIconKind.HelpCircleOutline,
+                "Recovery must clear only the repaired sign-ins and preserve an explicit Google check.");
+            Find<Button>(notice).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Layout(shell, 640);
+            Require(noteAdvanced.IsExpanded && fields.IsEnabled, "Reconnect action did not reveal the sign-in buttons.");
+            File.Delete(markers[2]);
+            Call(window, "RefreshGoogleReconnect");
+            Require(notice.Visibility == Visibility.Collapsed && workspaceStatus.Kind == PackIconKind.HelpCircleOutline,
+                "The sign-in notice remained visible after all grants were repaired.");
+            check.Invoke(window, [calendarStatus, null, "Offline"]);
+            Require(calendarStatus.Kind == PackIconKind.HelpCircleOutline, "An offline check must not imply rejection.");
+            check.Invoke(window, [calendarStatus, false, "Calendar requires sign-in."]);
+            check.Invoke(window, [workspaceStatus, true, "Saved items and Agenda verified."]);
+            providerStatus.Invoke(window, [saved]);
+            Layout(shell, 640);
+            Require(tasksStatus.Kind == PackIconKind.CheckCircle && calendarStatus.Kind == PackIconKind.CloseCircle &&
+                    workspaceStatus.Kind == PackIconKind.CheckCircle &&
+                    tasksStatus.Foreground == signIns.FindResource("Success") &&
+                    calendarStatus.Foreground == signIns.FindResource("Warning") &&
+                    tasksStatus.Foreground != calendarStatus.Foreground,
+                "Updating one service or saving settings must preserve independent Google results.");
+            var beforeSignIns = ThemeManager.Choice;
+            foreach (var theme in new[] { "Light", "Dark" })
+            {
+                ThemeManager.Apply(theme);
+                Layout(shell, 640);
+                Require(codexStatus.Kind == PackIconKind.CheckCircle &&
+                        codexStatus.Foreground == tasksStatus.Foreground &&
+                        codexStatus.Foreground == signIns.FindResource("Success") &&
+                        calendarStatus.Foreground == signIns.FindResource("Warning") &&
+                        AutomationProperties.GetItemStatus(codexButton) == "Codex CLI signed in with ChatGPT." &&
+                        allIndicators.All(icon => icon.TranslatePoint(new Point(icon.ActualWidth, 0), signIns).X <= signIns.ActualWidth),
+                    $"Changing theme or checking Google changed or clipped the Codex status in {theme}.");
+                var preview = new DrawingVisual();
+                var size = new Size(Math.Ceiling(signIns.ActualWidth) + 32, Math.Ceiling(signIns.ActualHeight) + 24);
+                using (var context = preview.RenderOpen())
+                {
+                    context.DrawRectangle((Brush)signIns.FindResource("SurfaceContainer"), null, new Rect(size));
+                    context.DrawRectangle(new VisualBrush(signIns), null,
+                        new Rect(16, 12, signIns.ActualWidth, signIns.ActualHeight));
+                }
+                var image = new RenderTargetBitmap((int)size.Width * 2, (int)size.Height * 2, 192, 192, PixelFormats.Pbgra32);
+                image.Render(preview);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var png = File.Create(Path.Combine(output, $"sign-in-{theme}.png"));
+                encoder.Save(png);
+            }
+            ThemeManager.Apply(beforeSignIns);
+            checks.Add("Verified independent Codex sign-in states, accessible feedback and theme changes in Light and Dark");
+            checks.Add("Verified Google status icons beside each action, saved and revoked grants, offline and individual recovery");
             var model = Get<ComboBox>(window, "palaBridgeModel");
             var bridgeStart = Get<Button>(window, "palaStart");
             var bridgeRestart = Get<Button>(window, "palaRestart");

@@ -16,6 +16,7 @@
  <SolidColorBrush x:Key="Selected" Color="#E8DEF8"/>
  <SolidColorBrush x:Key="SelectedInk" Color="#1D192B"/>
  <SolidColorBrush x:Key="Warning" Color="#8C1D18"/>
+ <SolidColorBrush x:Key="Success" Color="#126939"/>
  <SolidColorBrush x:Key="Difference" Color="#FFD8E4"/>
  <SolidColorBrush x:Key="DifferenceInk" Color="#31111D"/>
  <SolidColorBrush x:Key="Recording" Color="#984061"/>
