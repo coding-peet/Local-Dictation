@@ -1,5 +1,72 @@
 # Stage 3 PC acceptance
 
+## RC20 USB and delivery reliability, 22 December 2026
+
+### Real Bridge with simulated devices and providers
+
+Run the full Note Python suite and the Stage 3 native host suite. Use
+the Git build root on this PC for executables and temporary folders.
+The native card helper in test_work4_owner_replay.py ran from there.
+All three ownership replay tests passed without changing Windows policy.
+
+The focused test in devices/kubo-note/tests/test_rc20_transport_stress.py
+runs without device connections, model inference or a Google account.
+
+| Synthetic recordings | Path | Result |
+| ---: | --- | --- |
+| 30 | USB command stream | 30 confirmed |
+| 30 | Encrypted BLE frames and binary audio | 30 confirmed |
+| 30 | In-memory HTTP requests | 30 confirmed |
+| 10 | Interrupted USB with BLE and HTTP recovery | 10 confirmed |
+
+For each offline item, interrupt before READ, before PART-ACCEPTED and
+before WORK-DONE. Reopen the Bridge on the same SQLite files. Recover
+the intake receipt over BLE without downloading accepted audio again.
+Reconcile the provider receipt over HTTP. Check the WAV bytes, CRC,
+digest, transcript, owner and note ID. All 100 records matched, with
+exactly 100 task creations and 100 confirmed deliveries.
+
+A separate provider test interrupts list verification, readback after
+a successful insert and the response containing the new task ID.
+After restarting the Bridge, retry and reconcile each item. The first
+two cases end with one confirmed task each. A lost ID leaves a single
+unconfirmed task and a pending receipt. No second insert is allowed.
+
+### USB framing and recovery
+
+- Reproduce a dropped final delimiter with a simulated CDC driver.
+  Cover five frame lengths, full and short initial writes and zero,
+  one or two rejected delimiter writes. Bound the retry to one byte.
+- Keep a partial command in the simulated Note input buffer. A short
+  host write or a second interrupted PUT used to leave the device busy
+  on the next HELLO. Verify that the client terminates the line and
+  consumes the signed Workspace reply before CLOSE. Check that late
+  acknowledgements never authorize a commit.
+- Keep a 2,400 ms reconnect window after closing a partial manual
+  USB upload with accepted data. Check timer wrap, the two-second
+  watcher interval, no renewal by status probes and cancellation on
+  detach or changed request IDs. Button and sleep checks remain active.
+- Simulate a challenge arriving after 3.93 s when checking manual
+  Home requests. Allow up to five seconds on the second HELLO for that
+  operation, including when initiated by the attachment watcher. Keep
+  the normal three-second retry for other USB operations. Neither path
+  issues a third HELLO for the same timeout or replays an application write.
+- Verify final recorder labels, trial and diagnostic families and
+  rejection of a downgrade before pairing in the installer.
+
+### Regression results
+
+- Both PlatformIO environments built and passed version, partition
+  and embedded image digest checks.
+- The Stage 3 native host suite passed. The synthetic one-hour input
+  had 57,600,000 frames in 12 parts with matching CRC32 2f6f41f8.
+- All 676 Kubo Note Python tests passed, including the card helper
+  and both RC20 stress tests. All 57 web tests passed.
+- All 196 backend and 668 Local Dictation Core tests passed.
+
+These checks do not measure real speech quality, radio throughput,
+or continuous uptime. See the physical test report for the white Note.
+
 ## RC19 recovery and radio handoff, 22 December 2026
 
 Run the Stage 3 native host tests with the ArduinoJson include path.

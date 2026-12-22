@@ -1243,6 +1243,29 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 - Protect recording, pending audio publication, storage writes and USB card
   ownership. Never treat a reset as evidence of a successful delivery.
 
+## Kubo Note RC20 · USB recovery and delivery reliability
+
+- Complete a USB response when the driver temporarily refuses its final
+  delimiter. Bound retries and never resend the response or execute the
+  command twice.
+- Keep an interrupted Workspace upload separate from the next command.
+  Verify the signed generation before restarting the upload. A second
+  interruption must leave the next paired connection usable. Never
+  acknowledge a partial upload as a successful refresh.
+- Give the Windows watcher time to reconnect after closing an
+  interrupted manual Workspace upload. Keep the retry window bounded
+  to 2,400 ms. Ordinary probes cannot extend it. Preserve REC priority,
+  cancellation, sleep deadlines and Bluetooth operation.
+- Test normal intake on all three transports, interrupted transfers,
+  Bridge restarts and provider outages. Preserve accepted audio and
+  ownership. When a remote write has an unknown outcome, keep the
+  receipt pending until the original result can be verified.
+- Leave the grey production Note on RC19. Use the white development
+  Note for RC20 fault injection. Keep simulated delivery tests separate
+  from physical recordings and long-duration acceptance.
+- Accept both 2.0.0 and 2.0.0-stage3 as final recorder version labels.
+  Keep trial and diagnostic profiles separate and reject downgrades.
+
 ## Follow-up for the next Kubo Note build
 
 - When the user opens Web Companion with Wi-Fi disabled, show a plain

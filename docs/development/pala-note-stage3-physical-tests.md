@@ -4,6 +4,150 @@ Run these trials when the dev Note is released from Stage 2. The four sections
 cover REC lock and rollover, spoken continuity, archive deletion and REC
 during an Ask Kubo voice answer. The full physical acceptance suite remains open.
 
+## RC20 USB interruption tests, 22 December 2026
+
+### White development Note (16A8)
+
+Use the digests below to identify the corrected candidate. The grey
+production Note (B128) stayed on RC19. Tests used the paired development
+profile and the Bridge source from the checkout. The installed Windows
+application and its production enrollment were left untouched.
+
+| Corrected image | Bytes | SHA-256 |
+| --- | ---: | --- |
+| stage3-rc20 | 2,801,056 | cbac2ffb376c74599b4ff4fce8db8bf1a3341ac68c41dd62a1e827a7f92c4e78 |
+| trial2-diag13 | 2,860,752 | 973ed0681061549121b4cba8acb2dbfe2bbbb0bdb139934592c6b1079449707d |
+
+Before both installations, verify the idle development Note, USB identity,
+ROM MAC, flash capacity, boot selection, partitions and installed image.
+Save and reread the full flash and compare its digest with the hardware.
+Write only the application at 0x10000. Preserve the tail of the final
+sector and compare the full 8 MiB again before booting.
+
+Both readbacks matched. The corrected trial2-diag13 image left all
+5,527,856 bytes outside the image unchanged. Separate local recovery
+copies retain the RC19 and trial2-diag12 applications. Flash backups
+exclude the removable SD card. While booting the Note did not yet
+answer some requests. Two checks after startup confirmed Home, the
+original settings and counts, with the second at 81.7 seconds.
+
+### Reproducing the interrupted USB refresh
+
+Use the paired development device and an isolated Bridge profile.
+Exclude production enrollments, active transfers and recordings.
+Keep USB connected. Record power, sleep, radio settings, card usage
+and both queue counts. Do not claim recordings from the bench card.
+
+1. Turn off both radios for this test. Use BENCH input triple on Home.
+   Read the manual request and verify the signed Workspace generation.
+2. Send 20 alternating 96-byte and 256-byte PUT blocks and close before
+   committing. Reconnect and verify that both request IDs are unchanged.
+3. Start a fresh upload. After two complete 96-byte blocks, send only
+   the first 11 hex characters of the payload at offset 192. Withhold
+   the line terminator. First report the actual short write to the
+   client. In a separate case, report a full host write and leave the
+   Note with only that prefix twice, including on the retry.
+4. Expect the incomplete transfer to fail without a commit. Verify a
+   new authenticated session with the original request IDs. Repeat
+   with a two-second watcher interval before reconnecting. Use the
+   default 450 ms first HELLO. The original client allowed three seconds
+   for the retry. The final client allows five seconds for manual Home
+   requests and keeps three seconds for other USB operations.
+5. Use a synthetic unavailable snapshot. Drop one returned OK at
+   offset 192. Require exactly one restart at zero, a signed offline
+   receipt and a failed Home result. No delivery can be marked done.
+6. Restore the original radio and sleep settings. Check the idle screen,
+   the cleared request, a working monitor and unchanged queue counts.
+
+The first RC20 image (trial2-diag12) passed 100 ready-state USB checks.
+It also recovered three lost AUTH acknowledgements in 3.05 to 3.07 s.
+A short PUT recovered immediately. Two consecutive PUT timeouts
+exposed a separate delay after a successful CLOSE in two trials.
+A diagnostic run with longer host waiting measured 3.93 s to the first
+challenge. The normal client deadline expired before that response.
+The diagnostic timeout override was confined to that process.
+
+### Corrected diagnostic build
+
+| USB trial | Short PUT recovery | Recovery after two truncated PUTs |
+| --- | ---: | ---: |
+| Immediate reconnect | 15.8 ms | 22.6 ms |
+| Two-second watcher interval | 26.6 ms | 20.5 ms |
+| Two-second interval with final client | 19.6 ms | 14.0 ms |
+
+The times exclude the two deliberate six-second timeouts and any
+two-second wait before the new HELLO. They include authentication,
+verification of the preserved Workspace generation and the Home request.
+All three trials saw the manual request 17 ms after the last release.
+The connecting panel appeared about 580 ms after the request. All three
+recovered the withheld acknowledgement at offset 192 and restored both
+radios, the original 30-minute sleep setting and idle Home.
+
+The first two trials needed an extra status probe after the signed
+offline result. This was a separate transition after completion. The
+client now allows five seconds for the second manual HELLO only. Other
+USB polls keep a three-second retry. The five-second limit also applies
+when the attachment watcher checks a manual Home request. With that change the first
+manual status check succeeded 3.998 seconds after the result, including
+the test's 400 ms pause. No extra write was issued.
+
+The first 50 USB opens and 50 further status pairs completed, but a
+follow-up check timed out. A repeat including the final check passed.
+The maximum times in the repeat were 27.62 ms per authenticated open
+and 13.39 ms per pair. One initial lost-AUTH trial returned an unexpected
+command sequence. The exact order was not captured. Repeating with
+command-name tracing recovered all three dropped AUTH responses in
+3.05 to 3.063 s. Each used a fresh HELLO after CLOSE and one pair of
+diagnostic reads. These checks do not reproduce the earlier Windows
+device descriptor fault.
+
+### Archive transfers with the corrected build
+
+The same 66,092-byte, 2.064-second mono 16 kHz bench WAV was compared
+in memory against the known SHA-256. USB remained connected for power
+and diagnostic input. Bluetooth used the original pairing. The Wi-Fi
+station MAC was checked before network requests.
+
+| Link | Measurement |
+| --- | --- |
+| USB | 30 authenticated full reads matched, 1.758 to 1.781 s, median 1.768 s |
+| BLE | Disconnected at 1,200 bytes, reauthenticated, checked 300 bytes of overlap and resumed. The reconstructed WAV matched about 85 s after the cut. |
+| Wi-Fi | Closed the first GET after 2,048 bytes. Restarted from zero. All 30 full reads matched, including 29 repeats in 13.15 s. |
+
+The deliberate socket close coincided with a NetworkClient error.
+No storage error was reported. The settings endpoint returned HTTP 200
+in 54.9 ms before the transfer loop and 35.4 ms afterwards. The current
+archive root took 135.9 ms. The legacy root took 4.68 seconds.
+
+Internal heap usage was 82% after BLE, 65% at both Wi-Fi samples and
+52% back on Home. Free internal memory rose from 46,472 bytes after BLE
+to 120,052 bytes on Home after Wi-Fi.
+
+These archive reads did not create new recordings, run ASR, claim queue
+items or contact a provider. They do not establish 30 unique automatic
+deliveries per transport or a 72-hour soak. The PC test report covers
+the separate 100-item synthetic run.
+
+### Recovery and final checks
+
+A controlled pause during a restart-safe operation triggered the
+independent monitor after 90.6 s. Reset reason 2 was recorded and the
+queues were ready at 73.1 s after boot. On that guarded boot the
+simulated two-button hold entered Companion. Both releases were
+observed before restart at approximately 17 s. Recovery reason 1 and
+both ready queues were observed at 75.6 s after boot.
+
+A further full USB read matched the same WAV. The final ten lost-AUTH
+checks all recovered in 3.040 to 3.057 s with the same command order.
+No application write was replayed. These trials used USB power and
+simulated button levels. They do not exercise a physical cable fault.
+
+The last check showed Home at 94% battery with the monitor active.
+The 1,904 MiB card still reported 471 MiB used, 51 pending audio items
+and eight pending deliveries. Bluetooth and Wi-Fi were enabled, Wi-Fi
+remained preferred, the schedule was Before Sleep and the sleep limit
+was 30 minutes. The checks covered counters and settings. No full card audit was run.
+
 ## RC19 recovery and transport, 22 December 2026
 
 ### White development Note (16A8)
@@ -120,6 +264,30 @@ The operator confirmed that the Note restarted after both physical
 buttons were released and returned to Home. The operator did not need
 to remove the battery. The exact hold duration and USB connection
 state were not recorded for this manual trial.
+
+### Grey production Note (B128) on RC19
+
+A later, separate RC19 deployment on 22 December used the regular
+stage3-rc19 image listed above. The full 8 MiB readback matched.
+All 5,587,872 bytes outside the new image were identical to the backup.
+
+With USB disconnected, the physical triple press showed the updated
+time. The log recorded a saved Home refresh over BLE. The authenticated
+Bluetooth archive and Web Companion returned the same 16,428-byte
+test WAV. The complete file hashes and PCM checks matched.
+
+Two new recordings ran automatically with both radios enabled. Elapsed
+times below start at durable intake acceptance, after audio transfer.
+
+| Preferred and observed link | WAV bytes | Accepted | Transcript saved | Delivered | Elapsed |
+| --- | ---: | --- | --- | --- | ---: |
+| Wi-Fi | 137,260 | 20:25:19 | 20:25:47 | 20:25:58 | 39 s |
+| Bluetooth | 213,036 | 20:57:29 | 20:58:00 | 20:58:05 | 36 s |
+
+Both five-word transcripts matched. Each had one confirmed task receipt
+and the Note acknowledged delivery. Neither queue had outstanding work.
+Wi-Fi preference was restored and read back twice. These are RC19
+results. They do not qualify RC20 or isolated Wi-Fi-only triple press.
 
 ## RC18 USB, Bluetooth and Wi-Fi, 22 December 2026
 
