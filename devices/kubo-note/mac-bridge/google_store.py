@@ -14,6 +14,51 @@ CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
 CALENDAR_LIST_READ_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
 
 
+def update_reconnect_marker(path, required):
+    """Report a rejected grant without storing account data or blocking delivery."""
+    service = {"google-token.json": "calendar", "google-tasks-token.json": "tasks",
+               "workspace-read-token.json": "workspace"}.get(path.name)
+    if service is None:
+        return
+    marker = path.with_name(f"google-{service}-reconnect.required")
+    try:
+        if required:
+            marker.touch(exist_ok=False)
+        else:
+            marker.unlink(missing_ok=True)
+    except OSError:
+        pass  # The sign-in result takes precedence over the optional local indicator.
+
+
+def workspace_reconnect(path, rejected_revision):
+    """Do not let a late response from an old reader invalidate a new login."""
+    from workspace_calendar_feed import _read_grant_file
+
+    if rejected_revision is None:
+        update_reconnect_marker(path, False)
+        return
+    try:
+        # Serialize with the final replacement in interactive Workspace login.
+        with closing(sqlite3.connect(path.with_suffix(".login.sqlite"), timeout=0)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            if _read_grant_file(path)[1] == rejected_revision:
+                update_reconnect_marker(path, True)
+    except (OSError, sqlite3.Error):
+        pass
+
+
+def missing_google_scopes(granted, requested):
+    if isinstance(granted, str):
+        granted = granted.split()
+    if not isinstance(granted, (tuple, list, set, frozenset)) or not all(isinstance(s, str) for s in granted):
+        return False  # Some Google clients omit granted_scopes when all requested scopes were issued.
+    return not set(requested).issubset(granted)
+
+
+class IncompleteGoogleConsent(RuntimeError):
+    """No changes were made to the previous sign-in."""
+
+
 def google_credentials(state, interactive=False, *, scopes=None,
                        token_name="google-token.json", client_path=None, reauthorize=False):
     if reauthorize and not interactive:
@@ -38,9 +83,15 @@ def google_credentials(state, interactive=False, *, scopes=None,
         config = client_path if client_path is not None else state / "google-client.json"
         flow = InstalledAppFlow.from_client_secrets_file(str(config), login_scopes)
         if reauthorize:
-            return flow.run_local_server(port=0, authorization_prompt_message=None,
-                                         timeout_seconds=240, prompt="consent select_account")
-        return flow.run_local_server(port=0)
+            credentials = flow.run_local_server(port=0, authorization_prompt_message=None,
+                                                timeout_seconds=240, prompt="consent select_account")
+        else:
+            credentials = flow.run_local_server(port=0)
+        # Some clients return a partial grant instead of raising a scope warning.
+        # Reject it before taking the write lock or replacing a working grant.
+        if missing_google_scopes(getattr(credentials, "granted_scopes", None), login_scopes):
+            raise IncompleteGoogleConsent("Some requested permissions were not granted.")
+        return credentials
 
     # Keep the existing grant available while the user is in the browser.
     new_grant = sign_in() if reauthorize else None
@@ -66,6 +117,8 @@ def google_credentials(state, interactive=False, *, scopes=None,
             except RefreshError as error:
                 revoked = any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
                               for arg in error.args)
+                if revoked and not error.retryable:
+                    update_reconnect_marker(path, True)
                 if not interactive or not revoked or error.retryable:
                     raise
                 creds = None
@@ -85,6 +138,7 @@ def google_credentials(state, interactive=False, *, scopes=None,
             for attempt in range(6):
                 try:
                     os.replace(temp, path)
+                    update_reconnect_marker(path, False)
                     break
                 except PermissionError as error:
                     # Windows readers may briefly hold the old file without delete sharing.

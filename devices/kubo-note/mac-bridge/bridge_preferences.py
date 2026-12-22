@@ -12,7 +12,11 @@ from pair import STATE
 
 
 class GoogleSignInError(ValueError):
-    pass
+    """Sanitized failure. A failed check alone does not establish a rejected grant."""
+
+
+class GoogleSignInRequired(GoogleSignInError):
+    """The saved grant is missing, invalid or denied."""
 
 
 _WORKSPACE_VERIFIED = "Saved items and Agenda access verified."
@@ -35,21 +39,28 @@ def workspace_binding():
     raise GoogleSignInError("Configure the paired Note and its Saved items list in the Bridge profile first.")
 
 
-def verify_workspace_read(raw, binding):
+def verify_workspace_read(raw, binding, *, saved_revision=None):
     from google.auth.transport.requests import AuthorizedSession
     from provider_task_views import AccessRevoked, ProviderOffline
-    from workspace_tasks_mcp import GoogleTasksMcp, InvalidWorkspaceGrantScope, parse_read_grant
+    from workspace_tasks_mcp import GoogleTasksMcp, InvalidWorkspaceGrantScope, McpReadError, parse_read_grant
 
     try:
         credentials = parse_read_grant(raw, "primary")
     except InvalidWorkspaceGrantScope:
-        raise GoogleSignInError("Saved items and Agenda require a dedicated read-only sign-in.") from None
+        raise GoogleSignInRequired("Saved items and Agenda require a dedicated read-only sign-in.") from None
+    except (McpReadError, ValueError, TypeError):
+        raise GoogleSignInRequired(_WORKSPACE_UNAVAILABLE) from None
     _, saved_list, zone, _ = binding
+    reader = None
     try:
         with AuthorizedSession(credentials) as session:
-            found_list = GoogleTasksMcp(session).check_view_access(saved_list, zone)
+            reader = GoogleTasksMcp(session)
+            found_list = reader.check_view_access(saved_list, zone)
     except AccessRevoked:
-        raise GoogleSignInError("Saved items and Agenda access was refused. Sign in again.") from None
+        if saved_revision is not None and getattr(reader, "refresh_rejected", False) is True:
+            from google_store import workspace_reconnect
+            workspace_reconnect(STATE / "workspace-read-token.json", saved_revision)
+        raise GoogleSignInRequired("Saved items and Agenda access was refused. Sign in again.") from None
     except ProviderOffline:
         raise GoogleSignInError(_WORKSPACE_UNAVAILABLE) from None
     if not found_list:
@@ -60,6 +71,8 @@ def verify_workspace_read(raw, binding):
 
 def workspace_sign_in(*, enroll):
     from workspace_tasks_mcp import authorize_read_grant
+    from workspace_calendar_feed import _read_grant_file
+    from google_store import workspace_reconnect
 
     path = STATE / "workspace-read-token.json"
     try:
@@ -83,6 +96,7 @@ def workspace_sign_in(*, enroll):
                 for attempt in range(6):
                     try:
                         atomic_write(path, saved)
+                        workspace_reconnect(path, None)
                         break
                     except PermissionError as error:
                         # Windows readers may briefly open the old file without delete sharing.
@@ -91,9 +105,9 @@ def workspace_sign_in(*, enroll):
                         sleep(0.02 * 2 ** attempt)
         else:
             if not path.is_file():
-                raise GoogleSignInError("Saved items and Agenda sign-in required.")
-            raw = path.read_bytes()
-            verify_workspace_read(raw, binding)
+                raise GoogleSignInRequired("Saved items and Agenda sign-in required.")
+            raw, revision = _read_grant_file(path)
+            verify_workspace_read(raw, binding, saved_revision=revision)
             if path.read_bytes() != raw:
                 raise GoogleSignInError("Saved items and Agenda sign-in changed. Check again.")
         return _WORKSPACE_VERIFIED
@@ -105,8 +119,18 @@ def workspace_sign_in(*, enroll):
         raise GoogleSignInError(message) from None
 
 
+def _missing_calendar_consent(scopes):
+    from google_store import CALENDAR_EVENTS_SCOPE, CALENDAR_LIST_READ_SCOPE, missing_google_scopes
+
+    return missing_google_scopes(scopes, (CALENDAR_EVENTS_SCOPE, CALENDAR_LIST_READ_SCOPE))
+
+
+_CALENDAR_CONSENT = ("Sign in to Google Calendar again and allow both permissions to view your calendar "
+                     "list and manage events on calendars you own.")
+
+
 def sign_in_to_google(provider):
-    from google_store import google_credentials
+    from google_store import IncompleteGoogleConsent, google_credentials
     from google_tasks import TASKS_SCOPE
 
     if provider == "workspace":
@@ -120,14 +144,23 @@ def sign_in_to_google(provider):
     else:
         raise ValueError(SettingsMessage.ErrUnknownOperation)
     try:
-        google_credentials(STATE, interactive=True, scopes=scopes, token_name=token_name, reauthorize=True)
+        credentials = google_credentials(STATE, interactive=True, scopes=scopes, token_name=token_name, reauthorize=True)
     except Exception as error:
-        raise GoogleSignInError(f"{name} sign-in was not completed. Try again.") from error
+        # OAuthlib reports a changed scope set on the exception. Never inspect
+        # or forward its free-form message, which can include private details.
+        if provider == "calendar":
+            if isinstance(error, IncompleteGoogleConsent) or _missing_calendar_consent(getattr(error, "new_scope", None)):
+                raise GoogleSignInError(_CALENDAR_CONSENT) from None
+            if getattr(error, "error", None) == "access_denied":
+                raise GoogleSignInError("Google Calendar access was denied. " + _CALENDAR_CONSENT) from None
+        raise GoogleSignInError(f"{name} sign-in was not completed. Try again.") from None
+    if provider == "calendar" and _missing_calendar_consent(getattr(credentials, "granted_scopes", None)):
+        raise GoogleSignInError(_CALENDAR_CONSENT)
     return {"processing": processing_preferences(STATE)}
 
 
 def check_google_sign_in(provider=None):
-    from google.auth.exceptions import GoogleAuthError
+    from google.auth.exceptions import GoogleAuthError, RefreshError
     from googleapiclient.errors import HttpError
     from httplib2 import HttpLib2Error
 
@@ -135,23 +168,40 @@ def check_google_sign_in(provider=None):
     from google_tasks import TASKS_SCOPE
     from pala_google import DestinationUnavailable, _api
 
+    def grant_failure(error):
+        # The provider wrapper uses account_unavailable for both rejected
+        # refreshes and transient failures while opening a saved grant.
+        if isinstance(error, RefreshError):
+            if not error.retryable and any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
+                                           for arg in error.args):
+                return False
+            return None
+        return False if error is None or isinstance(error, (FileNotFoundError, ValueError)) else None
+
     def check(name, service, version, scope, token, request):
         if not (STATE / token).is_file():
-            return f"{name} sign-in required."
+            return f"{name} sign-in required.", False
         try:
             with _api(STATE, service, version, scope, token) as api:
                 request(api).execute()
         except DestinationUnavailable as error:
             if error.reason_code == "account_unavailable":
-                return f"{name} could not use the saved sign-in."
+                return f"{name} could not use the saved sign-in.", grant_failure(error.__cause__)
         except HttpError as error:
             if error.resp.status in (401, 403):
-                return f"{name} access was refused."
+                details = getattr(error, "error_details", ())
+                limited = isinstance(details, list) and any(
+                    isinstance(item, dict) and item.get("reason") in
+                    ("rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded")
+                    for item in details)
+                return f"{name} access was refused.", None if limited else False
+        except RefreshError as error:
+            return f"{name} sign-in could not be verified.", grant_failure(error)
         except (GoogleAuthError, HttpLib2Error, OSError):
             pass
         else:
-            return f"{name} sign-in verified."
-        return f"{name} sign-in could not be verified."
+            return f"{name} sign-in verified.", True
+        return f"{name} sign-in could not be verified.", None
 
     if provider not in (None, "tasks", "calendar"):
         raise ValueError(SettingsMessage.ErrUnknownOperation)
@@ -162,7 +212,34 @@ def check_google_sign_in(provider=None):
     if provider in (None, "calendar"):
         statuses.append(check("Google Calendar", "calendar", "v3", CALENDAR_EVENTS_SCOPE, "google-token.json",
                               lambda api: api.events().list(calendarId="primary", maxResults=1, fields="kind")))
-    return {"status": " ".join(statuses)}
+    messages, results = zip(*statuses)
+    verified = False if False in results else None if None in results else True
+    return {"status": " ".join(messages), "verified": verified}
+
+
+def check_codex_sign_in():
+    from subprocess import TimeoutExpired
+
+    from bridge import codex_command, codex_login_status
+
+    unknown = {"status": "Could not verify Codex sign-in. Check the Codex CLI and try again.", "verified": None}
+    try:
+        result = codex_login_status(codex_command())
+    except (OSError, RuntimeError, TimeoutExpired):
+        return unknown
+
+    # Codex can send status to either stream alongside diagnostics or a masked
+    # API key. Match explicit status lines and keep both streams private.
+    lines = {line.strip().lower() for stream in (result.stdout, result.stderr) for line in stream.splitlines()}
+    chatgpt = b"logged in using chatgpt" in lines
+    signed_out = bool(lines & {b"not logged in", b"signed out", b"logged out"})
+    api_key = any(line == b"logged in using an api key" or line.startswith(b"logged in using an api key -")
+                  for line in lines)
+    if chatgpt and not (signed_out or api_key) and result.returncode == 0:
+        return {"status": "Codex CLI is signed in with ChatGPT.", "verified": True}
+    if not chatgpt and (signed_out or api_key):
+        return {"status": "Run codex login and sign in with ChatGPT, then check again.", "verified": False}
+    return unknown
 
 
 def legacy_settings():
@@ -186,10 +263,12 @@ def dispatch(request):
         try:
             status = workspace_sign_in(enroll=False)
         except GoogleSignInError as error:
-            status = str(error)
-        return {"status": status}
+            return {"status": str(error), "verified": False if isinstance(error, GoogleSignInRequired) else None}
+        return {"status": status, "verified": True}
     if op == "bridge.processing.google.check":
         return check_google_sign_in(request.get("provider"))
+    if op == "bridge.processing.codex.check":
+        return check_codex_sign_in()
     if op == "bridge.processing.check":
         from bridge import codex_command, require_chatgpt_login
         from subprocess import TimeoutExpired

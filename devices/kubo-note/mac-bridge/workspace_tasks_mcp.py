@@ -158,6 +158,7 @@ class GoogleTasksMcp:
 
     def __init__(self, session):
         self._session = session
+        self.refresh_rejected = False
         # A new login creates a new reader and cannot reuse a previous reader's
         # cached data. No Google profile or OpenID scope is needed.
         self._grant_id = uuid4().hex
@@ -178,6 +179,8 @@ class GoogleTasksMcp:
         except RefreshError as error:
             if error.retryable:
                 raise ProviderOffline("Google token refresh temporarily failed.") from None
+            self.refresh_rejected = any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
+                                        for arg in error.args)
             raise AccessRevoked("The Google OAuth grant could not be refreshed.") from None
         except (TransportError, RequestException):
             raise ProviderOffline("Google could not be reached.") from None

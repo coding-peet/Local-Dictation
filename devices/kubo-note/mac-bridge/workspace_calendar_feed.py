@@ -124,6 +124,9 @@ class WorkspaceCalendarFeed:
             except (McpReadError, OSError, TypeError, ValueError):
                 self._views.select(None)
         finally:
+            if self._grant_path is not None and getattr(self._reader, "refresh_rejected", False) is True:
+                from google_store import workspace_reconnect
+                workspace_reconnect(self._grant_path, self._grant_revision)
             with self._lock:
                 grant = self.grant_status()
                 if grant:

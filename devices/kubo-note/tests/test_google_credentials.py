@@ -36,6 +36,46 @@ def _load_in_worker(folder, both_loaded, refresh_count):
 
 
 class CredentialPersistenceTests(unittest.TestCase):
+    def test_reconnect_markers_are_scoped_recoverable_and_private(self):
+        from google.auth.exceptions import RefreshError
+        from google_store import google_credentials
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            for name, service in (("google-token.json", "calendar"), ("google-tasks-token.json", "tasks")):
+                token = state / name
+                token.write_text("previous")
+                marker = state / f"google-{service}-reconnect.required"
+                creds = Mock(expired=True, refresh_token="stub", valid=False)
+                with patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=creds):
+                    for code in ("temporarily_unavailable", "invalid_grant"):
+                        creds.refresh.side_effect = RefreshError("private", {"error": code})
+                        with self.assertRaises(RefreshError):
+                            google_credentials(state, token_name=name)
+                        self.assertEqual(marker.exists(), code == "invalid_grant")
+                        self.assertEqual(token.read_text(), "previous")
+                    self.assertEqual(marker.read_bytes(), b"")
+                    creds.refresh.side_effect = lambda _: setattr(creds, "valid", True)
+                    creds.to_json.return_value = "fresh"
+                    google_credentials(state, token_name=name)
+                    self.assertFalse(marker.exists())
+
+    def test_only_the_active_read_grant_can_request_a_reconnect(self):
+        from google_store import workspace_reconnect
+        from workspace_calendar_feed import _read_grant_file
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "workspace-read-token.json"
+            path.write_bytes(b"old")
+            _, revision = _read_grant_file(path)
+            marker = path.with_name("google-workspace-reconnect.required")
+            workspace_reconnect(path, revision)
+            self.assertEqual(marker.read_bytes(), b"")
+            path.write_bytes(b"replacement")
+            workspace_reconnect(path, None)
+            workspace_reconnect(path, revision)
+            self.assertFalse(marker.exists())
+
     def test_two_processes_only_refresh_once(self):
         ctx = multiprocessing.get_context("spawn")
         barrier, count = ctx.Barrier(2), ctx.Value("i", 0)
@@ -75,6 +115,24 @@ class CredentialPersistenceTests(unittest.TestCase):
                 self.assertEqual(token.read_text(), "previous")
                 self.assertIs(google_credentials(state, interactive=True), fresh)
                 self.assertEqual(token.read_text(), "fresh grant")
+
+    def test_incomplete_calendar_consent_preserves_existing_token_and_warning(self):
+        import bridge_preferences as cli
+        from google_store import CALENDAR_EVENTS_SCOPE
+
+        with (tempfile.TemporaryDirectory() as folder, patch.object(cli, "STATE", Path(folder)),
+              patch("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file") as create):
+            token = Path(folder) / "google-token.json"
+            marker = Path(folder) / "google-calendar-reconnect.required"
+            marker.touch()
+            token.write_text("previous")
+            login = create.return_value.run_local_server
+            login.return_value = Mock(valid=True, refresh_token="stub", granted_scopes=[CALENDAR_EVENTS_SCOPE])
+            with self.assertRaisesRegex(cli.GoogleSignInError, "allow both permissions"):
+                cli.sign_in_to_google("calendar")
+            login.return_value.to_json.assert_not_called()
+            self.assertEqual(token.read_text(), "previous")
+            self.assertTrue(marker.exists())
 
     def test_desktop_reauthorization_replaces_the_grant_only_after_offline_access(self):
         from google_store import google_credentials

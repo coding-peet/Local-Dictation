@@ -105,6 +105,7 @@ class WorkspaceConnectionsTests(unittest.TestCase):
             with self.subTest(provider=provider), patch("pala_google._api", return_value=nullcontext(MagicMock())) as api:
                 reply = cli.dispatch({"op": "bridge.processing.google.check", "provider": provider})
                 self.assertIn("verified", reply["status"])
+                self.assertIs(reply["verified"], True)
                 self.assertNotIn(other, reply["status"].lower())
                 self.assertEqual([c.args[1] for c in api.call_args_list], [provider])
 
@@ -186,6 +187,24 @@ class WorkspaceConnectionsTests(unittest.TestCase):
         with self.assertRaises(cli.GoogleSignInError):
             self.sign_in()
         self.assertEqual(self.token.read_text(), "previous")
+
+    def test_workspace_check_separates_missing_invalid_and_offline_grants(self):
+        self.token.unlink()
+        self.assertIs(cli.dispatch({"op": "bridge.workspace.check"})["verified"], False)
+        for raw in ("invalid json", json.dumps({"scopes": SCOPES[:1]})):
+            self.token.write_text(raw)
+            self.assertIs(cli.dispatch({"op": "bridge.workspace.check"})["verified"], False)
+        self.token.write_text(self.credentials.to_json(strip=("token", "expiry")))
+        for replies, verified in (([{"taskLists": [{"id": "stable-id"}]}, {}, {}], True),
+                                  ([{"taskLists": [{"id": "stable-id"}]}, {}, Response({}, 403)], False),
+                                  ([Response({}, 503)], None),
+                                  ([{"taskLists": []}, {}], None)):
+            with self.subTest(verified=verified):
+                self.read_replies(replies)
+                reply = cli.dispatch({"op": "bridge.workspace.check"})
+                self.assertIs(reply["verified"], verified)
+                self.assertNotIn("stable-id", json.dumps(reply))
+        self.login.assert_not_called()
 
     def test_check_uses_only_read_grant_reports_empty_list_and_refused_calendar_independently_of_delivery(self):
         self.token.write_text(self.credentials.to_json(strip=("token", "expiry")))
