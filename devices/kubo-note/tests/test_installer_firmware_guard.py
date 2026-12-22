@@ -86,17 +86,46 @@ class InstallerFirmwareGuardTests(unittest.TestCase):
         self.assertIn("pala_note_stage3_diagnostic", self.confirm.call_args.args[1])
         self.assertEqual(self.health.call_args.args[1:], (TOKEN, {"op": "get"}))
 
+    def stage3_source(self, version):
+        (installer.ROOT / "pala_note/config.h").write_text(
+            '#define PALA_NOTE_VERSION "2.0.0-stage3-trial2-diag12"\n'
+            '#define PALA_NOTE_VERSION "2.0.0-stage3-trial2"\n'
+            f'#define PALA_NOTE_VERSION "{version}"\n', encoding="utf-8")
+
+    def test_final_stage3_accepts_rc_and_final_aliases_without_changing_families(self):
+        for final in ("2.0.0", "2.0.0-stage3"):
+            with self.subTest(final=final):
+                self.stage3_source(final)
+                self.assertEqual(installer.build_version(installer.ROOT, "pala_note_stage3"), "v" + final)
+                for version, target in (("v2.0.0-rc93", "pala_note_stage3"),
+                                        ("v2.0.0-stage3-rc20", "pala_note_stage3"),
+                                        ("v2.0.0", "pala_note_stage3"),
+                                        ("2.0.0-stage3", "pala_note_stage3"),
+                                        ("v2.0.0-stage3-trial2", "pala_note_stage3_trial"),
+                                        ("v2.0.0-stage3-trial2-diag9", "pala_note_stage3_diagnostic")):
+                    self.assertEqual(installer.select_installed_target(installer.ANDROID, version), target)
+                for profile in (installer.STOCK, installer.APPLE):
+                    with self.assertRaises(ValueError):
+                        installer.select_installed_target(profile, final)
+                for version in ("v2.0.1", "2.0.0-stage3-trial3", "2.0.0-stage3-trial2-diag13"):
+                    with self.assertRaises(ValueError):
+                        installer.select_installed_target(installer.ANDROID, version)
+
     def test_refuses_downgrades_unreadable_or_unknown_paired_family_before_mutation(self):
-        for profile, version in ((installer.STOCK, "v2.0.0-stage3-rc6"),
-                                 (installer.ANDROID, "v2.0.0-stage3-rc99"),
-                                 (installer.ANDROID, "v2.0.0-recorder-msc3"),
-                                 (installer.ANDROID, None)):
+        self.stage3_source("2.0.0-stage3-rc20")
+        cases = ((installer.STOCK, "v2.0.0-stage3-rc6"),
+                 (installer.ANDROID, "v2.0.0-stage3-rc21"),
+                 (installer.ANDROID, "v2.0.0"),
+                 (installer.ANDROID, "2.0.0-stage3"),
+                 (installer.ANDROID, "v2.0.0-recorder-msc3"),
+                 (installer.ANDROID, None))
+        for profile, version in cases:
             with self.subTest(version=version, profile=profile), patch.object(installer, "pair") as pair:
                 self.paired(version)
                 self.target = profile
                 self.run_wizard()
                 pair.assert_not_called()
-        self.assertEqual(self.error.call_count, 4)
+        self.assertEqual(self.error.call_count, len(cases))
         self.assertEqual(self.commands, [])
         self.confirm.assert_not_called()
 

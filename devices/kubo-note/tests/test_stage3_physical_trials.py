@@ -38,7 +38,7 @@ class CaptureTests(unittest.TestCase):
 
         header = (Path(__file__).resolve().parents[1] / "pala_note/config.h").read_text(encoding="utf-8")
         versions = re.findall(r'#define PALA_NOTE_VERSION "([^"]+)"', header)
-        candidate, = (value for value in versions if re.fullmatch(r".+-stage3-rc[0-9]+", value))
+        candidate, = (value for value in versions if re.fullmatch(r"2\.0\.0(?:-stage3(?:-rc[0-9]+)?)?", value))
         diagnostic, = (value for value in versions if re.fullmatch(r".+-stage3-trial[0-9]+-diag[0-9]+", value))
         self.assertEqual(diagnostic, diagnostics.BUILD)
         for serial, build in ((diagnostics.bench.DEV, candidate), ("123456789abc", diagnostics.BUILD)):

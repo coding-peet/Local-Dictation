@@ -41,7 +41,7 @@ def firmware_target(profile):
 STAGE3_VERSIONS = {
     "pala_note_stage3_diagnostic": r"2\.0\.0-stage3-trial(\d+)-diag(\d+)",
     "pala_note_stage3_trial": r"2\.0\.0-stage3-trial(\d+)",
-    "pala_note_stage3": r"2\.0\.0-stage3-rc(\d+)",
+    "pala_note_stage3": r"2\.0\.0(?:-stage3(?:-rc([0-9]+))?)?",
 }
 
 
@@ -59,6 +59,13 @@ def build_version(project, target):
     return "v" + versions[0]
 
 
+def _stage3_rank(match):
+    """Compare within one target. Both final spellings rank above every RC."""
+    if match[1] is None:
+        return (1,)
+    return (0, *map(int, match.groups()))
+
+
 def select_installed_target(profile, version):
     """Keep the installed recorder family, including trial and diagnostic capabilities."""
     base = firmware_target(profile)
@@ -68,7 +75,7 @@ def select_installed_target(profile, version):
         installed = re.fullmatch(pattern, version.removeprefix("v"))
         if installed:
             current = re.fullmatch(pattern, build_version(ROOT, target)[1:])
-            if profile == ANDROID and tuple(map(int, installed.groups())) <= tuple(map(int, current.groups())):
+            if profile == ANDROID and _stage3_rank(installed) <= _stage3_rank(current):
                 return target
             raise ValueError("Zvolený profil by odstránil funkcie alebo znížil verziu Stage 3.")
     legacy = re.fullmatch(r"v?2\.0\.0-rc(\d+)", version)
