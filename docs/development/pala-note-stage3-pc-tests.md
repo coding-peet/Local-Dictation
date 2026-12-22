@@ -1,5 +1,153 @@
 # Stage 3 PC acceptance
 
+## RC19 recovery and radio handoff, 22 December 2026
+
+Run the Stage 3 native host tests with the ArduinoJson include path.
+The diagnostic build is trial2-diag11. The regular build is stage3-rc19.
+
+- The recorder tests cover a stopped microphone whose buffers are still
+  draining, an attached unpublished take and a separate open save window.
+  Each blocks a reset. Both slots must be idle before recovery.
+- Recovery tests cover button overlap, boot with held keys, release skew,
+  timer wrap, protected work, stalled progress and the second-boot guard.
+- The BLE handoff tests simulate 1,000 cycles and cover start, stop,
+  disconnect, callback failures and connection races. Host checks do not
+  establish the memory behaviour of the physical Bluetooth controller.
+- The web server retained 12 direct routes across ten simulated entries.
+  Before the guard, ten entries left 120. Access checks and per-session
+  cleanup remained in place. Synthetic archive failures exercised HTTP
+  503, missing files, short streams and recording preemption.
+- The Windows native suite passed, including the hour-long synthetic
+  recording with identical microphone and WAV CRCs. Python ran 665 tests
+  successfully. The separate test_work4_owner_replay.py module that builds
+  card.exe was excluded following a Windows application-control block.
+
+See pala-note-stage3-physical-tests.md for the device results.
+
+## RC18 transport candidate, 22 December 2026
+
+### Interrupted two-button hold on Home and Agenda
+
+The RC18 host fixture reproduced a premature Wi-Fi entry before the fix.
+It pressed both switches at 100 ms, released one at 200 ms, then pressed
+it again at 3,300 ms while the other stayed down. The first Agenda poll
+after the second press opened Companion. The uninterrupted overlap had
+only just started.
+
+Home and Agenda now use the same handler. It checks the latest press
+timestamp from each switch, even when the display update prevented the
+foreground loop from observing a release. The first sample on the current
+screen starts the timer. A long hold requires 3,000 ms of continuous
+overlap. A short chord on Home requests Bluetooth once both buttons
+are up.
+
+The Windows native fixture exercised the actual Home and Agenda handlers
+with simulated switches and service calls. It passed these checks.
+
+- Either switch can lift first without carrying hold time into a new press.
+- A release and re-press between polls restart the timer.
+- The 2,999 ms and 3,000 ms boundary works across clock rollover.
+- A short simultaneous press from Home requests Bluetooth once.
+- A double click of either individual switch requests neither radio.
+- Three 70 ms REC presses with 85 ms gaps request one manual sync.
+
+The fixture supplies the switch levels and simulates the event queue.
+It does not exercise GPIO interrupt latency, actual radio startup or
+delivery. All 37 targeted Python checks passed with the Bridge environment.
+This reproduction does not establish the cause of the operator's gesture
+or the separate SD directory errors on 16A8.
+
+Both ESP32-S3 profiles compiled. These images contain the entry timing
+change and were not used for the earlier physical tests. The diagnostic
+version string is still diag10. Identify the candidate by SHA-256.
+
+| Profile | Image bytes | SHA-256 |
+| --- | ---: | --- |
+| Stage 3 | 2,811,552 | `f30c570b698297b0a32ccabcdbbcb80f4a3eea517f3cbdaea64dedce81d8220f` |
+| Stage 3 diagnostic | 2,870,016 | `6176a5141ffc28b2811d04033985cd1ac8caaf55cc48dd2a52fe3ff90e3970c8` |
+
+### Reproduction on the development Note
+
+The paired development Note ending in 16A8 reported
+`2.0.0-stage3-trial2-diag8`. A standalone diagnostic read timed out in
+five consecutive sessions even when authentication and status worked.
+
+In three more sessions the host saw no diagnostic bytes during the
+initial 650 ms observation. After the following status query it received
+the complete 192-byte diagnostic frame followed by the status frame.
+The leading newline counts toward the 192 bytes. The device reported
+Home, no active sync or processing, and a ready queue. This firmware
+did not report pending counts in its USB settings response.
+
+A separate status-only check stopped at the first missed CLOSE
+acknowledgement with a shortened two-second limit. Three sessions with
+the normal six-second limit completed with a median of 29 ms and a
+maximum of 33 ms. Each used one HELLO, AUTH, status and CLOSE. This
+sample is too small to estimate the failure rate.
+
+The first RC18 build separated the final newline for multiples of
+64. The white development Note (16A8) also held a 193-byte diagnostic
+reply until another request arrived. One 59-byte status reply was
+similarly delayed. Packet length alone did not explain these failures.
+
+The revised build drains the transmit queue after each complete USB
+frame and adds an empty line, as for DATA. Bluetooth retains its own
+framing. The native regression checks 16, 59, 64, 128, 192 and 193 bytes,
+including short writes. A separate client test verifies a multi-block
+transfer with the extra delimiters and one COMMIT. The receive buffer
+test covers a full line plus a preceding burst. These observations do
+not establish the cause of the earlier AUTH or WORKSPACE-PUT failures
+on the grey production Note (B128).
+
+### PC results
+
+After the second USB change, the full Stage 3 native test script
+passed again. A targeted run of 134 Python tests passed, including
+the new multi-block client regression. The broader results below
+are from the initial RC18 run.
+
+- 662 Note and Bridge tests passed. The independent recording owner
+  helper ran with synthetic receipts. The three tests in
+  `test_work4_owner_replay.py` were excluded because Windows previously
+  blocked their `card.exe` fixture. No security settings changed.
+- 57 web tests, 196 backend tests and 668 Windows core tests passed.
+  The staged Bridge passed its manifest and bilingual loopback check.
+- Nine synthetic transport scenarios passed 20 times each. These include
+  a lost Workspace acknowledgement, USB to BLE handoff, connection loss,
+  stale scan callbacks, short lock contention and the first manual
+  refresh during a background read over each transport.
+- 15 native test programs passed. Seven additional translation units
+  passed compile-time assertions. The tests cover the USB boundary,
+  BLE framing, Wi-Fi association without a paired Bridge, failed Home,
+  a busy recognizer, pending Workspace, REC priority, queue recovery and
+  four sleep and wake outcomes. Each test used a private Git build folder.
+
+### Candidate identification
+
+Both images fit the 0x330000-byte application partition. The embedded
+versions and appended SHA-256 digests were verified. Only the diagnostic
+image contains the Stage 3 diagnostic command handler. The installer
+identifies this profile by its existing trial and diagnostic version scheme.
+
+| PlatformIO environment | Version | Image bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| pala_note_stage3 | 2.0.0-stage3-rc18 | 2811424 | 2ccb966f9f5605617846d0bb9a90b6ced24f94c3ec1ed68b767d64b6fc1d2def |
+| pala_note_stage3_diagnostic | 2.0.0-stage3-trial2-diag10 | 2869872 | 83322fd239962bd2c1566361c44c33ca699412821a08ad4859ea65d9882d59ef |
+
+### Physical acceptance remaining
+
+See [the physical test record](pala-note-stage3-physical-tests.md)
+for the white development Note (16A8), its verified update, boot timing,
+USB boundary tests, uncabled BLE reconnects and Wi-Fi Companion access.
+
+1. Exercise a first triple press and the complete WORKSPACE-PUT path.
+   Interrupt with REC and reconnect without repeating a delivery.
+2. Check end-to-end Bridge sync over BLE without a cable and over
+   Wi-Fi with BLE disabled. Verify the Note, the pending counts and
+   the actual destination receipt.
+3. Include unavailable and busy Bridge cases and a return from sleep.
+   Keep the grey production Note (B128) separate from these results.
+
 ## Material sign-in progress, 4 December 2026
 
 The Settings page and the Wi-Fi login page replace the password form with

@@ -479,7 +479,11 @@
           Older versions call this switch <strong>Enable Note sync</strong>.
           Keep Local Dictation running and wake the Note with the lower button.</p>
         <p>When you start sync, the Note shows USB, BT or Wi-Fi for the connection it is trying.
-          If Home shows <strong>Google sign-in</strong> above a waiting count, reconnect the
+          Starting with RC18, the Note can try Bluetooth before checking the weather
+          if Wi-Fi cannot reach the paired Bridge. Keep Bluetooth enabled on both devices
+          for this fallback.
+          If a transfer stops, leave the original recording on the Note and sync again.</p>
+        <p>If Home shows <strong>Google sign-in</strong> above a waiting count, reconnect the
           indicated service in Bridge settings and sync again. Keep your original recordings.
           A current clock or usage quota does not confirm delivery to Google.</p>
         <p>In Local Dictation, go to <strong>Connections → Open Bridge settings</strong>. Choose
@@ -611,6 +615,11 @@
           Bluetooth settings. Pick a month to read a complete transcript, play
           a recording or download its TXT or WAV file. Bluetooth transfers can
           be slow, especially for long recordings.</p>
+        <p><strong>If a Note running RC19 stops responding</strong>, wait for any
+          recording or storage operation to finish. Hold both buttons together
+          for at least 15 seconds, even if Web Companion opens. Then release
+          both buttons together. Allow the Note time to reload its recordings.
+          This gesture can be ignored while the Note is saving data.</p>
         <p>Hold the upper REC button to record. After five seconds, press the lower
           <strong>LOCK</strong> button. Once the screen shows <strong>LOCKED</strong>,
           release both buttons. Press either button again to finish. The REC screen
@@ -630,7 +639,7 @@
           for the displayed date. The Note saves that choice with the original
           recording before delivery. If the question times out, the recording
           stays pending and can be synchronized again.</p>
-        <p>On RC11, tap the upper button three times to check the open-task
+        <p>From Home, tap the upper button three times to check the open-task
           count and Codex allowance. Every valid Bridge response shows
           <strong>Obnovené</strong> with the check time, even if both
           numbers are unchanged or only one is available.

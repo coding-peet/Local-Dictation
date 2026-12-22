@@ -4,6 +4,434 @@ Run these trials when the dev Note is released from Stage 2. The four sections
 cover REC lock and rollover, spoken continuity, archive deletion and REC
 during an Ask Kubo voice answer. The full physical acceptance suite remains open.
 
+## RC19 recovery and transport, 22 December 2026
+
+### White development Note (16A8)
+
+The grey production Note (B128) was excluded. No Windows application,
+pairing record or service was replaced. The white Note was idle with
+Developer mode enabled. It reported a 1,904 MiB card, 51 pending audio
+items, eight pending deliveries and a 30-minute sleep limit.
+
+Both images passed the embedded digest, version and partition checks.
+
+| Image | Bytes | SHA-256 |
+| --- | ---: | --- |
+| stage3-rc19 | 2,800,736 | 428ce2ceffb3f5f3ac051eb1b230862d980f62f1803df3729ba42a557fc390bf |
+| trial2-diag11 | 2,860,384 | a027fb8c0a83cd0eb0220ff1befa986c81e812d5672157798930e1cf89d5f341 |
+
+The paired USB identity, ROM MAC, flash size, boot selection, partition
+map and original RC18 application matched the baseline. A fresh full
+flash backup was saved and reread before writing. Only trial2-diag11
+was installed, at offset 0x10000. Full 8 MiB readback matched the
+intended bytes, including all 5,528,224 bytes outside the new image.
+The flash backup excludes the removable card.
+
+First authenticated Home was sampled at 58.6 seconds with the queue
+still loading. Both queues were ready at 73.8 seconds. The independent
+monitor was running. Internal heap usage was 47%.
+
+### Repeated Bluetooth to Wi-Fi transitions
+
+USB stayed attached for button injection and tracing. HTTP traffic went
+to the verified station MAC. GATT used the existing pairing. Audio was
+compared in memory without playback, transcription or provider calls.
+
+The first Wi-Fi session before BLE returned settings in 71 ms and the
+current archive root in 110 ms. The legacy root exceeded the initial
+four-second client limit. With a 12-second allowance the next six legacy
+reads succeeded in 4.47 to 4.54 seconds. The current root always returned
+HTTP 200. No SDMMC failure or archive 503 was observed.
+
+The table lists internal heap percentages and free byte counts.
+Cycles 1 through 4 ran without a reboot. In cycle 5 the first radio
+used after watchdog recovery was BLE.
+
+| Cycle | Free after BLE disconnect | Free before Wi-Fi starts | Wi-Fi used | Home used | Free on Home |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 42,704 | 120,904 | 65% | 52% | 120,864 |
+| 2 | 42,532 | 120,848 | 65% | 52% | 120,800 |
+| 3 | 42,620 | 120,896 | 65% | 52% | 120,848 |
+| 4 | 42,608 | 120,872 | 65% | 52% | 120,824 |
+| 5 | 47,284 | 125,476 | 65% | 52% | 120,872 |
+
+The first handoff reclaimed 78,200 bytes before association. The RC18
+sample at the same stage of the web request showed 97% usage and two
+archive failures. In RC19 each of the five post-BLE trials returned
+HTTP 200 for both roots and transferred the entire matching WAV. The
+estimated peak was at most 86%. These runs bound short-run variation,
+not lifetime memory growth.
+
+### Interrupted recording transfers
+
+- Wi-Fi completed six comparisons, including one before BLE. The client
+  closed the first request at 2,048 bytes, requested the WAV again from
+  zero and compared both the prefix and full SHA-256. An interrupted
+  socket could log a write error at the deliberate close.
+- BLE reinitialized after Wi-Fi. The client disconnected at 1,200 bytes,
+  authenticated again, compared a 300-byte overlap and continued from
+  offset 1,200. It reconstructed 66,092 bytes of mono 16 kHz PCM WAV
+  lasting 2.064 seconds.
+- A final full USB read after recovery matched the same digest. The
+  interruption tests used the test client. They do not establish automatic
+  resume by the installed Windows application.
+
+### Triple press and USB recovery
+
+Three injected REC taps triggered the manual request 17 ms after the
+last release. The connecting frame completed 579 ms after the request.
+An incomplete 3,520-byte Workspace upload was closed without a commit.
+The client reopened the same generation, withheld an acknowledgement
+at offset 192 and recovered by restarting the upload. The signed offline
+receipt cleared the request without claiming work or confirming delivery.
+
+One USB restore probe timed out. A retry succeeded and confirmed that
+both radios, the original sleep setting and both queue counts matched.
+After a subsequent boot, 25 authenticated opens and 25 further pairs of
+status and diagnostic requests on one open link completed without error.
+Maximum observed times were 27.34 ms and 13.28 ms, respectively.
+Probes started before the Note finished booting could still time out.
+
+### Emergency recovery on the device
+
+The diagnostic USB client armed each trial and then closed its session.
+The Note ran the restart logic locally, with USB power attached.
+
+1. Simultaneous simulated presses entered Companion after three seconds.
+   After 16 seconds of overlap and release, the Note reported software
+   reset with recovery reason 1 (buttons). Queues were ready by 75.7 s.
+2. A bounded diagnostic pause in a safe section stopped foreground
+   progress without an active recording or storage write. The independent
+   monitor restarted the Note after about 90.6 s. It reported reason 2
+   (stalled) and both queues were ready by 73.9 s.
+3. A second emergency gesture worked on the guarded boot following
+   automatic recovery. Reason 1 and ready queues were observed by 74.5 s.
+   Final checks reported Home, monitor active, original settings, 51
+   pending audio items, eight pending deliveries and 93% battery.
+
+Automatic recovery is limited to designated safe operations. An early
+mount failure, a blocked write or loss of the scheduler can still prevent
+recovery. No active recording was interrupted. The original Windows
+descriptor failure and total loss of input were not reproduced.
+
+### Physical emergency gesture on the white Note (16A8)
+
+The operator confirmed that the Note restarted after both physical
+buttons were released and returned to Home. The operator did not need
+to remove the battery. The exact hold duration and USB connection
+state were not recorded for this manual trial.
+
+## RC18 USB, Bluetooth and Wi-Fi, 22 December 2026
+
+The white development Note (16A8) used its existing pairing and SD card.
+The grey production Note (B128) was excluded. Both RC18 test images
+report `2.0.0-stage3-trial2-diag10`. Use the image digest to distinguish them.
+
+### First build
+
+Application SHA-256
+
+    72b7723e1c65c89eff1f271f0ed6424b0d20c379096e72d2f146ca7b94de86a6
+
+The first 12 short sessions completed. Session 13 timed out waiting for
+a diagnostic response at two seconds. With the normal six-second limit
+a status response timed out on session 25 and arrived with CLOSE.
+
+On one open port the fourth diagnostic report took 12,127 ms to reach
+the host. The device timestamp advanced only 91 ms from the preceding
+report. No bytes arrived before the host issued a separate status
+request at 12,121 ms. The host then received the original 193-byte
+response followed by the status response. This reproduces a delay
+after report generation without identifying the exact driver layer.
+
+### Revised build
+
+Application SHA-256
+
+    83322fd239962bd2c1566361c44c33ca699412821a08ad4859ea65d9882d59ef
+
+The updater verified the paired device, its idle state, the ROM identity,
+the previous image, the partition map and the full 8 MiB backup. After
+the application-only update the complete readback matched the new image
+and all 5,518,736 bytes outside it matched the backup. The SD card was
+not part of this flash backup.
+
+Two early HELLO attempts timed out during startup. The first successful
+authenticated sample was at 57.58 s uptime. The queue first reported
+ready at 74.05 s. The selected settings and counts matched the previous
+boot, including 51 pending audio items and eight pending deliveries.
+
+| USB check after queue readiness | Result |
+| --- | --- |
+| 192-byte diagnostic line | 30 of 30 new sessions |
+| 193-byte diagnostic line, one open port | 160 of 160, median 2.66 ms, maximum 3.71 ms |
+| 193-byte diagnostic line, reopen each time | 60 of 60 sessions, maximum diagnostic latency 9.11 ms |
+| Full settings reads | 12 of 12, maximum 19.06 ms |
+
+Lengths include the leading and terminating newlines, excluding the
+additional empty line. Each of the 90 new sessions sent one HELLO,
+one AUTH, one status request, one diagnostic request and one CLOSE.
+The host did not need a follow-up command to release a reply.
+
+Home was idle. Signed Workspace verification and WORK4 owner and
+intake negotiation succeeded. The delivery journal was empty. There
+was no pending Workspace generation and no cached weather block, so
+these trials did not exercise a live WORKSPACE-PUT or weather download.
+
+### Wi-Fi Companion
+
+Two diagnostic button sequences joined the saved network in station
+mode, brought up HTTP and returned to Home. The first immediate host
+lookup failed. On the second run the direct mDNS query found no address.
+Windows then resolved the local name. The host verified the station MAC
+and retrieved the settings HTML with HTTP 200 without logging in.
+Both exits showed Wi-Fi off, the web server stopped and unchanged counts.
+This verifies Companion access with USB attached. Wi-Fi Bridge sync
+and independent wireless failover remain open.
+
+### Bluetooth without USB
+
+After cable removal, the white Note opened its Bluetooth settings window.
+The isolated RC18 Bridge test client used the existing pairing. It checked
+that the device was absent from USB before and after each exchange.
+
+- All seven BLE connections succeeded, including five successive reconnects.
+  The watcher reported no errors. No new pairing was created.
+- All seven health responses reported the expected diagnostic firmware,
+  51 pending audio items and eight pending deliveries.
+- The client verified 26 signed Workspace responses. The first six
+  connections used one request each. On the seventh, 20 consecutive
+  requests took a median of 57.2 ms and a maximum of 237.9 ms per response.
+  These timings exclude scanning and establishing the BLE connection.
+
+No Workspace generation was pending during these connection checks.
+The client did not claim work. Recorder uploads, destination receipts
+and recovery during delivery are separate from archive reads.
+
+### Real audio transfer and recovery
+
+A test client used the existing pairing and selected one short WAV from
+the white Note's archive. The file stayed in memory. The test did not
+play or transcribe it, claim work or submit anything to a provider.
+
+The first BLE attempt ended with a Windows GATT cancellation before
+the planned interruption. Its cause is unknown. A new run found the
+same file size. The client disconnected its GATT connection after
+1,200 bytes, authenticated again and compared the last 300 bytes
+before continuing from offset 1,200. The assembled WAV contained
+66,092 bytes of mono 16 kHz, 16-bit PCM including its 44-byte header.
+Duration was 2.064 seconds. The rest of the download took about
+90 seconds through the 300-byte Settings archive interface.
+The test client managed the resume. This does not establish automatic
+resume in the installed application or recorder sync throughput.
+
+On Wi-Fi with USB absent the host checked the station MAC and requested
+the same recording ID. Both `/wav` and `/audio` returned HTTP 404 with
+the file-not-found response. The month listing timed out before the
+HTTP response headers, then the settings endpoint timed out. The user
+reported an early exit from Companion. The 404 responses show that the
+web server was still serving requests at those instants.
+
+The 70 related PC tests for archive access, Bluetooth, Workspace and
+recorder recovery passed using synthetic fixtures.
+
+### Companion follow-up
+
+Both audio URLs call `sendFileByNum` in `network.cpp`. Its file-not-found
+reply covers an invalid recording sequence, a trashed item, failure to
+open the SD file or a directory in place of a file. The BLE path uses
+the same monthly naming logic through the POSIX mount. The selected ID
+fits a signed 32-bit integer and has a nonzero sequence. A 404 alone
+does not identify the failing branch.
+
+The installed Arduino ESP32 3.2.0 WebServer appends handlers on each
+`on` call and retains them through `stop` and `begin`. In this build
+`setupTransferServer` guards the middleware registration but adds
+the archive and audio routes again on each Companion entry. There is
+no measurement yet linking these duplicate handlers to the early exit.
+
+At 10:23:45 local time Windows reported a descriptor request failure
+(code 43) at the same port and hub as the previous white Note. The
+failed enumeration did not yield a verified device identity or a COM
+port. This failure precedes HELLO and AUTH.
+
+A separate PC-only rehearsal interrupted a 4,096-byte Workspace upload
+after 3,520 bytes and closed the session without a commit. On the next
+upload the test client withheld the acknowledgement at offset 192.
+The Bridge restarted at zero and verified the signed offline response.
+This test used a simulated serial peer and no provider data.
+
+After the cable change a second Windows check at 10:40 still showed
+the failed device with its original arrival time. There was no later USB
+arrival for the white Note or new serial port. This does not distinguish
+a power-only connection, a cable fault and a stalled USB controller.
+
+### Gesture checks without a device
+
+The ESP32-S3 compiler passed the existing button and Companion control
+assertions. A separate compile-time check exercised the firmware's
+`ButtonGesture` with 144 combinations. Each case used three equal presses
+and two equal gaps. The start times were 500 ms and UINT32_MAX minus
+79 ms to cover rollover.
+
+- Press lengths in ms were 13, 14, 15, 70, 165, 270, 319, 320 and 321.
+- Release gaps in ms were 13, 14, 35, 85, 200, 359, 360 and 361.
+
+The 70 ms presses with 85 ms gaps produced one Triple action. A 13 ms
+gap falls below the 14 ms debounce threshold. The initial test expected
+no early action in six cases with that gap. The handler correctly
+combined those presses into a Hold at or beyond 320 ms. The corrected
+expectations passed without firmware changes. These checks cover the
+gesture parser only. Physical switch contact, Home routing and sync
+completion need independent checks.
+
+### Wi-Fi and USB follow-up with the cable reported connected
+
+At 10:43 the operator reported opening Bluetooth. Windows received
+other BLE advertisements but the Kubo Note service did not appear during
+two 20 s and 25 s samples. The production Bridge registry still excluded
+the white device. No pairing or driver changes were made.
+
+The host matched the station MAC to 16A8 before each HTTP test. USB
+was still absent from the serial inventory. At 10:46 the station
+accepted TCP connections. These were separate requests with connection
+close. Times are local. Only the BLE test recording was requested.
+
+| Time | GET | Observed result |
+| --- | --- | --- |
+| 10:46:42 | `/` | HTTP 303 to `/settings` |
+| 10:47:08 | `/wav` | HTTP 404, file not found, 0.19 s |
+| 10:47:22 and 10:47:29 | Selected month, current and legacy | Both HTTP 404 |
+| 10:47:51 | `/archive` | HTTP 404, month unavailable, 1.46 s |
+| 10:47:58 | `/archive?legacy=1` | HTTP 404, month unavailable, 0.64 s |
+| 10:49:10 | `/settings` | TCP connected in 30 ms, no HTTP headers within 12 s |
+| 10:49:28 | `/api/note-settings` | TCP connected in 48 ms, no HTTP headers within 32 s |
+| 10:50:05 | `/` | HTTP 303, headers after 151 ms |
+
+In the current firmware, the two root responses identify the failed
+`opendir` branch in `handleRecorderArchive`. The paths are
+`/sdcard/recordings` and `/sdcard/notes`. Normal startup checks or
+creates both. A single incorrect WAV number cannot explain either
+root failure. The HTTP responses do not report errno. They establish
+neither data loss nor the reason for the failure. The static settings
+page comes from flash. Its timeout remains a separate observation.
+
+These active requests refresh the Companion inactivity timer. The
+results cannot establish how long the screen stays open unaided.
+
+A later passive check requested `/api/note-settings/status` three
+times at 30 s intervals from 10:51:29 to 10:52:30. Without a Settings
+page session the expected response is HTTP 403 with `connected` false.
+All three replied as expected in 299, 515 and 413 ms. This route
+bypasses the activity reset in the HTTP middleware. A fourth probe
+at 10:57:29 returned the same expected result in 487 ms. USB was
+still absent, and a 370 s BLE listener saw no Kubo Note advertisements.
+Small replies were available at four points over six minutes. This does not show
+what the panel displayed, how often the Note rebooted or whether a
+larger response would complete.
+
+### Restart verification on the installed diagnostic image
+
+The current manual restart protocol requires a device prompt and the lower
+button within 30 seconds of its presentation. Diagnostic input requires
+paired USB and rejects an outstanding restart prompt.
+
+The operator reported confirming a restart. From 11:11 to 11:26 and
+again from 11:26 to 11:39 the test client waited for a verified USB
+port or paired Bluetooth settings advertisement. Neither became available.
+The client sent no restart command. The waiting process was stopped to
+prevent a delayed prompt. At 11:38 the Windows USB error still carried
+the original 10:23:45 arrival timestamp. There was no new boot trace.
+
+Between 11:10 and 11:41 the host used only passive Wi-Fi status checks.
+The verified station still answered at 11:41:32. Operator input could
+have refreshed the idle timer. This is not a controlled sleep test.
+At 11:41:45 the WAV returned HTTP 404. Four seconds later the current
+archive root returned HTTP 404 with the directory-open error. The
+settings request timed out. A successful restart and SD recovery
+remain unverified. No new firmware was installed during this check.
+
+### Recovery and radio order, white 16A8, revised diag10
+
+At 12:54:31 Windows again reported a descriptor failure at the previous
+USB location. No serial identity was available for that event. After
+the operator reseated the battery, COM25 returned at 16:21:40. The
+device reported a power-on reset. Home was visible to diagnostics at
+64.8 s with the queue still loading. The queue was ready by 78.7 s.
+
+A read-only comparison of all 65,536 bytes of the core dump partition
+with the morning backup found the same older record. No new crash was
+persisted. An unresponsive task or a loss of power can leave no new dump.
+
+#### Recording and interruption checks
+
+The USB cable remained attached for control and diagnostics. The test
+client verified the station MAC and fetched audio directly over Wi-Fi.
+
+- Before starting BLE, the first Companion session timed out on
+  settings and audio. On the next two sessions the client closed the
+  connection after 2,048 bytes and requested the WAV again from zero.
+  Both complete transfers matched the same 66,092-byte BLE and USB
+  recording by SHA-256. Both archive roots returned HTTP 200.
+- The diagnostic input on the device generated three upper button
+  presses. The firmware reported gesture 3 and sync request 3 together,
+  16 ms after the last release. The connecting frame completed 579 ms
+  after the request. This checks device routing, not physical contacts.
+- The USB test closed a partial Workspace transfer without a commit.
+  It reopened the same generation, then withheld one acknowledgement at
+  offset 192. The sender retried from zero. The Note accepted a signed
+  offline result and cleared the pending request. It did not report
+  success. The original radio settings and 30-minute sleep limit were
+  restored. No production job was claimed.
+
+These retries were driven by the test client. Automatic application
+recovery and cable-free Wi-Fi transfer remain unverified.
+
+#### Internal memory pressure
+
+Values are rounded percentages of internal 8-bit heap in use.
+The firmware estimates the peak from separate region low-water marks.
+A peak of 100% alone does not establish a failed allocation.
+
+| Sequence on the same image | Current | Peak | Result |
+| --- | ---: | ---: | --- |
+| Clean Home | 46% | 59% | Queues ready |
+| Wi-Fi before BLE, third session | 62% | 65% | Settings, archive and WAV available |
+| Home before starting BLE | 50% | 65% | Idle |
+| Existing BLE pairing, read WAV header | 85% | 86% | Header valid |
+| Home after BLE disconnect | 84% | 86% | Memory still occupied |
+| Wi-Fi after BLE | 97% | 97% | Settings 200, both archive roots 404, two SDMMC failures |
+| Home after another Wi-Fi attempt | 85% | 100% | Station identity could not be verified in time |
+| USB reboot, BLE first, then disconnect | 80% | 83% | Header valid |
+| Home after the next Wi-Fi attempt | 82% | 98% | Settings and both archive requests timed out |
+| Final USB reboot | 46% | 59% | Idle, queues ready, WAV verified |
+
+PSRAM usage stayed at 13-14%. After the 404 responses and again after
+the timeouts, USB could read the entire matching WAV before a reboot.
+The 404 branch covers a failed directory open. The SDMMC error number
+was not captured. The BLE stack remains initialized after disconnect.
+Repeated HTTP route registration is another source of memory use.
+
+Treat internal memory pressure as a leading explanation for the archive
+failures. The first Wi-Fi timeout before BLE needs separate investigation.
+Neither complete loss of input nor Windows code 43 was reproduced here.
+Capture SD error codes, errno and the largest free internal and DMA blocks
+around each transition before assigning a single cause.
+
+#### Recovery boundary
+
+Three service resets via USB Serial/JTAG returned reset reason 11
+(ESP_RST_USB) without flashing. Each required the identified, idle
+development device and a working port. The final boot reported ready
+at 74 s, with 51 pending audio items and 8 pending deliveries. The same
+WAV passed a final USB comparison. No further USB work is pending.
+
+This does not establish recovery through a failed USB descriptor.
+A future recovery mechanism should monitor application progress during
+startup and operation, protect active recording and storage writes, and
+avoid a reboot loop. A two-button recovery gesture should wait for BOOT
+to be released before resetting. Neither feature was added in this trial.
+
 ## Historical trial1 checkpoint, 28 November 2026
 
 This checkpoint belongs to `2.0.0-stage3-trial1`. Its PC reference image

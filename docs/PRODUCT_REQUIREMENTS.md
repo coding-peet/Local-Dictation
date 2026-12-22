@@ -1132,6 +1132,17 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   the recording sync screen. Use an exclamation mark in the empty icon
   at 10% or less.
   Release the COM port between checks so Pala can sleep normally.
+- On USB, accept a complete settings frame and finish replies that end on a
+  64-byte packet boundary without waiting for another command. Retry an
+  expired authenticated challenge once with a new nonce. Do not replay a
+  write or delivery to recover a handshake.
+- A disconnected Bluetooth session must release waiting transfers and leave
+  unclaimed settings requests for the next authenticated session. A short
+  USB check may delay a ready Bluetooth transfer by up to one second.
+- During manual sync, a failed Wi-Fi Home request must yield to the next
+  available transport without waiting for name, holidays or weather.
+  Keep Workspace pending when the paired Bridge is unreachable. Use a
+  shared 12-second budget for idle Wi-Fi metadata and give REC priority.
 - Deliver each plain personal dictation to the configured Google General
   list or document as a separate entry with the complete original text.
   Peter's personal Note sends ordinary dictations, including work-related
@@ -1214,6 +1225,23 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   boundaries. Include the prior year's final days for the New Year week.
   In the monthly calendars and the weekly strip on Home, show the day
   numbers in bold for holidays. Keep the black highlight for today.
+
+## Kubo Note RC19 recovery
+
+- Keep Bluetooth and Wi-Fi from competing for internal memory. On handoff,
+  preserve pairing, refuse an active owner and check internal memory and
+  contiguous buffer space. Keep the other radio available on a later turn.
+- Reuse HTTP handlers between Companion sessions. Clear session access and
+  pending confirmations on each entry. Report a storage outage separately
+  from a missing archive item. Skip legacy agenda scans on recorder firmware.
+- When the Note stops responding, allow a local emergency restart after
+  holding both buttons together for at least 15 seconds and releasing both.
+  Keep normal Bluetooth and three-second Companion gestures available.
+- Monitor progress independently during restart-safe work. Allow a single
+  automatic recovery after 90 seconds without progress in a monitored
+  operation. Keep manual recovery available after that boot.
+- Protect recording, pending audio publication, storage writes and USB card
+  ownership. Never treat a reset as evidence of a successful delivery.
 
 ## Follow-up for the next Kubo Note build
 
