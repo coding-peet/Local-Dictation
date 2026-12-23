@@ -4,6 +4,168 @@ Run these trials when the dev Note is released from Stage 2. The four sections
 cover REC lock and rollover, spoken continuity, archive deletion and REC
 during an Ask Kubo voice answer. The full physical acceptance suite remains open.
 
+## RC21 on the white development Note (16A8), 23 December 2026
+
+| Image | Bytes | SHA-256 |
+| --- | ---: | --- |
+| stage3-rc21 | 2,801,776 | 42351b509bdbfec5cfe3ffcde857a73ccd48f6bd369547efb82917a49cb7bf7a |
+| trial2-diag14 | 2,862,176 | d929cc69ee040cc12650d56865f30520dbd4b17cb968aabc72c7f49e31c9daed |
+
+Only the diagnostic image went onto the development Note. The grey
+production Note (B128) stayed on RC20. Verify the sole USB identity,
+paired profile and idle card before entering the ROM loader. Check
+the MAC, boot selection and installed trial2-diag13 image. Retain the
+verified 8 MiB flash backup and previous application separately. The
+removable SD card is outside this backup.
+
+The installation at 0x10000 preserved the final sector tail. All
+5,526,432 bytes outside the image matched the original in the full
+readback before restart. The paired queue first reported ready at 73.9 s.
+The next check at 75.0 s confirmed Home and the original counts.
+
+### USB and capture
+
+Twelve paired status checks passed in 42.19 to 55.41 ms. Dropping
+the first AUTH acknowledgement recovered in 3.066 s. Withholding
+HELLO responses for 3.93 s recovered in 3.951 s. Each application
+request appeared only once.
+
+Use an isolated Bridge profile and disable both radios during capture.
+Select After Recording. Send BENCH input test-clip on the paired USB
+link. The diagnostic image accepts this only on the development Note
+with developer mode on. It times a two-second REC hold and replaces
+the microphone samples with a deterministic signal before storage.
+Compare the emitted CRC, durable intake bytes and archived WAV. Limit
+WORK4 to the new ID. Use a separate offline test database per ID and
+block network calls. Supply a fixed transcript and a simulated Tasks
+provider. Reopen the Bridge before returning the transcript.
+
+All three captures produced 26,880 frames each. The time from REC to
+first PCM was 357, 357 and 354 ms. Each archived WAV contained 53,804
+bytes. SHA-256 was identical for all three.
+
+~~~text
+7ef79bcb0a3a31c8c85defe73a1cd27570e72e9306d8c8e76e3cdf292f110d02
+~~~
+
+- The first check at 0.9 s after archive creation did not yet see an
+  active transfer. Stop before intake and close the schedule. Verify
+  the pending file, inject a triple press and resume over USB. The
+  signed unavailable Workspace reply and sparse Home reply cleared
+  the manual request. No older work was taken.
+- The next two trials observed the automatic request 1.122 and 1.123 s
+  after archive creation. Both transferred without a manual gesture.
+  The journal showed intake, transcript, claim and one delivery per ID.
+- Immediately after the second delivery a new USB journal session
+  timed out during HELLO. A separate read confirmed one delivery.
+  The corrected client allows five seconds for the second HELLO on
+  a journal read. It never retries a delivery to obtain a receipt.
+  The third capture's immediate journal read finished in 53 ms.
+
+### Wireless archive recovery
+
+Keep USB connected for power and diagnostics. Use the original BLE
+pairing and the development Note's existing access policy. For Wi-Fi
+match the station MAC to the verified USB device before each GET.
+
+| Link | Result for the first test WAV |
+| --- | --- |
+| BLE | Disconnected after 1,200 bytes. Reauthenticated and resumed with 300 bytes of overlap. Reassembly matched 81.657 s after the cut. |
+| Wi-Fi | Closed the first GET after 2,048 bytes. All 10 downloads from zero matched, taking 0.225 to 0.406 s each. Companion returned to Home. |
+
+These wireless tests covered file reads. They did not submit recordings
+to a live provider or test radio delivery on battery power.
+
+### Recovery and final checks
+
+From idle Home, BENCH input watchdog paused the main loop in a
+restart-safe window. The Note restarted automatically and reported
+recovery reason 2 with the monitor active. The queues were ready at
+77.441 s after boot, 168 s after arming the trial.
+
+After the restart, withhold the first HELLO response for 3.93 s on the
+PC. All three journal reads succeeded in 4.016 to 4.019 s. Each sent
+two HELLO commands and one AUTH. All three recordings still had exactly
+one confirmed delivery each. Their archived WAVs matched the original
+test waveform byte for byte.
+
+The final check showed idle Home, battery at 93%, 471 MiB used on the
+1,904 MiB card and the original 51 pending audio items and eight
+pending deliveries. Both radios were enabled, Wi-Fi was preferred,
+sync was Before Sleep and sleep was 30 minutes. The three test clips
+remain in the archive. Earlier recordings were excluded from the tests.
+
+Live speech at the end of an Ask Kubo answer, real Calendar choices
+and field use with the restarted Windows Bridge remain separate
+acceptance checks. No account changes or production installation were
+part of this trial.
+
+## RC21 on the grey production Note (B128), 23 December 2026
+
+The white Note qualified the diagnostic build first. Following separate
+approval, the grey Note received the regular stage3-rc21 image shown
+above. No diagnostic buttons or synthetic captures were used on B128.
+
+- Exit Local Dictation normally. Verify the grey Note twice using the
+  existing USB pairing. Confirm empty queues, no maintenance and the
+  installed RC20 release image. Check the ROM MAC and boot selection.
+- Save the full 8 MiB flash, compare it with the device and retain the
+  previous application partition. The SD card is outside this backup.
+- Write 2,801,776 image bytes at 0x10000 and preserve the sector tail.
+  The complete readback matched. All 5,586,832 bytes outside the image
+  were identical to the fresh backup.
+
+After startup two direct USB reads and two reads through the updated
+Windows client confirmed RC21 and empty queues. The direct reads showed
+the original 29,801 MiB card with 80 MiB used. Battery was 92%. Both
+radios remained enabled, Wi-Fi was preferred and synchronization was
+set to After Recording. This check did not exercise a new recording,
+a live Google account or automatic radio delivery on RC21.
+
+### Local Dictation and Bridge
+
+Retain all 18 original application files and both previous Bridge
+sources for rollback. The installed folder matched all 18 candidate
+files after replacing five changed files. The executable still reports
+the base revision 47473d7. Use the deployment manifest to identify the
+exact client and Bridge file hashes.
+
+The managed USB and network processes started from the checked source
+folder after the update. Network readiness took longer than the initial
+25-second check. The managed listener on port 8443, loopback settings
+and archive pages, and health endpoints on 48125 and 8123 then passed.
+The local speech APIs were left running. A separate synthetic check
+through the local model matched all ten words with an attenuated start.
+Noise alone produced no inference calls.
+
+### Automatic delivery on battery power, 23 December 2026
+
+With USB disconnected and both radios enabled, record one fresh sentence
+per priority on the grey RC21 Note. Release REC and leave the Note alone.
+Only open Bluetooth settings after delivery to read the journal and change
+or restore the priority. No triple press or manual retry was used.
+
+The Note journal identified the same link at intake, transcript save and
+delivery for each recording. Times are local. Elapsed time starts at
+intake acceptance and excludes recording and initial transfer time.
+
+| Link | WAV bytes | Duration | Accepted | Transcript saved | Delivered | Elapsed |
+| --- | ---: | ---: | --- | --- | --- | ---: |
+| Wi-Fi | 145,964 | 4.560 s | 03:00:49 | 03:01:17 | 03:01:23 | 34 s |
+| BLE | 161,836 | 5.056 s | 03:06:15 | 03:06:47 | 03:06:51 | 36 s |
+
+Both intake payloads matched their stored PCM CRC32 and SHA-256.
+Each transcript and task title matched all five expected Slovak words,
+including accents, ignoring punctuation and case. The first live
+monitor encountered a provisional receipt with no title. A read-only
+check of the completed receipts confirmed one acknowledged Google Tasks
+ID per recording, two distinct IDs and one delivery confirmation each.
+
+After the second recording, restore Wi-Fi preference and verify it twice.
+Both radios remained enabled, After Recording was unchanged and the Note
+reported zero pending audio items and zero pending deliveries. The
+Bridge intake was also empty. These are two individual successful trials.
+
 ## RC20 USB interruption tests, 22 December 2026
 
 ### White development Note (16A8)
@@ -147,6 +309,29 @@ The 1,904 MiB card still reported 471 MiB used, 51 pending audio items
 and eight pending deliveries. Bluetooth and Wi-Fi were enabled, Wi-Fi
 remained preferred, the schedule was Before Sleep and the sleep limit
 was 30 minutes. The checks covered counters and settings. No full card audit was run.
+
+### Grey production Note (B128) on RC20, 23 December 2026
+
+The installed Windows client reported 0.1.0+47473d7. The regular
+2,801,056-byte RC20 application matched the image above. Full 8 MiB
+readback confirmed that 5,587,552 bytes outside the application image
+were unchanged. Two authenticated checks and the managed USB service
+confirmed RC20, the card and the empty queues.
+
+With USB disconnected and both radios enabled, the user recorded one
+new sentence per priority. All three journal events for each recording
+used the intended link. Elapsed time starts at intake acceptance.
+
+| Link | WAV bytes | Duration | Accepted | Transcript saved | Delivered | Elapsed |
+| --- | ---: | ---: | --- | --- | --- | ---: |
+| Wi-Fi | 135,724 | 4.240 s | 01:12:38 | 01:13:20 | 01:13:31 | 53 s |
+| BLE | 183,340 | 5.728 s | 01:16:15 | 01:16:46 | 01:16:51 | 36 s |
+
+Both PCM checksums matched. The five words in each sentence matched,
+including accents. The Bridge recorded two distinct confirmed task IDs
+and one acknowledgement per recording. The Note reported zero pending
+audio and deliveries. The original Wi-Fi preference was read back twice.
+These trials used RC20 and do not count as RC21 acceptance.
 
 ## RC19 recovery and transport, 22 December 2026
 

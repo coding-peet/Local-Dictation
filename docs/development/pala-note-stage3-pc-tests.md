@@ -1,5 +1,77 @@
 # Stage 3 PC acceptance
 
+## RC21 acceptance on PC, 23 December 2026
+
+Run the Stage 3 native suite with ArduinoJson, then the Note Python suite
+with its native owner and MCP helpers. Use a fresh Git test directory on
+this Windows machine for generated executables. All 681 Python tests and
+57 web tests passed. Set the Android SDK and JDK paths to include
+the phone snapshot test.
+
+One pre-push run missed the managed Bridge's running status within the
+eight-second test window. The isolated profile test passed in 1.02 s
+on retry. The full suite then passed all 681 cases without skips in
+80.68 s with the same timeouts. The cause of the first failure remains
+unconfirmed.
+
+The native suite passed, including one simulated hour with 57,600,000
+frames, 12 WAV parts and matching CRC32 2f6f41f8.
+
+The Windows Core suite passed 668 tests and the local API suite passed
+196 tests. Together with the Note Python and web suites, 1,602 tests
+passed. This count excludes native checks and device trials. The Windows
+candidate was built separately before the controlled deployment.
+
+### USB journal after delivery
+
+Delay the first usable challenge for 3.93 seconds and check that only
+HELLO repeats. A six-second delay fails after two attempts. A rejected
+unwatched AUTH stops before the first read. The BLE test still sends
+each request once.
+
+### Regressions reproduced on RC20
+
+- The last blocking write to the speaker could hide a REC press. The
+  streaming regression now holds REC during the last write and checks the
+  recorded edge. The native worker passed 20 repeats. A separate harness
+  exercised playWavFile with a simulated codec, including all five drain
+  writes and a no-button control. A real spoken first word remains a
+  separate check.
+- A date could expire before the confirmation prompt. The native tests
+  cover one remaining valid choice, no available choices and expiry during
+  the prompt. A simulated Calendar insert with a lost reply reconciled
+  the existing event. An expired appointment without an event stayed
+  pending across three attempts with no insert.
+- An older Workspace response could overwrite a newer snapshot. The
+  regression checks retention of both views after wake and the original
+  expiry. Access denial is still processed first.
+
+### Five-minute speech boundary
+
+Use the verified synthetic two-sentence Slovak reference from
+stage3_quiet_voice.py and the same seeded background for each comparison.
+Run SegmentedTranscription with temporary SQLite state. Feed each nonempty
+inference window through Bridge.transcribe_local on loopback port 48125
+using the installed openai/whisper-large-v3 model. This used the existing
+Local Dictation service and did not run a second model instance.
+
+| Case | RC20 words | RC21 words | Expected words |
+| --- | ---: | ---: | ---: |
+| Clean speech | 10 | 10 | 10 |
+| Speech with noise | 35 | 10 | 10 |
+| First words attenuated | 35 | 10 | 10 |
+| Last words attenuated | 35 | 10 | 10 |
+| Noise only | 33 | 0 | 0 |
+
+The original code passed only the clean control. The candidate matched
+all five references word for word, including accents. Comparison ignores
+punctuation and case. Adding the quiet 4 kHz tone safeguard left all ten
+inference buffers byte-identical to the ones used in the comparison.
+This test covers synthetic noise at -60 dBFS and 18 dB attenuation.
+It does not measure field performance or other models. The subsequent
+[grey Note trials](pala-note-stage3-physical-tests.md#automatic-delivery-on-battery-power-23-december-2026)
+cover two short recordings through the restarted Bridge.
+
 ## RC20 USB and delivery reliability, 22 December 2026
 
 ### Real Bridge with simulated devices and providers

@@ -1266,6 +1266,31 @@ clear to the user, preserve original recognition, and keep manual edits dominant
 - Accept both 2.0.0 and 2.0.0-stage3 as final recorder version labels.
   Keep trial and diagnostic profiles separate and reject downgrades.
 
+## Kubo Note RC21 · recording, calendar and offline recovery
+
+- Qualify RC21 first on the white development Note (16A8) with its
+  separate pairing. Deploy only the regular RC21 image to the grey
+  production Note (B128) after approval. Preserve all recordings,
+  deliveries, pairings and settings on both devices.
+- When an Ask Kubo answer finishes, keep listening for a new REC press
+  through the final buffered audio writes. One press starts recording.
+- Check the clock before presenting Calendar alternatives and before
+  committing the choice. Ask for explicit confirmation if only one
+  future appointment is left. Keep unresolved plans pending.
+- Keep a usable paired Calendar and Saved items snapshot when a stale
+  update arrives. Indicate offline status without extending its lifetime.
+  Denied access still clears the cached view.
+- Avoid invented transcripts from long, quiet stationary background noise.
+  Keep attenuated speech and pauses between utterances. Limit this change
+  to the local Note transcription input. The archive, WAV checksums and
+  durable intake receipts continue to use the original audio.
+- After a delivery, let the second HELLO for a USB journal read wait up
+  to five seconds. Keep the first probe short and never replay a write
+  or resubmit a recording in order to read the journal.
+- Use only an explicit paired diagnostic USB request on the white Note
+  for synthetic capture. Both radios must be off. Restrict the transfer
+  to the verified test recording. Keep real provider tests separate.
+
 ## Follow-up for the next Kubo Note build
 
 - When the user opens Web Companion with Wi-Fi disabled, show a plain
