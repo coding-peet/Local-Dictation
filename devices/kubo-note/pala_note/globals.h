@@ -13,6 +13,7 @@ extern AppState  state;
 String stage3DiagnosticStatus();
 bool stage3DiagnosticInput(const String& scenario);
 bool disableStage3Diagnostics();
+bool takeDiagnosticClip(uint32_t edge);
 #endif
 extern int       lastRecNum;
 

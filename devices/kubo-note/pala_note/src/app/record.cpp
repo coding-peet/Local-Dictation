@@ -150,6 +150,9 @@ void microphoneProducer(void*) {
     const auto holdPin = slot.holdPin;
     const bool markers = slot.markers;
     const auto edge = slot.edge;
+#if PALA_STAGE3_DIAGNOSTICS
+    const bool fixture = markers && takeDiagnosticClip(edge);
+#endif
     size_t blocks = 0;
     RecordingLock latch;
     bool locked = false, offered = false;
@@ -211,6 +214,16 @@ void microphoneProducer(void*) {
         break;
       }
       const auto sampledAt = millis();
+#if PALA_STAGE3_DIAGNOSTICS
+      // Keep real DMA timing. Only deterministic test samples reach the
+      // recorder, its independent CRC and the card for the paired USB trial.
+      if (fixture) {
+        for (size_t i = 0; i < pcmFrames; ++i) {
+          const int phase = (blocks * pcmFrames + i) % 32;
+          stereo[i * 2] = stereo[i * 2 + 1] = int16_t(phase * 256 - 3968);
+        }
+      }
+#endif
       if (!slot.buffer->pushStereo(stereo, sampledAt, markers && lower && (!handsFree || elapsed < 5000))) {
         result = CaptureResult::Overflow;
         break;
@@ -1182,6 +1195,18 @@ bool playWavFile(const char* path, uint32_t* interruptedRecEdge) {
   uint32_t playedBytes = 0;
   bool playbackOk = true;
   bool cancelArmed = !noteButtonDown(BTN_REC);
+  const auto pollRec = [&]() {
+    if (!noteButtonDown(BTN_REC)) cancelArmed = true;
+    else if (cancelArmed) {
+      delay(20);
+      if (noteButtonDown(BTN_REC)) {
+        uint32_t edge;
+        if (playedBytes && interruptedRecEdge && physicalRecordingPress(edge))
+          *interruptedRecEdge = edge;
+        stopPlayback = true;
+      }
+    }
+  };
   PalaPcmResampler resampler;
   while (remaining > 0 && !stopPlayback) {
     int readBytes = f.read(monoBuf, min<uint32_t>(monoBytes, remaining));
@@ -1208,27 +1233,20 @@ bool playWavFile(const char* path, uint32_t* interruptedRecEdge) {
       playedBytes += outputBytes;
     }
 
-    if (!noteButtonDown(BTN_REC)) cancelArmed = true;
-    else if (cancelArmed) {
-      delay(20);
-      if (noteButtonDown(BTN_REC)) {
-        uint32_t edge;
-        if (playedBytes && interruptedRecEdge && physicalRecordingPress(edge))
-          *interruptedRecEdge = edge;
-        stopPlayback = true;
-      }
-    }
+    pollRec();
   }
 
   // I2S writes queue DMA buffers; muting immediately clips the final audio.
   // Flush with 160 ms of silence (more than the configured 6 x 240-frame DMA).
   if (playbackOk && !stopPlayback && playedBytes) {
     memset(stereoBuf, 0, monoBytes * 2);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 5 && !stopPlayback; ++i) {
       if (audio_playback_write(stereoBuf, monoBytes * 2) != 0) {
         playbackOk = false;
         break;
       }
+      // Speech can still be audible while the queued samples drain.
+      if (interruptedRecEdge) pollRec();
     }
   }
   audio_playback_set_vol(0);

@@ -129,6 +129,11 @@ void PalaSpeechStream::worker(void* context) {
       memset(stereo, 0, sizeof(stereo));
       for (int i = 0; i < 3 && stream.pollButton(cancelArmed, lowSince); ++i)
         if (audio_playback_write(stereo, sizeof(stereo)) != 0) stream.failed = true;
+      // A press can start inside the last blocking DMA write. The foreground
+      // may already be joining this task and cannot debounce it for us.
+      // Only a pending press waits, using the normal 20 ms debounce.
+      while (stream.recordOnInterrupt && stream.pollButton(cancelArmed, lowSince) && lowSince)
+        delay(1);
     }
     audio_playback_set_vol(0);
     audio_idle_suspend();

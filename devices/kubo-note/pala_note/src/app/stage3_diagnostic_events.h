@@ -42,11 +42,17 @@ class Trace {
 // from when the last level was applied, so a slow UI cannot compress taps.
 class ButtonPlayback {
  public:
+  // This action starts a separate release timer, not a button level.
+  static constexpr int testClip = 4;
+
   bool start(std::string_view name, uint32_t now) {
     if (active()) return false;
     if (name == "triple") {
       steps_ = triple;
       size_ = std::size(triple);
+    } else if (name == "test-clip") {
+      steps_ = fixture;
+      size_ = std::size(fixture);
     } else if (name == "recover") {
       steps_ = recover;
       size_ = std::size(recover);
@@ -84,6 +90,7 @@ class ButtonPlayback {
     uint32_t durationMs;
     bool requiresCompanion;
   };
+  static constexpr Step fixture[] = {{testClip, 0, false}};
   static constexpr Step upper[] = {{1, 70, false}, {0, 0, false}};
   static constexpr Step lower[] = {{2, 70, false}, {0, 0, false}};
   static constexpr Step triple[] = {{1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 0, false}};

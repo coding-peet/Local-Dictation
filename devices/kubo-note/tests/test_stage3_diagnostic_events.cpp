@@ -33,6 +33,17 @@ void checkButtonPlayback() {
   assert(sequence.next(4800u, false) == 0);
   assert(sequence.next(44800u, false) == -1);
   assert(!sequence.active());
+
+  // A test clip is a one-shot request. A foreground button sequence cannot
+  // release REC while recording is blocking, so this is not a held level.
+  assert(sequence.start("test-clip", 100));
+  assert(sequence.next(299, false) == -1);
+  assert(sequence.next(300, false) == 4);
+  assert(!sequence.active());
+  assert(sequence.next(301, false) == -1);
+  assert(sequence.start("test-clip", 500));
+  sequence.cancel();
+  assert(sequence.next(700, false) == -1);
   assert(!sequence.start("unknown", 0));
   assert(sequence.start("recover", 2000));
   assert(sequence.next(2199, false) == -1);

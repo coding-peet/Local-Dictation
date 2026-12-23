@@ -163,6 +163,7 @@ std::atomic<bool> diagnosticAskRecActive{false};
 std::atomic<bool> diagnosticAskRecCancel{false};
 std::atomic<bool> diagnosticAskRecSpeech{false};
 std::atomic<bool> diagnosticArchiveRecRunning{false};
+std::atomic<uint32_t> diagnosticClipEdge{0};
 void pollDiagnosticInput();
 
 void traceDiagnostic(const char* name, uint32_t detail = 0);
@@ -2904,6 +2905,28 @@ void releaseDiagnosticArchiveRec(void*) {
   vTaskDelete(nullptr);
 }
 
+bool testClipAllowed() {
+  return palaDeveloperModeEnabled() && noteDeviceSerial() == "70041dd816a8" &&
+         state == STATE_IDLE && !palaWifiEnabled() && !palaBluetoothEnabled() &&
+         !recordingSync.running() && !bluetoothSyncActive() && syncQueueReady() &&
+         !archiveMonthDeletionActive() && !pendingPriorityRecording() &&
+         !diagnosticArchiveRecRunning.load() && !diagnosticAskRecActive.load();
+}
+
+void startTimedDiagnosticRecording(bool fixture) {
+  diagnosticArchiveRecRunning.store(true);
+  applyDiagnosticButtons(1);
+  const uint32_t edge = recordingPressTime();
+  if (fixture) diagnosticClipEdge.store(edge);
+  traceDiagnostic(fixture ? "fixture-rec" : "archive-bench-rec", edge);
+  if ((fixture && !edge) ||
+      xTaskCreatePinnedToCore(releaseDiagnosticArchiveRec, "dev-archive-rec", 3072,
+                              nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
+    applyDiagnosticButtons(0);
+    diagnosticArchiveRecRunning.store(false);
+  }
+}
+
 void pollDiagnosticInput() {
   if (diagnosticStallAt) {
     // A paired, development-only watchdog trial. Leave the USB session
@@ -2936,6 +2959,13 @@ void pollDiagnosticInput() {
     level = diagnosticPlayback.next(millis(), state == STATE_TRANSFER);
     if (level < 0) return;
   }
+  if (level == stage3_diagnostics::ButtonPlayback::testClip) {
+    if (testClipAllowed() && bothButtonsUp() && usbDataConnected)
+      startTimedDiagnosticRecording(true);
+    else
+      traceDiagnostic("simulated-cancel");
+    return;
+  }
   traceDiagnostic("simulated-level", static_cast<uint32_t>(level));
   applyDiagnosticButtons(static_cast<uint8_t>(level));
 }
@@ -2967,14 +2997,7 @@ void noteDiagnosticArchiveUnlink(unsigned count) {
   traceDiagnostic("archive-bench-unlink", count);
   if (count != 1 || !palaDeveloperModeEnabled() || !bothButtonsUp() ||
       diagnosticPlayback.active() || diagnosticAskRecActive.load()) return;
-  diagnosticArchiveRecRunning.store(true);
-  applyDiagnosticButtons(1);
-  traceDiagnostic("archive-bench-rec", recordingPressTime());
-  if (xTaskCreatePinnedToCore(releaseDiagnosticArchiveRec, "dev-archive-rec", 3072,
-                              nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
-    applyDiagnosticButtons(0);
-    diagnosticArchiveRecRunning.store(false);
-  }
+  startTimedDiagnosticRecording(false);
 }
 
 void noteDiagnosticArchiveCompleted(unsigned count) {
@@ -3110,6 +3133,11 @@ void pollUsbStorageRestart() {
 #endif
 
 #if PALA_STAGE3_DIAGNOSTICS
+bool takeDiagnosticClip(uint32_t edge) {
+  // Only the one injected press can substitute audio. Never touch a later REC.
+  return edge && diagnosticClipEdge.exchange(0) == edge;
+}
+
 bool disableStage3Diagnostics() {
   diagnosticAskRecCancel.store(true);
   diagnosticArchiveRecRunning.store(false);
@@ -3127,6 +3155,7 @@ bool stage3DiagnosticInput(const String& scenario) {
       pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
   if (diagnosticAskRecActive.load() || diagnosticArchiveRecRunning.load() ||
       diagnosticPlayback.active() || diagnosticStallAt) return false;
+  if (scenario == "test-clip" && !testClipAllowed()) return false;
   if (scenario == "recover" || scenario == "watchdog") {
     if (!recoveryMonitorReady || !syncQueueReady() || archiveMonthDeletionActive() ||
         recordingSync.running() || bluetoothSyncActive() || noteDeviceSerial() != "70041dd816a8") return false;

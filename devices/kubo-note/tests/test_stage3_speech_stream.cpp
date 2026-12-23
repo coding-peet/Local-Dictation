@@ -13,6 +13,8 @@ namespace {
 const auto startedAt = std::chrono::steady_clock::now();
 std::atomic<int> recordPin{HIGH};
 std::atomic<unsigned> audibleBlocks{0};
+std::atomic<unsigned> silentBlocks{0};
+std::atomic<unsigned> pressDuringSilentBlock{0};
 std::atomic<unsigned> idleCalls{0};
 std::atomic<int> volume{0};
 std::atomic<unsigned> allocations{0};
@@ -32,6 +34,8 @@ void reset() {
   assert(waitFor([] { return workers == 0; }));
   assert(allocations == 0);
   audibleBlocks = 0;
+  silentBlocks = 0;
+  pressDuringSilentBlock = 0;
   idleCalls = 0;
   volume = 0;
   recordPin = HIGH;
@@ -106,6 +110,20 @@ void testRecQueuesRecordingWithOriginalEdgeBeforeNetworkFinish() {
   assert(recordingRequests == 1);
 }
 
+void testRecDuringLastDmaWriteKeepsOriginalPress() {
+  reset();
+  PalaSpeechStream stream(true);
+  assert(stream.begin());
+  putSamples(stream, 12);
+  // The last speech samples are still playing while the DMA queue drains.
+  // The foreground is joining the worker, so it cannot poll REC for it.
+  pressDuringSilentBlock = 3;
+  assert(stream.finish(true));
+  assert(silentBlocks == 3 && recordPin == 0);
+  assert(stream.wasCancelled() && stream.recPressEdge() == kRecEdge);
+  assert(recordingRequests == 1 && recordedEdge == kRecEdge);
+}
+
 void testMalformedPcmNeverPlays() {
   reset();
   PalaSpeechStream stream;
@@ -143,6 +161,10 @@ int audio_playback_write(void* buffer, size_t bytes) {
   const auto* samples = static_cast<const int16_t*>(buffer);
   if (std::any_of(samples, samples + bytes / sizeof(int16_t), [](int16_t sample) { return sample != 0; }))
     ++audibleBlocks;
+  else if (++silentBlocks == pressDuringSilentBlock) {
+    recordPin = 0;
+    delay(25);  // REC falls while a blocking codec write is in progress.
+  }
   delay(1);
   return 0;
 }
@@ -162,6 +184,7 @@ int main() {
   testCancellationBeforeFirstAudioDoesNotRetryOrPlay();
   testCancellationDuringAudioStopsAndDoesNotReplay();
   testRecQueuesRecordingWithOriginalEdgeBeforeNetworkFinish();
+  testRecDuringLastDmaWriteKeepsOriginalPress();
   testMalformedPcmNeverPlays();
   reset();
   assert(speechRetryAllowed(0, 503, false, false, false));
