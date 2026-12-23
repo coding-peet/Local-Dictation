@@ -44,6 +44,7 @@ class ButtonPlayback {
  public:
   // This action starts a separate release timer, not a button level.
   static constexpr int testClip = 4;
+  static constexpr int testLong = 5;
 
   bool start(std::string_view name, uint32_t now) {
     if (active()) return false;
@@ -53,6 +54,9 @@ class ButtonPlayback {
     } else if (name == "test-clip") {
       steps_ = fixture;
       size_ = std::size(fixture);
+    } else if (name == "test-long") {
+      steps_ = longFixture;
+      size_ = std::size(longFixture);
     } else if (name == "recover") {
       steps_ = recover;
       size_ = std::size(recover);
@@ -91,6 +95,7 @@ class ButtonPlayback {
     bool requiresCompanion;
   };
   static constexpr Step fixture[] = {{testClip, 0, false}};
+  static constexpr Step longFixture[] = {{testLong, 0, false}};
   static constexpr Step upper[] = {{1, 70, false}, {0, 0, false}};
   static constexpr Step lower[] = {{2, 70, false}, {0, 0, false}};
   static constexpr Step triple[] = {{1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 85, false}, {1, 70, false}, {0, 0, false}};

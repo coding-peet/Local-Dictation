@@ -113,7 +113,43 @@ static void automaticPolicySurvivesCapture() {
   assert(beforeSleep.permits(Timing::BeforeSleep, 3510, 3500, idleSleepPolicy(0)));
 }
 
+// Drive the production schedule and USB presence filters across a millis()
+// wrap. This is a deterministic clock test, separate from a physical soak.
+static void replayThreeDaysOfSchedules() {
+  RecordingSyncSchedule sync;
+  UsbDataPresence cable;
+  constexpr auto sleep = idleSleepPolicy(1);
+  // Cross wrap during one of the USB gaps, including the 250 ms detach.
+  uint32_t now = 0u - 36u * 3600000u - 100u;
+  for (int cycle = 0; cycle < 72 * 60 / 4; ++cycle, now += 240000u) {
+    assert(!sync.running());
+    assert(sync.begin(Timing::AfterRecording, Timing::AfterRecording, now));
+    assert(cable.update(true, now));
+    assert(cable.update(false, now + 10u));
+    assert(cable.update(false, now + 259u));
+    assert(!cable.update(false, now + 260u));
+    assert(sync.permits(Timing::AfterRecording, now + 261u, now, sleep));
+    assert(cable.update(true, now + 270u));
+    // A settings change ends automatic transmission. A later manual
+    // request still works and has its own fixed deadline after REC.
+    assert(!sync.permits(Timing::BeforeSleep, now + 300u, now, sleep));
+    sync.finish();
+    assert(sync.begin(Timing::BeforeSleep, Timing::Manual, now + 400u));
+    sync.pauseForRecording();
+    assert(sync.resumeAfterRecording(Timing::BeforeSleep, now + 500u));
+    assert(sync.permits(Timing::BeforeSleep, now + 60499u, now + 1000u, sleep));
+    assert(!sync.permits(Timing::BeforeSleep, now + 60500u, now + 1000u, sleep));
+    sync.finish();
+    assert(sync.begin(Timing::BeforeSleep, Timing::BeforeSleep, now));
+    assert(sync.permits(Timing::BeforeSleep, now + 179999u, now, sleep));
+    assert(!sync.permits(Timing::BeforeSleep, now + 180000u, now, sleep));
+    sync.finish();
+    assert(!sync.begin(Timing::BeforeSleep, Timing::BeforeSleep, now));
+  }
+}
+
 int main() {
+  replayThreeDaysOfSchedules();
   metadataCannotStartManualSync();
   manualRequestSurvivesCapture(false);
   manualRequestSurvivesCapture(true);

@@ -11,6 +11,18 @@ def between(text, start, end):
 
 
 class RecordingSyncInterruptWiring(unittest.TestCase):
+    def test_idle_usb_panel_closes_after_expiry_or_drained_queue(self):
+        # Both routes can finish without owning a Wi-Fi backlog session.
+        loop = MAIN.split("void loop() {", 1)[1]
+        cleanup = between(loop, "if (!bluetoothOpen) handleBackgroundBrain(sleep);",
+                          "// A panel refresh or Wi-Fi probe")
+        for guard in ("backlogScreen.link == BacklogLink::Usb", "!recordingSync.running()",
+                      "!waitingManualSync", "!manualHomeRefreshRequest()", "!backlogRequested",
+                      "!backlogSyncActive", "!usbSyncActive()", "!bluetoothOpen"):
+            self.assertIn(guard, cleanup)
+            self.assertLess(cleanup.index(guard), cleanup.index("renderReadyHome();"))
+        self.assertIn("RecordingWindow microphone;", cleanup)
+
     def test_interrupted_workspace_yields_to_normal_input_and_usb_polling(self):
         close = between(USB, 'else if (command == "CLOSE"', 'else if (command == "WORKSPACE-REQUEST"')
         self.assertLess(close.index("workspaceUpload.body.length()"), close.index("resetSession();"))

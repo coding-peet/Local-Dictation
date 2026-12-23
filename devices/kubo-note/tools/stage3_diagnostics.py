@@ -10,7 +10,7 @@ import time
 import stage2_bench as bench
 
 
-BUILD = "2.0.0-stage3-trial2-diag14"
+BUILD = "2.0.0-stage3-trial2-diag15"
 EVENT = re.compile(rb"\[S3DBG\] ([0-9]{1,10}) ([a-z-]{2,32}) ([0-9]{1,10})\r?\n")
 COUNTERS = (
     "ms", "state", "panel", "usb", "usbAuth", "bleAuth", "wifiMode", "wifiStatus",
@@ -48,7 +48,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--watch", type=int, metavar="SECONDS", default=0, help="print live events after the snapshot")
     mode.add_argument("--card", action="store_true", help="save the trace and enter USB card service")
-    parser.add_argument("--press", choices=("upper", "lower", "triple", "companion", "ask-rec", "recover", "watchdog", "test-clip"), help="queue a diagnostic gesture")
+    parser.add_argument("--press", choices=("upper", "lower", "triple", "companion", "ask-rec", "recover", "watchdog", "test-clip", "test-long"), help="queue a diagnostic gesture")
     args = parser.parse_args()
     if args.card and args.press:
         parser.error("--card and --press cannot be combined")

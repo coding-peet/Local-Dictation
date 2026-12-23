@@ -2896,8 +2896,11 @@ void runDiagnosticAskRec(void*) {
 }
 
 void releaseDiagnosticArchiveRec(void*) {
+  // Arm the release task before injecting any press. A failed task creation
+  // must never leave a synthetic REC edge in the physical input queue.
+  const uint32_t duration = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   const uint32_t at = millis();
-  while (millis() - at < 2000 && diagnosticArchiveRecRunning.load() &&
+  while (millis() - at < duration && diagnosticArchiveRecRunning.load() &&
          digitalRead(BTN_REC) == HIGH && digitalRead(BTN_PWR) == HIGH) {
     vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
   }
@@ -2913,18 +2916,22 @@ bool testClipAllowed() {
          !diagnosticArchiveRecRunning.load() && !diagnosticAskRecActive.load();
 }
 
-void startTimedDiagnosticRecording(bool fixture) {
-  diagnosticArchiveRecRunning.store(true);
+void startTimedDiagnosticRecording(bool fixture, bool longClip) {
+  if (diagnosticArchiveRecRunning.exchange(true)) return;
+  TaskHandle_t release = nullptr;
+  if (xTaskCreatePinnedToCore(releaseDiagnosticArchiveRec, "dev-archive-rec", 3072,
+                              nullptr, 2, &release, xPortGetCoreID()) != pdPASS) {
+    diagnosticArchiveRecRunning.store(false);
+    traceDiagnostic("simulated-cancel");
+    return;
+  }
   applyDiagnosticButtons(1);
   const uint32_t edge = recordingPressTime();
   if (fixture) diagnosticClipEdge.store(edge);
   traceDiagnostic(fixture ? "fixture-rec" : "archive-bench-rec", edge);
-  if ((fixture && !edge) ||
-      xTaskCreatePinnedToCore(releaseDiagnosticArchiveRec, "dev-archive-rec", 3072,
-                              nullptr, 2, nullptr, xPortGetCoreID()) != pdPASS) {
-    applyDiagnosticButtons(0);
-    diagnosticArchiveRecRunning.store(false);
-  }
+  // Cross one five-minute WAV boundary, then release through the normal latch.
+  const uint32_t duration = fixture && longClip ? 310000u : 2000u;
+  xTaskNotify(release, fixture && !edge ? 1u : duration, eSetValueWithOverwrite);
 }
 
 void pollDiagnosticInput() {
@@ -2959,9 +2966,10 @@ void pollDiagnosticInput() {
     level = diagnosticPlayback.next(millis(), state == STATE_TRANSFER);
     if (level < 0) return;
   }
-  if (level == stage3_diagnostics::ButtonPlayback::testClip) {
+  const bool longClip = level == stage3_diagnostics::ButtonPlayback::testLong;
+  if (level == stage3_diagnostics::ButtonPlayback::testClip || longClip) {
     if (testClipAllowed() && bothButtonsUp() && usbDataConnected)
-      startTimedDiagnosticRecording(true);
+      startTimedDiagnosticRecording(true, longClip);
     else
       traceDiagnostic("simulated-cancel");
     return;
@@ -2997,7 +3005,7 @@ void noteDiagnosticArchiveUnlink(unsigned count) {
   traceDiagnostic("archive-bench-unlink", count);
   if (count != 1 || !palaDeveloperModeEnabled() || !bothButtonsUp() ||
       diagnosticPlayback.active() || diagnosticAskRecActive.load()) return;
-  startTimedDiagnosticRecording(false);
+  startTimedDiagnosticRecording(false, false);
 }
 
 void noteDiagnosticArchiveCompleted(unsigned count) {
@@ -3155,7 +3163,7 @@ bool stage3DiagnosticInput(const String& scenario) {
       pendingNoteRestartRequest().ticket || pairingView != PairingView::None) return false;
   if (diagnosticAskRecActive.load() || diagnosticArchiveRecRunning.load() ||
       diagnosticPlayback.active() || diagnosticStallAt) return false;
-  if (scenario == "test-clip" && !testClipAllowed()) return false;
+  if ((scenario == "test-clip" || scenario == "test-long") && !testClipAllowed()) return false;
   if (scenario == "recover" || scenario == "watchdog") {
     if (!recoveryMonitorReady || !syncQueueReady() || archiveMonthDeletionActive() ||
         recordingSync.running() || bluetoothSyncActive() || noteDeviceSerial() != "70041dd816a8") return false;
@@ -3621,8 +3629,13 @@ void loop() {
     if (!bluetoothOpen && state == STATE_IDLE && !pendingPriorityRecording() && pollAcceptedWifiWork(sleep)) return;
 #endif
     if (pendingPriorityRecording()) return;
-    if (backlogScreen.manualConnecting && !manualHomeRefreshRequest() &&
+    // The USB probe can paint Sync without starting a Wi-Fi backlog.
+    // Close it after either a drained queue or a cancelled recording schedule.
+    const bool finishedUsb = backlogScreen.link == BacklogLink::Usb &&
+                             !recordingSync.running() && !waitingManualSync;
+    if ((backlogScreen.manualConnecting || finishedUsb) && !manualHomeRefreshRequest() &&
         !backlogRequested && !backlogSyncActive && !usbSyncActive() && !bluetoothOpen) {
+      RecordingWindow microphone;
       renderReadyHome();
     }
     // A panel refresh or Wi-Fi probe can service a newly authenticated USB session.

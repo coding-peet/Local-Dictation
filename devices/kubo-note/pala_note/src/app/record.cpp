@@ -171,8 +171,13 @@ void microphoneProducer(void*) {
         result = CaptureResult::Cancelled;
         break;
       }
-      const bool upper = noteButtonDown(holdPin);
+      bool upper = noteButtonDown(holdPin);
       const bool lower = markers && noteButtonDown(BTN_PWR);
+#if PALA_STAGE3_DIAGNOSTICS
+      // A real button cancels the fixture. The combined physical and virtual
+      // REC level must not extend or lock a synthetic recording.
+      if (fixture && (digitalRead(holdPin) == LOW || lower)) upper = false;
+#endif
       const uint32_t elapsed = uint32_t(uint64_t(blocks) * pcmFrames * 1000 / SAMPLE_RATE);
       const auto input = latch.update(elapsed,upper,lower);
       const bool handsFree = PALA_STAGE3 && markers;

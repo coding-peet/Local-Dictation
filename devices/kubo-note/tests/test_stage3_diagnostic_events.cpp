@@ -44,6 +44,14 @@ void checkButtonPlayback() {
   assert(sequence.start("test-clip", 500));
   sequence.cancel();
   assert(sequence.next(700, false) == -1);
+  assert(sequence.start("test-long", 100));
+  assert(sequence.next(299, false) == -1);
+  assert(sequence.next(300, false) == 5);
+  assert(!sequence.active());
+  assert(sequence.next(301, false) == -1);
+  assert(sequence.start("test-long", 500));
+  sequence.cancel();
+  assert(sequence.next(700, false) == -1);
   assert(!sequence.start("unknown", 0));
   assert(sequence.start("recover", 2000));
   assert(sequence.next(2199, false) == -1);

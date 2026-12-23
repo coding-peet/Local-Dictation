@@ -45,6 +45,23 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 diagnostics.bench.check_target(["BENCH", serial, build], diagnostics.BUILD)
 
+    def test_synthetic_take_requires_the_injected_edge_signal_and_duration(self):
+        pattern = struct.pack("<32h", *(i * 256 - 3968 for i in range(32)))
+        short = trace_rows("fixture", pattern * 840)
+        short = [row for row in short if row[0] != "lock"]
+        self.assertEqual(capture.fixture_timing(short, 100, "test-clip")["frames"], 26880)
+        with self.assertRaisesRegex(ValueError, "edge"):
+            capture.fixture_timing(short, 101, "test-clip")
+        with self.assertRaisesRegex(ValueError, "duration"):
+            capture.fixture_timing(short, 100, "test-long")
+        with self.assertRaisesRegex(ValueError, "signal"):
+            capture.fixture_timing(trace_rows("fixture", bytes(53760)), 100, "test-clip")
+        long = trace_rows("fixture", pattern * 155000)
+        long = [row for row in long if row[0] != "lock"]
+        self.assertEqual(capture.fixture_timing(long, 100, "test-long")["frames"], 4960000)
+        with self.assertRaisesRegex(ValueError, "duration"):
+            capture.fixture_timing(long, 100, "test-clip")
+
     def test_recovery_snapshot_keeps_previous_diagnostic_protocol(self):
         import stage3_diagnostics as diagnostics
 
@@ -294,6 +311,9 @@ class CaptureTests(unittest.TestCase):
             wav.with_suffix(".txt").unlink()
             args.transcript = root / "local-transcript.txt"
             args.transcript.write_text(capture.INTERRUPT_PHRASE, encoding="utf8")
+            capture.verify(args)
+            # Changing the live diagnostic target must not invalidate RC21 evidence.
+            trace_for("2.0.0-stage3-trial2-diag14", "interrupt")
             capture.verify(args)
             trace_for("2.0.0-stage3-trial99", "short")
             with self.assertRaisesRegex(ValueError, "trace"):

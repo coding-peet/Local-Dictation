@@ -21,7 +21,8 @@ EVIDENCE_BUILDS = (BUILD, LEGACY_BUILD)
 INTERRUPT_CASES = ("interrupt", "interrupt-simulated")
 INTERRUPT_BUILDS = (*EVIDENCE_BUILDS, "2.0.0-stage3-trial2-diag5",
                     "2.0.0-stage3-trial2-diag6", "2.0.0-stage3-trial2-diag7",
-                    "2.0.0-stage3-trial2-diag9", "2.0.0-stage3-trial2-diag10", DIAGNOSTIC_BUILD)
+                    "2.0.0-stage3-trial2-diag9", "2.0.0-stage3-trial2-diag10",
+                    "2.0.0-stage3-trial2-diag14", DIAGNOSTIC_BUILD)
 PHRASE = "Na námestí stojí modrý bicykel."
 INTERRUPT_PHRASE = "Modrý bicykel stojí pri bráne."
 PATTERNS = {
@@ -106,6 +107,21 @@ def timing(events, case):
         if case == "long":
             require(305 * 16000 <= frames <= 330 * 16000, "Long take outside 5:05 to 5:30.")
         result.update(locked_ms=elapsed(edge, locked), released_ms=elapsed(edge, released), stop_button=stop)
+    return result
+
+
+def fixture_timing(events, injected_edge, scenario):
+    """Check recorder telemetry against the diagnostic signal before selecting a Note ID."""
+    result = timing(events, "fixture")
+    require(injected_edge and one(events, "pcm")[0] == injected_edge, "Unexpected fixture edge.")
+    frames = result["frames"]
+    require((scenario == "test-clip" and 8000 <= frames <= 48000) or
+            (scenario == "test-long" and 305 * 16000 <= frames <= 315 * 16000),
+            "Unexpected fixture duration.")
+    # Match the 32-frame mono ramp in record.cpp, including a partial final period.
+    period = struct.pack("<32h", *(i * 256 - 3968 for i in range(32)))
+    pcm = (period * ((frames + 31) // 32))[:frames * 2]
+    require(result["crc32"] == f"{zlib.crc32(pcm):08x}", "Unexpected fixture signal.")
     return result
 
 
