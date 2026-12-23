@@ -1,5 +1,87 @@
 # Stage 3 PC acceptance
 
+## RC22 acceptance on PC, 23 December 2026
+
+Run the Stage 3 host suite with ArduinoJson, then the Python suite with
+the owner and MCP helpers, Android SDK and JDK. The final Python run
+passed 691 tests with no skips. All 57 web tests and 196 local API tests
+passed. The unchanged Windows Core assembly from the RC21 build passed
+668 tests under Visual Studio Test Platform. These 1,612 checks exclude
+native tests and physical device runs.
+
+The native suite wrote 57,600,000 synthetic frames across 12 WAV parts.
+The input and output CRC32 values both matched 2f6f41f8. A separate
+clock test ran 1,080 four-minute cycles across a 32-bit uptime wrap.
+It exercised USB detach debounce, cancellation by a settings change,
+manual resume after REC and the sleep deadline. The 72 hours of virtual
+time do not count toward the physical endurance trial.
+
+The diagnostic trace reader still accepts RC21 interrupt evidence
+offline. The live USB tool requires the current diagnostic image.
+For a synthetic take, use fixture_timing with the actual fixture-rec
+edge and scenario. Reject a different edge, duration or signal CRC.
+
+### Managed Bridge
+
+A Windows reader holding the status file for the first replacement left
+the previous status visible on RC21. The new tests cover a single blocked
+attempt on each transition and a lock that persists through every retry.
+The retry delays add up to 150 ms. If the file remains locked, preserve
+the previous JSON and allow shutdown.
+
+Test the TCP bind with a reverse lookup spy. Simulate two listeners and
+hold service registration until the first status callback. Both addresses
+must be reported before mDNS publication. Direct Listener users still
+publish immediately. The suite also checks TLS identity and local mDNS
+resolution. A slow registration can still delay subsequent heartbeats.
+The cause of the historical slow startup remains unconfirmed.
+
+Separately, use a temporary profile, a synthetic certificate and a
+loopback HTTPS listener on an ephemeral port. Use the managed ownership
+ID to correlate startup. The virtual environment launcher and the
+Python runtime may have different process IDs on Windows. End the test
+worker abruptly after two requests, start it again with the same profile
+and close the second worker through its control pipe.
+
+Ten forced exits and ten explicit restarts passed. The managed status
+appeared in 0.277 to 0.366 seconds for these 20 local starts. Each
+listener rejected one invalid request and accepted one paired request.
+This isolates the process lock, status file and TLS handler. It does
+not measure real network discovery or automatic desktop supervision.
+
+### Transport and storage recovery
+
+- Use the RC20 stress suite with 30 USB, 30 BLE and 30 HTTP submissions.
+  Interrupt 10 additional transfers, then replay. Check the original
+  audio, saved transcript, delivery record and attempt owner for each ID.
+- Fail recognition for ten new submissions. Replay over another link,
+  observe the backoff, admit fresh audio meanwhile and recreate the
+  Bridge after committing a part but before clearing the pending row.
+- Fail the second part of a transcript over 32 kB. Verify the complete
+  archived text, the Note preview and exactly one destination write.
+- Send four simultaneous HTTP copies of each of ten submissions, plans
+  and writes. All replies must agree and exactly ten tasks must exist.
+
+These are isolated transports, recognition callbacks and destination
+accounts. No real Tasks or Calendar entries are part of these counts.
+
+### Local inference across the five-minute boundary
+
+Repeat the five RC21 cases with the hash-checked synthetic Slovak sample.
+Use the active Local Dictation API on 127.0.0.1 port 48125, checking that
+it is ready and idle before each recognition call. Use the existing
+openai/whisper-large-v3 model. Keep each segmented transcription store
+in its own temporary directory. The measurements include both parts,
+local intake and recognition. They are separate from physical USB tests.
+
+| Input | Matched words | Elapsed seconds |
+| --- | ---: | ---: |
+| Clean | 10/10 | 37.691 |
+| Noise under speech | 10/10 | 27.479 |
+| Quiet start | 10/10 | 27.088 |
+| Quiet end | 10/10 | 22.859 |
+| Noise only | No words | 1.738 |
+
 ## RC21 acceptance on PC, 23 December 2026
 
 Run the Stage 3 native suite with ArduinoJson, then the Note Python suite

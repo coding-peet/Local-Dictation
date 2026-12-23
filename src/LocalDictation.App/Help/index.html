@@ -596,7 +596,10 @@
         <p>In <strong>Recording sync</strong>, choose <strong>Immediately on wake</strong>,
           <strong>After recording</strong>, <strong>Before sleep</strong> (default),
           or <strong>Manual only</strong>. Before sleep allows up to two extra minutes
-          for queued recordings after the idle timeout. On supported firmware, three
+          for queued recordings after the idle timeout. On RC22, changing the schedule
+          during an idle automatic USB sync returns the Note to <strong>Home</strong>.
+          Pending recordings stay in the queue. A manual sync continues even if you
+          change the schedule. On supported firmware, three
           quick upper-button taps from <strong>Home</strong> request a manual sync.
           On Stage 3 RC13 with the matching Bridge, the same gesture refreshes Calendar
           and Saved items over the active USB, Bluetooth or Wi-Fi connection, even when
@@ -683,6 +686,8 @@
         <p><strong>Auto-start Wi-Fi Bridge</strong> starts the Bridge when you next open Local Dictation.
           Turn on <strong>Enable Kubo Note</strong> first. To run the Wi-Fi Bridge immediately, select
           <strong>Start</strong> under <strong>Bridge</strong>.
+          When the Bridge shows an HTTPS address, it can accept connections there
+          while other devices are still discovering it on the network.
           A Bridge started from Local Dictation keeps running when Settings closes. Choose
           <strong>Exit</strong> in the Windows tray to stop it along with the app.</p>
 

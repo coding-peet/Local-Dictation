@@ -1291,6 +1291,25 @@ clear to the user, preserve original recognition, and keep manual edits dominant
   for synthetic capture. Both radios must be off. Restrict the transfer
   to the verified test recording. Keep real provider tests separate.
 
+## Kubo Note RC22 · recovery and transfer reliability
+
+- Use the white development Note (16A8) for RC22. Keep the grey
+  production Note (B128) on RC21. Preserve the existing queues, device
+  access policy, pairing, recordings and normal sync preferences.
+- Return to Home after an idle USB sync ends, including a change from
+  After recording to Before sleep. Leave an active transfer, manual
+  refresh or REC input in control of the display.
+- Report bound HTTPS listeners to Local Dictation before advertising
+  them over mDNS. Avoid a reverse lookup on listener startup and retry
+  status publication briefly if a Windows reader holds the old file.
+- Exercise recovery after loss of a link, Bridge or local transcription.
+  Retain received audio and committed transcript parts. Parallel retries
+  of the same recording must produce a single confirmed destination item.
+- Restrict synthetic long recordings to the same diagnostic device and
+  access checks as short test clips. Use the actual five-minute part
+  boundary. Keep device results, provider simulations and elapsed-time
+  endurance tests distinct.
+
 ## Follow-up for the next Kubo Note build
 
 - When the user opens Web Companion with Wi-Fi disabled, show a plain
