@@ -249,17 +249,43 @@ class ProviderOutageTest(unittest.TestCase):
                                      [(DEVICE, note.number)] if confirmed else [])
 
 
-class TransportStressTest(unittest.TestCase):
-    def test_30_usb_30_ble_30_wifi_10_offline_retries(self):
-        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        writes = []
+def intake_http(note, bridge, index=0, count=1):
+    body = (b'--rc20\r\nContent-Disposition: form-data; name="pala_part"\r\n\r\n'
+            + f"{note.number} {index} {count} {note.crc}\r\n".encode()
+            + b'--rc20\r\nContent-Disposition: form-data; name="file"; filename="note.wav"\r\n'
+            + b"Content-Type: audio/wav\r\n\r\n" + note.audio + b"\r\n--rc20--\r\n")
+    return post(bridge, "recording-part-intake", body)
+
+
+class TransportFixture(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.writes = []
         api = self.enterContext(patch("recorder_delivery._api"))
-        api.return_value.__enter__.return_value = tasks_api(writes)
+        api.return_value.__enter__.return_value = tasks_api(self.writes)
         self.enterContext(patch("bridge.codex", side_effect=AssertionError("Unexpected model request")))
         self.enterContext(patch.object(Handler, "log_request"))
-        self.enterContext(patch.object(Bridge, "_start_recording_worker"))
+        self.start_worker = self.enterContext(patch.object(Bridge, "_start_recording_worker"))
         self.enterContext(redirect_stdout(io.StringIO()))
-        asyncio.run(self.exercise(state, writes))
+
+    def apply_wifi(self, note, bridge):
+        doc = {"note": note.number, "text": note.saved_text.decode(), "captured": note.captured,
+               "plan": note.plan, "ownerProtocol": True, "reasonCodes": True}
+        plan = post(bridge, "recorder-plan", doc)
+        if note.claim:
+            self.assertEqual(plan["plan"], note.plan)
+            self.assertEqual(plan["digest"] + "." + plan["owner"], note.claim)
+        else:
+            note.plan = plan["plan"]
+            note.claim = plan["digest"] + "." + plan["owner"]
+        result = post(bridge, "recorder-apply", {**doc, **plan, "mode": "write"})
+        self.assertEqual(result, {"confirmed": True, "digest": plan["digest"]})
+        note.done = result["confirmed"]
+
+
+class TransportStressTest(TransportFixture):
+    def test_30_usb_30_ble_30_wifi_10_offline_retries(self):
+        asyncio.run(self.exercise(self.state, self.writes))
 
     async def exercise(self, state, writes):
         notes = [Recording(1073806000 + i) for i in range(100)]
@@ -270,11 +296,7 @@ class TransportStressTest(unittest.TestCase):
         for note in ble:
             await bluetooth(note, bridge)
         for note in wifi:
-            body = (b'--rc20\r\nContent-Disposition: form-data; name="pala_part"\r\n\r\n'
-                    + f"{note.number} 0 1 {note.crc}\r\n".encode()
-                    + b'--rc20\r\nContent-Disposition: form-data; name="file"; filename="note.wav"\r\n'
-                    + b"Content-Type: audio/wav\r\n\r\n" + note.audio + b"\r\n--rc20--\r\n")
-            self.assertEqual(post(bridge, "recording-part-intake", body),
+            self.assertEqual(intake_http(note, bridge),
                              {"pending": True, "part": 0, "count": 1, "crc": note.crc})
         for note in offline:
             # First reconnect fails before any audio can reach the Bridge.
@@ -348,19 +370,6 @@ class TransportStressTest(unittest.TestCase):
         with closing(sqlite3.connect(state / "google-delivery.sqlite")) as db:
             self.assertCountEqual(db.execute("SELECT device,note FROM recorder_deliveries"),
                                   [(DEVICE, n.number) for n in notes])
-
-    def apply_wifi(self, note, bridge):
-        doc = {"note": note.number, "text": note.saved_text.decode(), "captured": note.captured,
-               "plan": note.plan, "ownerProtocol": True, "reasonCodes": True}
-        plan = post(bridge, "recorder-plan", doc)
-        if note.claim:
-            self.assertEqual(plan["plan"], note.plan)
-            self.assertEqual(plan["digest"] + "." + plan["owner"], note.claim)
-        else:
-            note.claim = plan["digest"] + "." + plan["owner"]
-        result = post(bridge, "recorder-apply", {**doc, **plan, "mode": "write"})
-        self.assertEqual(result, {"confirmed": True, "digest": plan["digest"]})
-        note.done = result["confirmed"]
 
 
 if __name__ == "__main__":
