@@ -1333,10 +1333,17 @@ def run_bridge(config, stop):
                         Listeners=listeners, LastContact=last_contact, Error=error)
             temporary = STATE / "bridge-runtime.tmp"
             temporary.write_text(json.dumps(data), encoding="utf-8")
-            try:
-                os.replace(temporary, STATE / "bridge-runtime.json")
-            except PermissionError:
-                # A Windows reader can block replacement briefly. The next tick retries.
+            # A Windows reader can briefly block replacement. Startup and terminal
+            # states may have no later heartbeat, so retry this snapshot in place.
+            for delay in (0, 0.01, 0.02, 0.04, 0.08):
+                if delay:
+                    time.sleep(delay)
+                try:
+                    os.replace(temporary, STATE / "bridge-runtime.json")
+                    return
+                except PermissionError:
+                    continue
+            with contextlib.suppress(PermissionError):
                 temporary.unlink(missing_ok=True)
 
         report("starting")

@@ -214,6 +214,31 @@ class DiscoveryTests(unittest.TestCase):
         reconcile(listeners, {"192.168.1.62"}, start)
         self.assertEqual(events, ["close 31", "start 192.168.1.62"])
 
+    def test_reports_all_bound_https_addresses_before_slow_mdns_publication(self):
+        config = {"host": "192.168.1.31", "discovery_id": "pala-" + "0" * 24,
+                  "discovery_networks": ["192.168.1.0/24"]}
+        addresses = {"192.168.1.31", "192.168.1.32"}
+        stop = threading.Event()
+        ready = threading.Event()
+        reports, ready_at_publication = [], []
+        mdns = Mock()
+
+        def report(listeners, desired):
+            reports.append((set(listeners), desired))
+            ready.set()
+
+        def slow_registration(*args, **kwargs):
+            ready_at_publication.append(ready.wait(0.1))
+
+        mdns.Zeroconf.return_value.register_service.side_effect = slow_registration
+        with patch.dict(sys.modules, {"zeroconf": mdns}), \
+                patch("bridge_discovery.make_tls_context"), patch("bridge_discovery.BridgeServer"), \
+                patch("bridge_discovery.ipv4_interfaces", return_value=[(ip, 24) for ip in addresses]), \
+                patch.object(stop, "wait", side_effect=lambda timeout: stop.set()):
+            serve(Path("."), config, None, None, stop=stop, on_status=report)
+        self.assertEqual(reports, [(addresses, addresses)])
+        self.assertEqual(ready_at_publication, [True, True])
+
     @patch.dict(sys.modules, {"zeroconf": Mock()})
     def test_managed_shutdown_closes_listener_and_stops_discovery(self):
         stop = threading.Event()

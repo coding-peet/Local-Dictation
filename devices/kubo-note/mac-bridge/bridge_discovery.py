@@ -5,6 +5,7 @@ import hmac
 import logging
 import re
 import socket
+import socketserver
 import ssl
 import sys
 import threading
@@ -204,6 +205,12 @@ class BridgeServer(ThreadingHTTPServer):
         self.tls = tls
         super().__init__(address, handler)
 
+    def server_bind(self):
+        # HTTPServer waits for reverse DNS here. TLS and mDNS already use
+        # the configured name, so keep the address returned by the TCP bind.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def process_request_thread(self, request, client_address):
         try:
             request.settimeout(6)
@@ -215,7 +222,7 @@ class BridgeServer(ThreadingHTTPServer):
 
 
 class Listener:
-    def __init__(self, address, state, config, handler, bridge, *, drain=False):
+    def __init__(self, address, state, config, handler, bridge, *, drain=False, defer_discovery=False):
         self.address = address
         self.hostname = bridge_name(config)
         tls = make_tls_context(state, config, legacy=address == config["host"])
@@ -226,7 +233,8 @@ class Listener:
         self.mdns = None
         self.service = None
         self.next_advertisement = 0.0
-        self.refresh_discovery()
+        if not defer_discovery:
+            self.refresh_discovery()
         print(f"Kubo Bridge listens on {address}:{PORT} ({self.hostname}).", flush=True)
 
     def refresh_discovery(self):
@@ -279,11 +287,12 @@ def serve(state, config, handler, bridge, *, stop=None, on_status=None, drain=Fa
         while not stop.is_set():
             addresses = allowed_addresses(config, [ip for ip, _ in ipv4_interfaces()])
             reconcile(listeners, addresses,
-                      lambda ip: Listener(ip, state, config, handler, bridge, drain=drain))
-            for listener in listeners.values():
-                listener.refresh_discovery()
+                      lambda ip: Listener(ip, state, config, handler, bridge, drain=drain, defer_discovery=True))
+            # HTTPS is usable by address while optional mDNS registration is pending.
             if on_status is not None:
                 on_status(listeners, addresses)
+            for listener in listeners.values():
+                listener.refresh_discovery()
             stop.wait(3)
     except KeyboardInterrupt:
         pass
