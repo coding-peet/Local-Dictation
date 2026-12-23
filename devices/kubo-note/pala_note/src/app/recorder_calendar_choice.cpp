@@ -50,21 +50,32 @@ bool selectRecorderCalendarDate(int note, const RecorderDateChoice& first,
   if (!recorderDeliveryPlan(note, "", selected)) return false;
   if (!selected.isEmpty()) return selected == first.plan || selected == second.plan;
   if (first.title != second.title || (serviceConnection && !serviceConnection())) return false;
+  // A candidate can expire in transit or while the user is deciding.
+  const auto localMinute = []() -> String {
+    String now = utcToLocalDeviceLabel(rtcUtcIso());
+    if (now.length() != 16) return "";
+    now[10] = 'T';
+    return validUtcTimestamp((now + ":00Z").c_str()) ? now : String{};
+  };
+  const String offeredAt = localMinute();
+  if (offeredAt.isEmpty()) return false;
+  const bool offerFirst = first.start > offeredAt;
+  const bool offerSecond = second.start > offeredAt;
+  if (!offerFirst && !offerSecond) return false;
   int choice;
-  if (first.plan == second.plan) {
-    const int accepted = confirmCalendarEvent(first.title, {first.start, first.end},
-                                              first.minutes, serviceConnection);
-    choice = accepted == 1 ? 0 : -1;
+  if (first.plan == second.plan || !offerFirst || !offerSecond) {
+    choice = offerFirst ? 0 : 1;
+    const auto& only = offerFirst ? first : second;
+    if (confirmCalendarEvent(only.title, {only.start, only.end},
+                             only.minutes, serviceConnection) != 1) return false;
   } else {
     choice = chooseCalendarEventDate(first.title, {first.start, first.end},
                                     {second.start, second.end}, serviceConnection);
   }
   if (choice < 0 || (serviceConnection && !serviceConnection())) return false;
   const RecorderDateChoice& chosen = choice == 0 ? first : second;
-  String now = utcToLocalDeviceLabel(rtcUtcIso());
-  if (now.length() != 16) return false;
-  now[10] = 'T';
-  if (chosen.start <= now) return false;
+  const String now = localMinute();
+  if (now.isEmpty() || chosen.start <= now) return false;
   return recorderDeliveryPlan(note, chosen.plan, selected) && selected == chosen.plan;
 }
 #endif

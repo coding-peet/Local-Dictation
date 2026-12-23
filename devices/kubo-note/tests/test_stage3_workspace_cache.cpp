@@ -179,6 +179,25 @@ int main() {
   assert(std::string(afterWake->localTime) == "11:16");
   workspaceNow = 100010;
 
+  // A current request can return an older provider cache. It must not roll
+  // back a newer paired Agenda and Saved items, even across another wake.
+  const std::string older = R"({"status":"offline","updated":99500,"rows":[],"saved":{"title":"Old","truncated":false,"rows":[]}})";
+  requestManualWorkspaceRefresh();
+  assert(storePairedWorkspaceCalendar(older, "bridge-a", workspaceCalendarRefreshRequest()) ==
+         WorkspaceCalendarWrite::Offline);
+  assert(manualWorkspaceRefreshFailed() && !workspaceCalendarRefreshPending());
+  assert(calendar.updated == 100000 && calendar.offline && calendar.rows.size() == 1);
+  loadWorkspaceCalendar();
+  assert(calendar.saved && calendar.saved->rows.size() == 1 && calendar.saved->rows[0] == "First note");
+  responseBody = R"({"status":"online","updated":100500,"rows":[]})";
+  requestWorkspaceCalendarRefresh();
+  assert(refreshWorkspaceCalendar() == WorkspaceCalendarWrite::Offline);
+  loadWorkspaceCalendar();
+  assert(calendar.updated == 100000 && calendar.rows.size() == 1);
+  workspaceNow = 186400;
+  assert(snapshotStatus() == Status::Unavailable);
+  workspaceNow = 100010;
+
   const std::string calendarOnly = R"({"status":"online","updated":100000,"truncated":false,"rows":[]})";
   startManualHomeRefresh();
   assert(storePairedWorkspaceCalendar(calendarOnly, "bridge-a", workspaceCalendarRefreshRequest()) ==

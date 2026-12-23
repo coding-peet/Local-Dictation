@@ -40,7 +40,9 @@ String stored;
 String clockNow="2032-04-03 01:00";
 String rtcUtcIso() { return "fixture"; }
 String utcToLocalDeviceLabel(const String&) { return clockNow; }
-int answer=-1, prompts=0;
+int answer=-1, prompts=0, confirmations=0;
+String confirmedStart;
+bool elapseDuringPrompt=false;
 bool writable=true;
 bool recorderDeliveryPlan(int, const String& proposed, String& selected) {
   if (!proposed.isEmpty() && stored.isEmpty()) {
@@ -59,7 +61,10 @@ int chooseCalendarEventDate(const String& title,const CalendarProposalTime& firs
   ++prompts;
   return answer;
 }
-int confirmCalendarEvent(const String&,const CalendarProposalTime&,int,bool (*service)()) {
+int confirmCalendarEvent(const String&,const CalendarProposalTime& option,int,bool (*service)()) {
+  ++confirmations;
+  confirmedStart=option.start;
+  if (elapseDuringPrompt) clockNow="2032-04-04 15:00";
   return service && !service() ? -1 : answer;
 }
 bool selectRecorderCalendarDate(int,const RecorderDateChoice&,const RecorderDateChoice&,String&,
@@ -85,10 +90,19 @@ int main() {
     assert(selectRecorderCalendarDate(42,first,second,selected));
     assert(prompts==before); // A lost reply reuses the durable choice.
   }
-  stored=""; clockNow="2032-04-03 16:00"; answer=0;
+  // A delayed response can lose one or both candidates before the screen opens.
+  const int previousPrompts=prompts;
+  stored=""; clockNow="2032-04-04 15:00"; answer=1;
   assert(!selectRecorderCalendarDate(42,first,second,selected) && stored.isEmpty());
-  answer=1;
+  assert(prompts==previousPrompts && confirmations==0);
+  clockNow="2032-04-03 15:00"; answer=0;
+  assert(!selectRecorderCalendarDate(42,first,second,selected) && stored.isEmpty());
+  assert(prompts==previousPrompts && confirmations==1 && confirmedStart==second.start);
+  answer=1; elapseDuringPrompt=true;
+  assert(!selectRecorderCalendarDate(42,first,second,selected) && stored.isEmpty());
+  elapseDuringPrompt=false; clockNow="2032-04-03 16:00";
   assert(selectRecorderCalendarDate(42,first,second,selected));
+  assert(stored==second.plan && prompts==previousPrompts && confirmations==3);
   stored=""; clockNow="2032-04-03 01:00"; answer=1;
   assert(!selectRecorderCalendarDate(42,first,second,selected, [] { return false; }));
   assert(stored.isEmpty());

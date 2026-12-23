@@ -154,6 +154,14 @@ WorkspaceCalendarWrite applyWorkspaceCalendar(const String& body, const String& 
     return next.access == SnapshotAccess::Unsupported ? WorkspaceCalendarWrite::Unsupported
                                                       : WorkspaceCalendarWrite::Offline;
   }
+  // A fresh request ID can still carry a stale provider snapshot. Keep both
+  // views from the last usable response, including their original expiry.
+  if (calendar.peerId == peer && snapshotStatus() != Status::Unavailable &&
+      (next.updated < calendar.updated ||
+       workspace_view::cacheStatus(time(nullptr), next.updated, true, next.offline) == Status::Unavailable)) {
+    calendar.offline = true;
+    return WorkspaceCalendarWrite::Offline;
+  }
   if (!persistCalendar(body, peer)) {
     calendar.offline = true;
     return WorkspaceCalendarWrite::Rejected;
