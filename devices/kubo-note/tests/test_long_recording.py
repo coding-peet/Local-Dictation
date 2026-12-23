@@ -184,6 +184,49 @@ class LongRecordingTest(unittest.TestCase):
                          bytes(8000)+quiet_sample+bytes(8000))
         self.assertEqual(speech_input(bytes(320)+quiet_sample),bytes(320)+quiet_sample)
 
+
+    def test_long_stationary_noise_is_removed_only_at_the_edges(self):
+        import random
+        import struct
+        from recording_parts import speech_input
+        # Quiet broadband noise at about -60 dBFS. A quieter, structured
+        # waveform must remain intact, as must noise between utterances.
+        rng = random.Random(408)
+        noise = b"".join(struct.pack("<h", rng.randint(-56, 56)) for _ in range(16_000 * 13))
+        quiet = struct.pack("<16h", *([18] * 8 + [-18] * 8)) * 1000
+        spoken = quiet + noise + quiet
+        kept = speech_input(noise + spoken + noise)
+        self.assertIn(spoken, kept)
+        self.assertGreaterEqual(len(kept), len(spoken) + 2 * 8000)
+        self.assertLessEqual(len(kept), len(spoken) + 2 * 16000)
+        self.assertEqual(speech_input(quiet * 13), quiet * 13)
+        self.assertEqual(speech_input(noise[:32000] + quiet), noise[:32000] + quiet)
+        self.assertEqual(speech_input(noise[:512]), noise[:512])
+
+    def test_quiet_pitched_signal_with_noise_like_crossings_is_kept(self):
+        from recording_parts import speech_input
+        import struct
+        # At 4 kHz a tone crosses zero as often as random noise on average.
+        tone = struct.pack("<4h", 0, 55, 0, -55) * 40000
+        self.assertEqual(len(speech_input(tone)), len(tone))
+
+    def test_background_alone_does_not_trigger_asr_or_change_the_original_receipt(self):
+        import random
+        import struct
+        from recording_parts import speech_input
+        rng = random.Random(937)
+        noise = b"".join(struct.pack("<h", round(rng.gauss(0, 33))) for _ in range(170_399))
+        with tempfile.TemporaryDirectory() as folder:
+            sink = SegmentedTranscription(Path(folder))
+            key = ("dev", 231, 0, 1, zlib.crc32(noise))
+            sink.enqueue(*key, wav(noise))
+            self.assertTrue(sink.process_next(lambda _: self.fail("sent stationary noise to ASR")))
+            self.assertEqual(sink.status(*key)["text"], "")
+            self.assertEqual(sink.status(*key)["crc"], key[-1])
+            self.assertFalse(sink.has_pending())
+        # A short residual at a WAV boundary is also protected.
+        self.assertEqual(speech_input(noise[:132688]), b"")
+        self.assertEqual(speech_input(noise[:8000]), noise[:8000])
     def test_corruption_gap_and_long_text(self):
         self.assertIsNotNone(SegmentedTranscription)
         with tempfile.TemporaryDirectory() as folder:

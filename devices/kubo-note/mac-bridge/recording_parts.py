@@ -77,12 +77,59 @@ def recognition_window(pcm, final):
     cut = min(range(start, len(pcm) - step + 1, step), key=energy) + step // 2
     return pcm[:cut], pcm[cut:]
 
+
+# 100 ms of Note PCM16. Estimate noise only at the ends. A low amplitude
+# alone is not evidence of silence (quiet voices, tones and DC fail this test).
+_NOISE_FRAME = struct.Struct("<1600h")
+_SIGN = bytes(i >> 7 for i in range(256))
+
+
+def _noise_edge(pcm, reverse=False):
+    width = _NOISE_FRAME.size
+    reference = 0
+    for total in range(0, len(pcm), width):
+        # Overlap the previous frame at a fractional end instead of dropping
+        # a possible last consonant in an unchecked remainder.
+        offset = min(total, len(pcm) - width)
+        if reverse:
+            offset = len(pcm) - width - offset
+        signs = pcm[offset + 1:offset + width:2].translate(_SIGN)
+        crossings = signs.count(b"\0\1") + signs.count(b"\1\0")
+        if not 690 <= crossings <= 910:
+            return total
+        samples = _NOISE_FRAME.unpack_from(pcm, offset)
+        if max(samples) > 224 or min(samples) < -224:
+            return total
+        power = sum(x * x for x in samples)
+        # Require broadband noise below about -57 dBFS and near-constant
+        # power, relative to the first frame, so a slow rise cannot drift.
+        if power > 1600 * 46 ** 2:
+            return total
+        # Near one quarter of the sample rate, even a steady tone crosses
+        # zero about half the time. Its samples two places apart are linked.
+        lag_two = sum(a * b for a, b in zip(samples, samples[2:]))
+        if abs(lag_two) * 3 > power:
+            return total
+        if not reference:
+            reference = power
+        elif 4 * power < 3 * reference or 3 * power > 4 * reference:
+            return total
+    return len(pcm)
+
+
 def speech_input(pcm):
-    """Skip prolonged digital zeros at the edges, keeping 250 ms around speech."""
+    """Limit inference to the active span. Never alter stored PCM or its CRC."""
     leading = (len(pcm) - len(pcm.lstrip(b"\0"))) & ~1
     if leading == len(pcm):
         return b""
     trailing = (len(pcm) - len(pcm.rstrip(b"\0"))) & ~1
+    if len(pcm) >= 2 * 32000:
+        noise = _noise_edge(pcm)
+        if noise == len(pcm):
+            return b""
+        if len(pcm) >= 10 * 32000:
+            leading = max(leading, noise)
+            trailing = max(trailing, _noise_edge(pcm, reverse=True))
     start = leading - 8000 if leading >= 320000 else 0
     end = len(pcm) - trailing + 8000 if trailing >= 320000 else len(pcm)
     return pcm[start:end]
