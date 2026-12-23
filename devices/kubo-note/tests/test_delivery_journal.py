@@ -62,6 +62,47 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
                 usb_sync.read_delivery_journal(note, TOKEN)
             self.assertEqual(note.calls[-1][0], "CLOSE")
 
+    def test_usb_journal_reopens_after_delivery_without_repeating_the_read(self):
+        # A recorder returning to Home can be silent past the normal retry.
+        for visible_at, succeeds in ((3.93, True), (6.0, False)):
+            with self.subTest(visible_at=visible_at):
+                note = JournalNote(["JOURNAL-ROW 2 0 42 usb delivery delivered"])
+                link = usb_sync.BufferedSerial(note)
+                now = 0.0
+
+                def delayed_read(terminator, limit):
+                    nonlocal now
+                    now += 0.01
+                    return b"" if now < visible_at else note.read_until(terminator, limit)
+
+                with patch.object(link, "read_until", delayed_read), patch.object(
+                        usb_sync, "time", SimpleNamespace(monotonic=lambda: now)):
+                    if succeeds:
+                        rows = usb_sync.read_delivery_journal(link, TOKEN)
+                        self.assertEqual([(r["note"], r["reason"]) for r in rows], [(42, "delivered")])
+                    else:
+                        with self.assertRaises(usb_sync.UsbReplyTimeout):
+                            usb_sync.read_delivery_journal(link, TOKEN)
+                commands = [verb for verb, _ in note.calls]
+                self.assertEqual(commands, ["HELLO", "HELLO"] + (["AUTH", "CLOSE"] if succeeds else []))
+                self.assertEqual(note.cursors, [0, 2] if succeeds else [])
+
+    def test_unwatched_usb_journal_does_not_retry_a_rejected_auth(self):
+        class RejectedNote(JournalNote):
+            def write(self, frame):
+                size = super().write(frame)
+                if frame.startswith(PREFIX + b"AUTH "):
+                    self.reply("ERROR AUTH")
+                return size
+
+        note = RejectedNote([])
+        link = usb_sync.BufferedSerial(note)
+        with patch.object(link, "read_until", note.read_until):
+            with self.assertRaises(usb_sync.UsbSyncError):
+                usb_sync.read_delivery_journal(link, TOKEN)
+        self.assertEqual([verb for verb, _ in note.calls], ["HELLO", "AUTH"])
+        self.assertEqual(note.cursors, [])
+
     def test_lost_usb_row_reuses_the_cursor_and_discards_only_its_late_duplicate(self):
         row = lambda seq: f"JOURNAL-ROW {seq} 0 42 ble delivery account_unavailable".split()
         replies = iter([row(4), usb_sync.UsbReplyTimeout("late"), row(3), row(3), row(2), ["JOURNAL-END"]])

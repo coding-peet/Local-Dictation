@@ -36,8 +36,8 @@ ATTACHMENT_RETRY_SECONDS = 15
 USB_HELLO_TIMEOUT_SECONDS = 35
 USB_SETTINGS_FIRST_HELLO_SECONDS = 0.45
 USB_SETTINGS_HELLO_SECONDS = 3
-# Returning to Home after a manual refresh can take nearly four seconds.
-# Only the second HELLO for a manual Home request can wait longer.
+# Returning to Home after a refresh or delivery can delay the next challenge.
+# Extend only the second USB HELLO for manual refresh and journal reads.
 USB_MANUAL_HELLO_SECONDS = 5
 USB_SETTINGS_ACK_SECONDS = 3
 MAX_REPLY = 2200
@@ -341,7 +341,7 @@ JOURNAL_REASONS = DEFER_REASONS | {"accepted", "saved", "delivered", "retry", "i
 
 def read_delivery_journal(link, token):
     """Read the newest 32 safe events over a paired USB or BLE link, newest first."""
-    _paired_session(link, (token,), settings=True)
+    _paired_session(link, (token,), journal=True)
     rows = []
     before = 0
     # Reading an immutable cursor is safe to repeat. A late response can
@@ -511,14 +511,14 @@ def _require_note(note):
         raise UsbSyncError("Choose a positive Kubo Note recording number.")
 
 
-def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
+def _paired_session(port, tokens, *, settings=False, manual_refresh=False, journal=False):
     usable = tuple(token for token in tokens
                    if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", token))
     if not usable:
         raise UsbSyncError("No device pairing token is available.")
     # The watcher shares its transfer lock with Bluetooth and retries on
     # later polls. Reserve the long initial storage wait for one-shot USB.
-    if not isinstance(port, BufferedSerial) or not (settings or manual_refresh or port.watched):
+    if not isinstance(port, BufferedSerial) or not (settings or manual_refresh or journal or port.watched):
         return _authenticate(port, usable)
     # The first HELLO can wake a recorder without returning a challenge.
     # A reset can also clear a verified challenge before AUTH arrives.
@@ -539,7 +539,7 @@ def _paired_session(port, tokens, *, settings=False, manual_refresh=False):
                 raise
             remaining_retries.remove(failure.Command)
             hello_timeout = (USB_MANUAL_HELLO_SECONDS
-                             if manual_refresh and failure.Command == "HELLO"
+                             if (manual_refresh or journal) and failure.Command == "HELLO"
                              else USB_SETTINGS_HELLO_SECONDS)
 
 
